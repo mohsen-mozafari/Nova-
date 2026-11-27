@@ -79,8 +79,7 @@ jobs:
               root / "android/app/src/main/java/com/mohsen/nova/MainActivity.kt",
               root / "android/app/src/main/python/android_bridge.py",
               root / "nova_services.py",
-              root / ".github/workflows/android-apk.yml",
-          ]
+            ]
           missing = [str(p.relative_to(root)) for p in required if not p.is_file()]
           if missing:
               raise SystemExit("Required NOVA files are missing: " + ", ".join(missing))

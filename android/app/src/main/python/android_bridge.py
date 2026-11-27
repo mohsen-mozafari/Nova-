@@ -43,7 +43,7 @@ def _error(exc: Exception) -> str:
     return _dump({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
 
-def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "") -> str:
+def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", mobile_runtime: bool = False) -> str:
     """Configure the app-private state location before importing NOVA modules."""
     global _INITIALIZED
     path = Path(state_dir).expanduser()
@@ -56,6 +56,10 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "") 
     os.environ["TRADINGBOT_DECISION_MODE"] = "paper"
     os.environ["TRADINGBOT_ALLOW_LIVE_TRAINING"] = "0"
     os.environ["TRADINGBOT_ALLOW_EXTERNAL_AI"] = "1"
+    if mobile_runtime:
+        os.environ["NOVA_GEMINI_TRANSPORT"] = "rest"
+    else:
+        os.environ.pop("NOVA_GEMINI_TRANSPORT", None)
     os.environ["TRADINGBOT_GEMINI_MODEL"] = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
     os.environ["GEMINI_API_KEY"] = (gemini_api_key or "").strip()
     os.environ["NEWSAPI_KEY"] = (newsapi_key or "").strip()

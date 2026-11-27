@@ -152,9 +152,14 @@ def _gemini_opinion(symbol: str, evidence: dict | None = None) -> dict:
     if not api_key:
         raise EnvironmentError("GEMINI_API_KEY تنظیم نشده است")
     try:
-        from google import genai
-        from google.genai import types
+        if os.environ.get("NOVA_GEMINI_TRANSPORT", "").lower() == "rest":
+            from gemini_rest_adapter import genai, types
+        else:
+            from google import genai
+            from google.genai import types
     except ImportError as exc:
+        if os.environ.get("NOVA_GEMINI_TRANSPORT", "").lower() == "rest":
+            raise ImportError("آداپتور REST جمینای در بسته اندروید موجود نیست") from exc
         raise ImportError("نصب نیست: pip install google-genai") from exc
 
     evidence = evidence or {}

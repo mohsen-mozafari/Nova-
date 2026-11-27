@@ -64,7 +64,6 @@ chaquopy {
             install("tenacity>=8.0")
             install("jdatetime>=4.0")
             install("vaderSentiment>=3.3")
-            install("google-genai==2.23.0")
             install("python-dateutil>=2.8")
             install("websocket-client>=1.8")
         }

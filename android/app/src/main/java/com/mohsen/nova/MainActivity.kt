@@ -46,7 +46,7 @@ private enum class NovaPage(val label: String) {
 private object PythonBridge {
     private fun module() = Python.getInstance().getModule("android_bridge")
     fun initialize(stateDir: String, geminiKey: String, newsKey: String): String =
-        module().callAttr("initialize", stateDir, geminiKey, newsKey).toString()
+        module().callAttr("initialize", stateDir, geminiKey, newsKey, true).toString()
     fun call(name: String, vararg args: Any): String = module().callAttr(name, *args).toString()
 }
 

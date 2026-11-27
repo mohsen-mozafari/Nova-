@@ -6,6 +6,8 @@ on:
     paths:
       - "NOVA_V15_5_0_ANDROID_GITHUB_REPO.zip"
       - ".github/workflows/bootstrap-android.yml"
+      - "requirements.txt"
+      - "android/**"
   workflow_dispatch:
 
 permissions:

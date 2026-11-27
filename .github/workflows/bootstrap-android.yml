@@ -8,6 +8,7 @@ on:
       - ".github/workflows/bootstrap-android.yml"
       - "requirements.txt"
       - "android/**"
+      - "test_android_ml_compat.py"
   workflow_dispatch:
 
 permissions:

@@ -19,7 +19,15 @@ import math
 from typing import Any
 
 import numpy as np
-from sklearn.linear_model import LogisticRegression
+import os
+
+if os.environ.get("NOVA_USE_NUMPY_ML", "0").strip().lower() in {"1", "true", "yes"}:
+    from android_ml_compat import LogisticRegression
+else:
+    try:
+        from sklearn.linear_model import LogisticRegression
+    except ImportError:
+        from android_ml_compat import LogisticRegression
 
 from cost_model import round_trip_cost_bps
 

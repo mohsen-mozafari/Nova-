@@ -4,6 +4,10 @@ import sys
 
 import joblib
 import numpy as np
+from pathlib import Path
+
+ANDROID_PYTHON_DIR = Path(__file__).resolve().parent / "android" / "app" / "src" / "main" / "python"
+sys.path.insert(0, str(ANDROID_PYTHON_DIR))
 
 from android_ml_compat import (
     CalibratedClassifierCV,

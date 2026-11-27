@@ -48,8 +48,8 @@ android {
 
 chaquopy {
     defaultConfig {
-        buildPython("python3.13")
-        version = "3.13"
+        buildPython("python3.12")
+        version = "3.12"
         pip {
             install("numpy>=1.24")
             install("pandas>=2.0")

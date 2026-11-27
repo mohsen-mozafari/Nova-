@@ -5,8 +5,8 @@ ccxt>=4.3.0
 scikit-learn>=1.3
 joblib>=1.3
 requests>=2.31
-pytse-client>=0.19
-jdatetime>=3.6.2
+pytse-client==1.0.0b1
+jdatetime>=4.0
 vaderSentiment>=3.3
 google-genai==2.23.0
 

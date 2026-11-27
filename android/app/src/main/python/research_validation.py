@@ -3,7 +3,16 @@ from __future__ import annotations
 import math
 import numpy as np
 import pandas as pd
-from sklearn.metrics import brier_score_loss
+import os
+
+_USE_NUMPY_ML = os.environ.get("NOVA_USE_NUMPY_ML", "0").strip().lower() in {"1", "true", "yes"}
+if not _USE_NUMPY_ML:
+    try:
+        from sklearn.metrics import brier_score_loss
+    except ImportError:
+        from android_ml_compat import brier_score_loss
+else:
+    from android_ml_compat import brier_score_loss
 
 def reliability_table(y_true, probs, bins=10):
     y=np.asarray(y_true); p=np.asarray(probs,dtype=float)
@@ -65,7 +74,13 @@ def edge_significance(returns, *, min_samples=50, block=5) -> dict:
 
 def calibration_diagnostics(y_true, probs, *, bins=10, n_bootstrap=1000, seed=42) -> dict:
     """Return calibration intercept/slope, ECE/MCE and a bootstrap CI for ECE."""
-    from sklearn.linear_model import LogisticRegression
+    if _USE_NUMPY_ML:
+        from android_ml_compat import LogisticRegression
+    else:
+        try:
+            from sklearn.linear_model import LogisticRegression
+        except ImportError:
+            from android_ml_compat import LogisticRegression
     y=np.asarray(y_true,dtype=int); p=np.clip(np.asarray(probs,dtype=float),1e-6,1-1e-6)
     out={"n":int(len(y)),"ece":None,"mce":None,"intercept":None,"slope":None,"ece_ci_low":None,"ece_ci_high":None}
     if len(y)==0 or len(np.unique(y))<2: return out

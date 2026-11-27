@@ -43,7 +43,7 @@ def _error(exc: Exception) -> str:
     return _dump({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
 
-def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", mobile_runtime: bool = False) -> str:
+def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", mobile_runtime: bool = False, xai_api_key: str = "", cloudflare_token: str = "", cloudflare_account_id: str = "", openrouter_api_key: str = "", firecrawl_api_key: str = "", cloudflare_gateway_id: str = "default") -> str:
     """Configure the app-private state location before importing NOVA modules."""
     global _INITIALIZED
     path = Path(state_dir).expanduser()
@@ -62,7 +62,14 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", 
         os.environ.pop("NOVA_GEMINI_TRANSPORT", None)
     os.environ["TRADINGBOT_GEMINI_MODEL"] = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
     os.environ["GEMINI_API_KEY"] = (gemini_api_key or "").strip()
+    # Legacy NewsAPI setting is retained for compatibility; built-in RSS needs no key.
     os.environ["NEWSAPI_KEY"] = (newsapi_key or "").strip()
+    os.environ["XAI_API_KEY"] = (xai_api_key or "").strip()
+    os.environ["CLOUDFLARE_API_TOKEN"] = (cloudflare_token or "").strip()
+    os.environ["CLOUDFLARE_ACCOUNT_ID"] = (cloudflare_account_id or "").strip()
+    os.environ["CLOUDFLARE_GATEWAY_ID"] = (cloudflare_gateway_id or "default").strip() or "default"
+    os.environ["OPENROUTER_API_KEY"] = (openrouter_api_key or "").strip()
+    os.environ["FIRECRAWL_API_KEY"] = (firecrawl_api_key or "").strip()
     # Load runtime config only after the environment is fixed.
     import runtime_config as cfg
     cfg.DECISION_MODE = "paper"
@@ -192,5 +199,56 @@ def health_json(include_gemini: bool, timeout: float) -> str:
         result = _services().run_readonly_health_check(
             include_gemini=bool(include_gemini), timeout=float(timeout))
         return _dump({"ok": True, "result": result})
+    except Exception as exc:
+        return _error(exc)
+
+
+
+def provider_status_json() -> str:
+    try:
+        from ai_router import provider_status
+        status = provider_status()
+        status["firecrawl_configured"] = bool(os.environ.get("FIRECRAWL_API_KEY", "").strip())
+        status["news_sources"] = [
+            {"name": "IRNA", "region": "ایران", "key_required": False},
+            {"name": "ISNA", "region": "ایران", "key_required": False},
+            {"name": "Tasnim", "region": "ایران", "key_required": False},
+            {"name": "CoinDesk", "region": "جهانی", "key_required": False},
+            {"name": "Mining.com", "region": "جهانی", "key_required": False},
+            {"name": "Kitco News", "region": "جهانی", "key_required": False},
+        ]
+        return _dump({"ok": True, "result": status})
+    except Exception as exc:
+        return _error(exc)
+
+
+def news_json(asset: str = "all", limit: int = 40) -> str:
+    try:
+        from mobile_research import news_snapshot
+        return _dump({"ok": True, "result": news_snapshot(str(asset), int(limit))})
+    except Exception as exc:
+        return _error(exc)
+
+
+def web_search_json(query: str, limit: int = 6) -> str:
+    try:
+        from mobile_research import firecrawl_search
+        return _dump({"ok": True, "result": firecrawl_search(str(query), int(limit))})
+    except Exception as exc:
+        return _error(exc)
+
+
+def web_scrape_json(url: str) -> str:
+    try:
+        from mobile_research import firecrawl_scrape
+        return _dump({"ok": True, "result": firecrawl_scrape(str(url))})
+    except Exception as exc:
+        return _error(exc)
+
+
+def app_update_json() -> str:
+    try:
+        from mobile_research import latest_app_release
+        return _dump({"ok": True, "result": latest_app_release()})
     except Exception as exc:
         return _error(exc)

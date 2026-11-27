@@ -86,9 +86,22 @@ CRYPTOPANIC_BASE = "https://cryptopanic.com/api/v1/posts/"
 NEWSAPI_BASE = "https://newsapi.org/v2/everything"
 
 # فیدهای RSS عمومی و کاملاً رایگان (بدون کلید/ثبت‌نام) - جایگزین پیش‌فرض CryptoPanic
+# ناشران خبری از RSS عمومی؛ نبود یک منبع نباید کل خبرخوان را متوقف کند.
+# این سه منبع خارجی برای کریپتو/فلزات به‌صورت مستقیم خوانده می‌شوند.
 CRYPTO_RSS_FEEDS = {
     "CoinDesk": "https://www.coindesk.com/arc/outboundfeeds/rss/",
-    "Cointelegraph": "https://cointelegraph.com/rss",
+    "Mining.com": "https://www.mining.com/feed/",
+    "Kitco News": "https://www.kitco.com/news/rss/kitconewsfeedextended.xml",
+}
+IRAN_NEWS_PUBLISHERS = {
+    "IRNA": "irna.ir",
+    "ISNA": "isna.ir",
+    "Tasnim": "tasnimnews.ir",
+}
+FOREIGN_NEWS_PUBLISHERS = {
+    "CoinDesk": "coindesk.com",
+    "Mining.com": "mining.com",
+    "Kitco News": "kitco.com",
 }
 
 # لیست خام کلمات - فقط fallback وقتی هیچ کتابخانه NLP نصب نیست
@@ -553,21 +566,48 @@ def _google_news_rss(query,lang="fa",country="IR",limit=20,as_of=None):
     for item in root.findall(".//item")[:limit]: rows.append({"title":(item.findtext("title") or "").strip(),"description":(item.findtext("description") or "").strip(),"published_at":item.findtext("pubDate"),"available_at":ingested_at,"ingested_at":ingested_at,"source":(item.findtext("source") or "Google News"),"url":item.findtext("link")})
     return pd.DataFrame(rows)
 
-def fetch_iran_market_news(asset="gold",limit=40,*,as_of=None):
-    qs=[f"{asset} طلا نقره بورس ارز اقتصاد ایران",f"{asset} دلار تتر بانک مرکزی ایران",f"{asset} site:irna.ir",f"{asset} site:isna.ir",f"{asset} site:tasnimnews.com"]
-    _assert_live_news_allowed(as_of=as_of, source_name="Iran market RSS")
-    frames=[_google_news_rss(q,"fa","IR",max(8,limit//len(qs))) for q in qs]; frames=[x for x in frames if not x.empty]; return deduplicate_news(pd.concat(frames,ignore_index=True)).head(limit) if frames else pd.DataFrame()
+def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
+    """خواندن خبرهای بازار ایران از سه ناشر مشخص؛ بدون NewsAPI یا کلید."""
+    _assert_live_news_allowed(as_of=as_of, source_name="Iran publisher RSS")
+    terms = {
+        "gold": "طلا سکه صندوق طلا عیار دلار تورم",
+        "silver": "نقره سیلور صندوق نقره",
+        "crypto": "بیت کوین اتریوم رمزارز نوبیتکس",
+        "btc": "بیت کوین BTC نوبیتکس",
+        "eth": "اتریوم ETH نوبیتکس",
+        "all": "طلا نقره بیت کوین اتریوم بورس دلار تتر",
+    }.get(str(asset or "all").lower(), str(asset))
+    frames = []
+    per_source = max(5, int(limit) // max(1, len(IRAN_NEWS_PUBLISHERS)))
+    for name, domain in IRAN_NEWS_PUBLISHERS.items():
+        frame = _google_news_rss(f"({terms}) site:{domain}", "fa", "IR", per_source)
+        if not frame.empty:
+            # Google News RSS retains the publisher as the <source> field.
+            frame["publisher_group"] = name
+            frames.append(frame)
+    if not frames:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True))
+    combined.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
+    return combined.head(int(limit)).reset_index(drop=True)
 
-def fetch_metals_macro_news(asset_keywords,limit=50,*,as_of=None):
-    _assert_live_news_allowed(as_of=as_of, source_name="metals/macro RSS")
-    key=" OR ".join(asset_keywords); qs=[
-        f"({key}) gold silver Federal Reserve inflation dollar site:kitco.com",
-        f"({key}) central banks gold demand geopolitics site:mining.com",
-        f"({key}) silver demand supply deficit gold site:silverinstitute.org",
-        f"({key}) gold silver Reuters markets site:reuters.com",
-        f"({key}) ایران طلا نقره دلار بانک مرکزی site:irna.ir OR site:isna.ir OR site:tasnimnews.com",
-    ]
-    frames=[_google_news_rss(q,"en","US",max(8,limit//len(qs))) for q in qs[:4]]+[_google_news_rss(qs[4],"fa","IR",max(8,limit//len(qs)))]; frames=[x for x in frames if not x.empty]; return deduplicate_news(pd.concat(frames,ignore_index=True)).head(limit) if frames else pd.DataFrame()
+
+def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
+    """News coverage across three named international publishers, no API key."""
+    _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
+    keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))
+    frames = []
+    per_source = max(5, int(limit) // max(1, len(FOREIGN_NEWS_PUBLISHERS)))
+    for name, domain in FOREIGN_NEWS_PUBLISHERS.items():
+        frame = _google_news_rss(f"({keywords}) site:{domain}", "en", "US", per_source)
+        if not frame.empty:
+            frame["publisher_group"] = name
+            frames.append(frame)
+    if not frames:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True))
+    combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
+    return combined.head(int(limit)).reset_index(drop=True)
 
 def news_event_score(df,target="",as_of=None):
     if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}

@@ -1,0 +1,166 @@
+name: NOVA Android bootstrap and APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "NOVA_V15_5_0_ANDROID_GITHUB_REPO.zip"
+      - ".github/workflows/bootstrap-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bootstrap-and-build:
+    name: Extract source, test and build APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Safely extract uploaded NOVA archive
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import shutil
+          import stat
+          import zipfile
+
+          root = Path.cwd().resolve()
+          archive = root / "NOVA_V15_5_0_ANDROID_GITHUB_REPO.zip"
+
+          if archive.exists():
+              temp = root / ".nova-import-tmp"
+              if temp.exists():
+                  shutil.rmtree(temp)
+              temp.mkdir()
+
+              with zipfile.ZipFile(archive) as zf:
+                  for item in zf.infolist():
+                      name = PurePosixPath(item.filename)
+                      mode = item.external_attr >> 16
+                      if name.is_absolute() or ".." in name.parts:
+                          raise SystemExit(f"Unsafe archive path: {item.filename}")
+                      if stat.S_ISLNK(mode):
+                          raise SystemExit(f"Symbolic links are not allowed: {item.filename}")
+                      if not name.parts:
+                          continue
+                  zf.extractall(temp)
+
+              for source in temp.rglob("*"):
+                  if not source.is_file():
+                      continue
+                  relative = source.relative_to(temp)
+                  if relative.parts[0] == ".git":
+                      raise SystemExit("Archive must not contain Git metadata")
+                  destination = (root / relative).resolve()
+                  destination.relative_to(root)
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(source, destination)
+
+              shutil.rmtree(temp)
+              archive.unlink()
+              print("NOVA archive extracted safely.")
+          else:
+              print("Archive is already extracted; continuing with existing source.")
+
+          required = [
+              root / "android/app/build.gradle.kts",
+              root / "android/app/src/main/AndroidManifest.xml",
+              root / "android/app/src/main/java/com/mohsen/nova/MainActivity.kt",
+              root / "android/app/src/main/python/android_bridge.py",
+              root / "nova_services.py",
+              root / ".github/workflows/android-apk.yml",
+          ]
+          missing = [str(p.relative_to(root)) for p in required if not p.is_file()]
+          if missing:
+              raise SystemExit("Required NOVA files are missing: " + ", ".join(missing))
+          PY
+
+      - name: Commit extracted project sources
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Import NOVA 15.5.0 Android source project"
+            git push origin HEAD:main
+          else
+            echo "No source changes to commit."
+          fi
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Compile Python modules
+        run: python -m compileall -q .
+
+      - name: Run regression tests
+        run: pytest -q
+
+      - name: Smoke-test Android bridge with synthetic data only
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: |
+          python - <<'PY'
+          import json
+          import tempfile
+          import android_bridge
+
+          with tempfile.TemporaryDirectory(prefix="nova-mobile-ci-") as state:
+              initialized = json.loads(android_bridge.initialize(state, "", ""))
+              assert initialized["ok"] and initialized["paper_only"] is True
+              status = json.loads(android_bridge.status_json())
+              assert status["paper_only"] is True
+              analysis = json.loads(android_bridge.analysis_json(True, False, False, False, False))
+              assert analysis["ok"] and analysis["result"]["asset_count"] == 4
+              backtest = json.loads(
+                  android_bridge.backtest_json("BTC/USDT", "trend_follow_rsi", 10000.0, 1.0, True)
+              )
+              assert backtest["ok"] and backtest["result"]["data_mode"] == "SYNTHETIC_DEMO"
+          print("Android bridge smoke test passed (synthetic data; no live trades).")
+          PY
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build debug APK for on-device execution
+        working-directory: android
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Android-debug-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14

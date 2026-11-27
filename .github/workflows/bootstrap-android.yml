@@ -31,7 +31,62 @@ jobs:
       - name: Safely extract uploaded NOVA archive
         shell: bash
         run: |
-          grep -viE "^[[:space:]]*pytse-client([<=>[:space:]]|$)" requirements.txt > .ci-requirements.txt
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import shutil
+          import stat
+          import zipfile
+
+          root = Path.cwd().resolve()
+          archive = root / "NOVA_V15_5_0_ANDROID_GITHUB_REPO.zip"
+          temporary = root / ".nova-import-tmp"
+
+          if archive.is_file():
+              if temporary.exists():
+                  shutil.rmtree(temporary)
+              temporary.mkdir()
+              with zipfile.ZipFile(archive) as zf:
+                  for item in zf.infolist():
+                      name = PurePosixPath(item.filename.replace("\\\\", "/"))
+                      mode = item.external_attr >> 16
+                      if name.is_absolute() or ".." in name.parts:
+                          raise SystemExit(f"Unsafe archive path: {item.filename}")
+                      if stat.S_ISLNK(mode):
+                          raise SystemExit(f"Symbolic link rejected: {item.filename}")
+                  zf.extractall(temporary)
+
+              for source in temporary.rglob("*"):
+                  if not source.is_file():
+                      continue
+                  relative = source.relative_to(temporary)
+                  if relative.parts and relative.parts[0] == ".git":
+                      raise SystemExit("Git metadata is not accepted in the archive")
+                  destination = (root / relative).resolve()
+                  destination.relative_to(root)
+                  destination.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(source, destination)
+
+              shutil.rmtree(temporary)
+              archive.unlink()
+              print("NOVA source archive extracted.")
+          else:
+              print("No ZIP archive present; using already-imported project sources.")
+
+          # Remove a temporary file left by an earlier CI repair attempt.
+          (root / ".ci-requirements.txt").unlink(missing_ok=True)
+
+          required = [
+              "android/app/build.gradle.kts",
+              "android/app/src/main/AndroidManifest.xml",
+              "android/app/src/main/java/com/mohsen/nova/MainActivity.kt",
+              "android/app/src/main/python/android_bridge.py",
+              "nova_services.py",
+              "requirements.txt",
+          ]
+          missing = [name for name in required if not (root / name).is_file()]
+          if missing:
+              raise SystemExit("Missing NOVA project files: " + ", ".join(missing))
+          PY
 
       - name: Commit extracted project sources
         shell: bash
@@ -104,6 +159,11 @@ jobs:
         run: |
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Python 3.13 for Chaquopy host build
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
 
       - name: Set up Gradle 8.13
         uses: gradle/actions/setup-gradle@v4

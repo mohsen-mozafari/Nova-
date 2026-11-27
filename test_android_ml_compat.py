@@ -24,7 +24,8 @@ def _sample_data():
     x1 = rng.normal(loc=1.2, scale=0.45, size=(100, 3))
     X = np.vstack([x0, x1])
     y = np.concatenate([np.zeros(len(x0), dtype=int), np.ones(len(x1), dtype=int)])
-    return X, y
+    order = rng.permutation(len(y))
+    return X[order], y[order]
 
 
 def test_numpy_pipeline_fit_predict_and_metrics():

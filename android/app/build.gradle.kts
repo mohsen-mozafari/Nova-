@@ -53,8 +53,6 @@ chaquopy {
         pip {
             install("numpy>=1.24")
             install("pandas>=2.0")
-            install("scipy")
-            install("scikit-learn>=1.3")
             install("joblib>=1.3")
             install("requests>=2.31")
             install("yfinance>=0.2.40")

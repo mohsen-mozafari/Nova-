@@ -49,6 +49,8 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "") 
     path = Path(state_dir).expanduser()
     path.mkdir(parents=True, exist_ok=True)
     os.environ["TRADINGBOT_STATE_DIR"] = str(path)
+    # Android uses the bundled NumPy-only estimators because Chaquopy does not provide all sklearn/SciPy wheels for this target.
+    os.environ["NOVA_USE_NUMPY_ML"] = "1"
     os.environ["TRADINGBOT_PIT_DATA_DIR"] = str(path / "pit_data")
     os.environ["TRADINGBOT_RAW_MARKET_DATA_DIR"] = str(path / "raw_market_data")
     os.environ["TRADINGBOT_DECISION_MODE"] = "paper"

@@ -1,6 +1,7 @@
 """Research validation utilities: calibration, regime-aware diagnostics and stress tests."""
 from __future__ import annotations
 import math
+from statistics import NormalDist
 import numpy as np
 import pandas as pd
 import os
@@ -229,10 +230,12 @@ def approximate_deflated_sharpe_ratio(returns, *, n_trials: int = 1, periods_per
         psr["method_name"] = "approximate_dsr"
         return psr
     try:
-        from scipy.stats import norm
+        # The standard-library NormalDist avoids a SciPy runtime dependency
+        # on Android while preserving the expected-maximum-Sharpe approximation.
+        normal = NormalDist()
         euler_gamma = 0.5772156649015329
-        z1 = float(norm.ppf(1.0 - 1.0 / trials))
-        z2 = float(norm.ppf(1.0 - 1.0 / (trials * np.e)))
+        z1 = float(normal.inv_cdf(1.0 - 1.0 / trials))
+        z2 = float(normal.inv_cdf(1.0 - 1.0 / (trials * np.e)))
         # Under the standard normal benchmark approximation, SE(SR) ~ 1/sqrt(n).
         se = 1.0 / np.sqrt(max(1.0, float(psr["n"] - 1)))
         expected_max = se * ((1.0 - euler_gamma) * z1 + euler_gamma * z2)

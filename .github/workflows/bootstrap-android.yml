@@ -24,7 +24,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.12"
 
       - name: Safely extract uploaded NOVA archive
         shell: bash
@@ -101,6 +101,11 @@ jobs:
           else
             echo "No source changes to commit."
           fi
+
+      - name: Install native build libraries for legacy TSE dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxml2-dev libxslt1-dev zlib1g-dev
 
       - name: Install Python dependencies
         run: |

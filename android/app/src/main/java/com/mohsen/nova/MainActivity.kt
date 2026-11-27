@@ -543,9 +543,9 @@ private object SecretVault {
     private const val PREFS = "nova_secure_settings"
     private const val ALIAS = "nova.android.settings.aesgcm.v1"
 
-    private fun secretKey(): java.security.SecretKey {
+    private fun secretKey(): javax.crypto.SecretKey {
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        val old = keyStore.getKey(ALIAS, null) as? java.security.SecretKey
+        val old = keyStore.getKey(ALIAS, null) as? javax.crypto.SecretKey
         if (old != null) return old
         val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val spec = android.security.keystore.KeyGenParameterSpec.Builder(

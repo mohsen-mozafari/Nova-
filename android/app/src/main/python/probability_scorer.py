@@ -19,20 +19,26 @@ probability_scorer.py
 
 import pandas as pd
 import hashlib
+import os
 import numpy as np
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score
 
-try:
-    # FrozenEstimator از sklearn>=1.6 اضافه شده. CalibratedClassifierCV(cv="prefit")
-    # (روش قدیمی‌تر برای گفتن "این مدل از قبل fit شده، فقط کالیبره‌اش کن") در
-    # sklearn>=1.6 حذف/غیرفعال شده - نگاه کن به _fit_calibrated_model پایین.
-    from sklearn.calibration import FrozenEstimator
-    _HAS_FROZEN_ESTIMATOR = True
-except ImportError:
+_USE_NUMPY_ML = os.environ.get("NOVA_USE_NUMPY_ML", "0").strip().lower() in {"1", "true", "yes"}
+if not _USE_NUMPY_ML:
+    try:
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.calibration import CalibratedClassifierCV, FrozenEstimator
+        from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_score
+        _HAS_FROZEN_ESTIMATOR = True
+    except ImportError:
+        _USE_NUMPY_ML = True
+
+if _USE_NUMPY_ML:
+    from android_ml_compat import (
+        LogisticRegression, Pipeline, StandardScaler, CalibratedClassifierCV,
+        accuracy_score, brier_score_loss, log_loss, roc_auc_score,
+    )
     _HAS_FROZEN_ESTIMATOR = False
 
 from indicators import rsi, ema, atr

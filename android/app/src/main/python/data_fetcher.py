@@ -2,7 +2,7 @@
 data_fetcher.py
 دریافت داده OHLCV از بازارهای مختلف:
 - سهام / فارکس: از طریق yfinance
-- کریپتو: از طریق ccxt (صرافی‌هایی مثل Binance, KuCoin, ...)
+- کریپتو: Binance public REST API (بدون وابستگی CCXT در Android)
 - نوبیتکس: مستقیم از endpoint های عمومی (public) خودش
 
 توجه: این کتابخانه‌ها روی سیستم فعلی نصب نیستند و نیاز به اینترنت دارند.
@@ -58,18 +58,67 @@ def fetch_stock_or_forex(symbol: str, period: str = "1y", interval: str = "1d") 
 def fetch_crypto(symbol: str = "BTC/USDT", exchange_id: str = "binance",
                   timeframe: str = "1h", limit: int = 1000) -> pd.DataFrame:
     """
-    دریافت داده کریپتو با ccxt.
-    symbol مثال: 'BTC/USDT', 'ETH/USDT'
+    دریافت کندل‌های عمومی اسپات از Binance بدون CCXT.
+    این پیاده‌سازی برای Android از REST و requests استفاده می‌کند تا
+    به وابستگی‌های async مانند aiodns/pycares نیاز نداشته باشد.
+    symbol مثال: 'BTC/USDT' یا 'ETHUSDT'
     """
-    try:
-        import ccxt
-    except ImportError:
-        raise ImportError("ccxt نصب نیست. اجرا کن: pip install ccxt --break-system-packages")
+    exchange_key = (exchange_id or "binance").strip().lower()
+    hosts = {
+        "binance": "https://api.binance.com",
+        "binanceus": "https://api.binance.us",
+    }
+    if exchange_key not in hosts:
+        raise ValueError(
+            f"Android crypto adapter does not support exchange '{exchange_id}'. "
+            "Use Binance or the dedicated Nobitex data path."
+        )
 
-    exchange = getattr(ccxt, exchange_id)()
-    ohlcv = exchange.fetch_ohlcv(symbol, timeframe=timeframe, limit=limit)
-    df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
-    df["date"] = pd.to_datetime(df["timestamp"], unit="ms")
+    pair = (symbol or "").strip().upper()
+    if ":" in pair:
+        raise ValueError("Only spot symbols are supported by the Android Binance adapter.")
+    pair = pair.replace("/", "").replace("-", "")
+    if not pair or not pair.isalnum():
+        raise ValueError(f"Invalid crypto symbol: {symbol!r}")
+
+    allowed_timeframes = {
+        "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h",
+        "8h", "12h", "1d", "3d", "1w", "1M",
+    }
+    if timeframe not in allowed_timeframes:
+        raise ValueError(f"Unsupported Binance timeframe: {timeframe!r}")
+
+    try:
+        row_limit = max(1, min(1000, int(limit)))
+    except (TypeError, ValueError):
+        raise ValueError(f"Invalid candle limit: {limit!r}") from None
+
+    response = requests.get(
+        f"{hosts[exchange_key]}/api/v3/klines",
+        params={"symbol": pair, "interval": timeframe, "limit": row_limit},
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if isinstance(payload, dict):
+        message = payload.get("msg") or payload.get("message") or "Unknown provider error"
+        raise ValueError(f"Binance returned an error: {message}")
+    if not isinstance(payload, list) or not payload:
+        raise ValueError(f"No crypto candles returned for {pair}")
+
+    rows = []
+    for candle in payload:
+        if not isinstance(candle, (list, tuple)) or len(candle) < 6:
+            raise ValueError("Binance returned a malformed kline row")
+        rows.append((
+            int(candle[0]), float(candle[1]), float(candle[2]),
+            float(candle[3]), float(candle[4]), float(candle[5]),
+        ))
+
+    df = pd.DataFrame(
+        rows, columns=["timestamp", "open", "high", "low", "close", "volume"]
+    )
+    df["date"] = pd.to_datetime(df.pop("timestamp"), unit="ms", utc=True)
     return df[["date", "open", "high", "low", "close", "volume"]]
 
 

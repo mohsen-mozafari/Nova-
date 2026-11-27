@@ -1,2 +1,71 @@
-# Nova-
-Notjing
+# NOVA V15.5.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
+
+
+## اجرای گرافیکی در Windows 11 (GUI Patch 1)
+
+NOVA علاوه بر ابزارهای CLI، دارای داشبورد محلی و لانچر دسکتاپ است. برای نصب اولیه، `NOVA_SETUP.bat` را فقط یک بار اجرا کنید. سپس میانبر `NOVA Desktop` یا فایل `NOVA_START.bat` را باز کنید. در لانچر روی «شروع NOVA» کلیک کنید تا داشبورد در مرورگر باز شود. اجرای روزمره نیازی به تایپ دستور در CMD ندارد.
+
+راهنمای کامل نصب، تنظیم فایل `.env`، اجرای داشبورد، توقف سرویس و عیب‌یابی در `NOVA_RUNBOOK.md` قرار دارد. رابط گرافیکی با Streamlit اجرا می‌شود و وابستگی‌های آن در `requirements-gui.txt` آمده‌اند.
+
+**ایمنی:** این patch فقط رابط کاربری و راه‌اندازی را اضافه می‌کند. NOVA همچنان research/shadow/paper-only است و مسیر ثبت سفارش واقعی ندارد. داده مصنوعی صرفاً برای smoke/demo است و نباید به‌عنوان اطلاعات بازار یا مبنای تصمیم مالی استفاده شود.
+
+## اجرای نسخه اندروید (On-device APK)
+
+برای نسخه‌ای که هستهٔ Python را داخل خود APK و روی گوشی اجرا می‌کند، پوشهٔ `android/` و گردش‌کار `.github/workflows/android-apk.yml` را ببین. این نسخه به سرور NOVA نیاز ندارد؛ قیمت/خبر زنده و Gemini در صورت فعال‌شدن، مستقیماً از APIهای بیرونی و از اینترنت گوشی دریافت می‌شوند. گزارش تبدیل در `NOVA_ANDROID_PORT_REPORT.md` است.
+
+## هدف
+V13 پروژه را از یک pipeline ترکیبی به یک معماری تفکیک‌شده‌ی research → deployment → live inference تبدیل می‌کند.
+
+### مرزهای اجباری
+- Live / paper inference هرگز مدل را fit یا promote نمی‌کند.
+- Training فقط از `model_service.train_all_horizons` انجام می‌شود.
+- Historical mode تمام external AI/search و داده‌ی بدون timestamp را مسدود می‌کند.
+- `سیلور` دیگر با provider بورس تهران جعل نمی‌شود و provider تخصصی بورس کالا نیاز دارد.
+- USDT/IRR صریحاً proxy است و در هیچ جای کد به‌عنوان USD/IRR واقعی معرفی نمی‌شود.
+- Gemini یک challenger است، نه source of truth؛ quota، rate-limit و fallback policy دارد.
+
+### مسیرها
+`Raw/PIT Data → Feature Store → Research Training → Candidate → Development OOS Gates → Champion → Read-only Inference → Risk/Execution → Journal → Learning/Challenger`
+
+### اجرای تست
+```bash
+pytest -q
+```
+اجرای کامل باید بدون وابستگی به ترتیب تست‌ها موفق باشد.
+
+### آموزش صریح مدل
+```python
+from model_service import train_all_horizons
+run = train_all_horizons("BTC/Nobitex", df, cost_bps=35, promote=True)
+```
+
+### inference فقط از champion
+```python
+from model_service import infer_all_horizons
+out = infer_all_horizons("BTC/Nobitex", live_df)
+```
+
+### نکته تولید
+Free tier در Gemini به معنی رایگان/نامحدود بودن production نیست. برای اجرای اقتصادی باید quota و billing را جداگانه مدیریت کرد.
+
+**این پروژه تضمین سود نمی‌دهد. موفقیت باید روی داده‌ی کاملاً unseen، بعد از cost/slippage و shadow-live سنجیده شود.**
+
+
+### V15.4.0 hardening — Claude review reconciliation
+- Calibrated probability guard rejects near-constant Platt scaling and large AUC regressions; it falls back to the fitted base model instead of exposing a misleading calibrated=True state.
+- Live PSI drift uses a persisted training reference, a minimum 200-sample recent window, and adaptive bins. Unknown drift is non-fatal in research/paper but fail-closed for any future production mode.
+- Champion promotion and horizon participation use development-only AUC and Brier Skill Score instead of fixed-threshold accuracy as the primary gate.
+- The Iranian `سیلور` instrument now has a verified local TSETMC fallback through the same TSE/pytse-client stack used for Iranian listed funds; global `SI=F` remains a reference market, never a substitute for the local fund.
+- Iranian news queries use the real `site:` search operator and add source-targeted metals coverage from Kitco, Mining.com, Silver Institute, Reuters, and Iranian sources.
+- A versioned 1405 Iranian holiday provider is enabled by default, with an environment override for additional calendars.
+- Gemini 3.x request construction no longer sends the removed legacy `temperature` parameter; Gemini remains an external challenger and historical replay cannot call live AI/search.
+- The cross-market BTC/ETH premium features were already wired into the probability pipeline in V15.3; they were verified rather than duplicated.
+
+### V15.3.0 hardening
+- Historical Nobitex acquisition checkpoints are crash-safe: a checkpoint advances only after a durable, hash-verified chunk is persisted; legacy cursor-only checkpoints are ignored rather than trusted.
+- Research manifests fail closed on failed/incomplete datasets, coverage/gaps, missing artifacts, or SHA-256 mismatches.
+- PIT event queries exclude future factual events and only allow future scheduled events when explicitly typed as scheduled; event timestamps accept both naive and timezone-aware inputs.
+- SELL is never treated as a synthetic short in spot/ETF learning. Realized spot exits require an existing long position; short counterfactuals remain explicitly labeled as counterfactuals.
+- Horizon weighting and champion promotion use development walk-forward metrics only; the locked final test is report-only.
+- Sharpe/PSR diagnostics support frequency-aware annualization and the old DSR label is now an explicit approximate DSR diagnostic.
+- A hash-addressed research experiment ledger records dataset/code/config/candidate provenance for explicit training runs.

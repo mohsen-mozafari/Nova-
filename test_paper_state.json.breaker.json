@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "config": {
+    "daily_loss_limit_pct": 3.0,
+    "max_consecutive_losses": 4,
+    "max_stale_candles": 2,
+    "max_spread_pct": 2.0,
+    "max_consecutive_api_failures": 5
+  },
+  "states": {
+    "TEST/USDT": {
+      "day_start_equity": 1000,
+      "day_start_date": "2026-09-11",
+      "consecutive_losses": 0,
+      "consecutive_api_failures": 0,
+      "tripped_reasons": [
+        "داده بازار 1150 کندل عقب‌تر از انتظار است (سقف: 2) - احتمال قطعی دریافت داده"
+      ]
+    }
+  }
+}

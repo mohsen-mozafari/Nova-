@@ -1,0 +1,239 @@
+{
+  "release": "NOVA V15.4.0",
+  "date": "2026-09-04",
+  "test_status": "312 passed, 0 failed",
+  "compileall": "passed",
+  "coverage": "~78%",
+  "drift_stress": {
+    "trials": 300,
+    "mean_psi": 0.05617,
+    "high_rate": 0.0
+  },
+  "calibration_stress": {
+    "runs": 32,
+    "collapse_fallbacks": 0
+  },
+  "full_stack_replay": {
+    "status": "ok",
+    "rows": 6,
+    "live_external_calls": false,
+    "point_in_time": true,
+    "future_matching": false
+  },
+  "files_checked": [
+    {
+      "path": "FINAL_HARDENING_REPORT_2026-09-04_V15_4_0.md",
+      "sha256": "a27479d06dcfa526ea9beec39e69383b13f2b0a0de52b629f355e3afe530d247"
+    },
+    {
+      "path": "README.md",
+      "sha256": "c6837d8395a7c1d622c42d6fc6b7d868bdeafa4784c6c3edcc438c202684ad67"
+    },
+    {
+      "path": "V15_4_0_RELEASE_NOTES.md",
+      "sha256": "75105db41130e515ceb0926be59d2bb4315b7d93e0ce0a8673cfd9dfa8633c9d"
+    },
+    {
+      "path": "VERSION.py",
+      "sha256": "64af0434b149ed3c4ecc5e9b6d98592859726ba1fc745b17d5ba8651f9580562"
+    },
+    {
+      "path": "ai_second_opinion.py",
+      "sha256": "dda9b1bc7bff6ebf00e0a56995149f9983941f38d79762fa9cf74a1bfb229d12"
+    },
+    {
+      "path": "commodity_provider.py",
+      "sha256": "4aaac30393b4a1df160a4614c57173b79ca7fe45ed61077cc5a5cc6aba6284a3"
+    },
+    {
+      "path": "decision_engine.py",
+      "sha256": "45e0ba3e68d01060e82f65b71bb236d2a0a5c8b07782b44f33086c5d0a5676b7"
+    },
+    {
+      "path": "iran_holidays.py",
+      "sha256": "74567cf4fd8ff50d5fc2f1fd5845a18a054d278401d0048607396e09b81ebfaf"
+    },
+    {
+      "path": "market_calendar.py",
+      "sha256": "6d9d8bcccb5878aba9de72216809437d41fd925d74352e4bbc52a720a86d9a29"
+    },
+    {
+      "path": "model_registry.py",
+      "sha256": "a587d94dd72d953194c4a8bb088909351a8d5e7d2c078046204953ff2b48f89f"
+    },
+    {
+      "path": "multi_horizon.py",
+      "sha256": "e002b0706f068a07d0e8918343ad19d5c3fd25400ed8724551be7a0dfc309dc9"
+    },
+    {
+      "path": "news_analyzer.py",
+      "sha256": "50096c10ae03f7ea551974e0caf8b9f81502bb770c4fd5550781ef3924a03004"
+    },
+    {
+      "path": "probability_scorer.py",
+      "sha256": "d7cdda2e9e8c9b93c34c9de0667f76cad26eb75d110f8e5d2e895e66ddc3b359"
+    },
+    {
+      "path": "test_audit_2026_08_17.py",
+      "sha256": "25be0b19a919f9135a16e2f753aae1ff7baf3f6326e922221003b50c020ed366"
+    },
+    {
+      "path": "test_claude_review_round.py",
+      "sha256": "30117523c674f6411ee81be77389583672c00ff856726bca74415903c6cc0951"
+    },
+    {
+      "path": "test_cost_consistency_journal.py",
+      "sha256": "7e5166dd83539373d5a89957ac0411e2531a62d6428709befb4f2f11c8426407"
+    },
+    {
+      "path": "test_final_hardening.py",
+      "sha256": "669672034705659d6af5f0ffb8e651266c7d441f5108eef318dc23b4a6ee2290"
+    },
+    {
+      "path": "test_final_project_hardening.py",
+      "sha256": "e43eca93b1a6f1d5fa03fd7dfc8b72ac96ced842832928488106fd98237ce96f"
+    },
+    {
+      "path": "test_hardening_round6.py",
+      "sha256": "6e1ffe4d3e1bae1cd0f28747336a447ca1e818542748e88fa20816c9b252605d"
+    },
+    {
+      "path": "test_historical_data_engine.py",
+      "sha256": "93381b2891461760862ea9badc5264e723af38f5ed8c06ce1282e470bdaea7db"
+    },
+    {
+      "path": "test_indicators_invariants.py",
+      "sha256": "eb05c71aaf7610ee2e4282302192307e12e0d1199c2fd6ffb2efa717f86d7c4d"
+    },
+    {
+      "path": "test_learning_evolution.py",
+      "sha256": "304a2b1dc4896feb5fa1abc86d2c552b0bd5d1facb3e51fa985826919b0029a1"
+    },
+    {
+      "path": "test_market_calendar_iran.py",
+      "sha256": "ae1b9dae573d847ba66201cee734d5d9065244caaac05509a9e770afe0468d52"
+    },
+    {
+      "path": "test_market_research_framework.py",
+      "sha256": "188914c4ff3cc9934c0495376c266295559faa13afb6e6e14ff79511424a2219"
+    },
+    {
+      "path": "test_news_persian.py",
+      "sha256": "f17dc6ab44286ba37d3cfb22a068769f586ef7de0689383effdf091eb291b90d"
+    },
+    {
+      "path": "test_nova_update.py",
+      "sha256": "fd37dfdb128590e21d3af8d0b5da4a5d1ffaa589c5974360e46ccffcf494536e"
+    },
+    {
+      "path": "test_nova_v15_additions.py",
+      "sha256": "8cf85f817d62d2dd252fbb780bb3bed646f62bfb166c96c6447eecbd5334221b"
+    },
+    {
+      "path": "test_p0_hardening.py",
+      "sha256": "2085e1d349f70cbcef1ee41e0aae53c54be4692771556b244508e553ba5bb6fa"
+    },
+    {
+      "path": "test_paper_state.json.breaker.json",
+      "sha256": "b3f31ed2b9b8178fe3ae34f616100b1831fa8a4906bf53e028d3663ce220f338"
+    },
+    {
+      "path": "test_project_v8_hardening.py",
+      "sha256": "ed12cefcbca7bf585a21165cb79fd627ae8ecbed94ef4ff027389e435f44f4c7"
+    },
+    {
+      "path": "test_real_historical_research.py",
+      "sha256": "7fa01674fc8f3d4e88faa5c570c89e21030880a0cd0bbc35040f0b046fa6341f"
+    },
+    {
+      "path": "test_release_15_2_hardening.py",
+      "sha256": "a8857a0a59f85457859a2a91f0d9afb700854167c2767c4fc6edb84ae60294a6"
+    },
+    {
+      "path": "test_research_hardening_v13_1.py",
+      "sha256": "7abc8c4522ec08584971734785b8602931da16485a91213cdc77492ac66d3fbb"
+    },
+    {
+      "path": "test_research_lock.py",
+      "sha256": "368411f4beb820866eb4bb47bbd9d76424c9002970dacc047d41a662cfb0ec79"
+    },
+    {
+      "path": "test_review_fixes.py",
+      "sha256": "5ab57b6c08cf71618dffb7cbe8c3543ff8db50b714654684209292fe2cd5e7a3"
+    },
+    {
+      "path": "test_review_fixes_round3.py",
+      "sha256": "7fce292e39539f9cd1475cffc1a5cead11b6e50c69fd7484e47425cfc41d8430"
+    },
+    {
+      "path": "test_review_fixes_round4.py",
+      "sha256": "4e877f358f65b793553e5c14a4a75e425c479b98e676244cfa8e1abfb4bf9e0d"
+    },
+    {
+      "path": "test_review_fixes_round5.py",
+      "sha256": "958e2f8a59e7cb9f9b65d020916f8b2db1ba0622aa5c9f336aa1e4f84dacef54"
+    },
+    {
+      "path": "test_round7_hardening.py",
+      "sha256": "50d8baf977e40753f5ead0de96eba1f5181ce63f4a6c59c8421b6bb59367b2fc"
+    },
+    {
+      "path": "test_smoke.py",
+      "sha256": "dc32f1747c8d42c0d279ccbe4e570b270b6d9a0d96b8435fcd487c167cb56e9c"
+    },
+    {
+      "path": "test_v10_deep_hardening.py",
+      "sha256": "f61568831279d4e1be21b081b767ac5b7aca4293ca64280620ccf7686bdcee9c"
+    },
+    {
+      "path": "test_v11_hardening.py",
+      "sha256": "548897326ea66793649e98335ced56093929612d4df957ed5787b95b69b93663"
+    },
+    {
+      "path": "test_v12_research_grade.py",
+      "sha256": "79f22ce9ff8249cf9724b6bbeb8934108a36e73c8dea421430ea6be92bfbfd49"
+    },
+    {
+      "path": "test_v13_architecture.py",
+      "sha256": "d8edb4fcdbc63b540eb149e6b152fc72b89b7b20cec9e01a12cfa6b44800d7b8"
+    },
+    {
+      "path": "test_v15_hardening.py",
+      "sha256": "71cf660ef0b471fcec0c696c1966d7f63a2900a8729c0c89089499ea8273b440"
+    },
+    {
+      "path": "test_v15_pipeline.py",
+      "sha256": "0d2d1462e642db2b5e39e85dc3cb4a1a62ac8692821e7494ca195086fbdad05e"
+    },
+    {
+      "path": "test_v16_hardening.py",
+      "sha256": "f6191d95d21d3d7bfc75324ddea81e072d7ddba1de216832b7d04f14a7465591"
+    },
+    {
+      "path": "test_v17_hardening.py",
+      "sha256": "79d6660e4b2c4ca20ff4ed977c49a382dde6c86a935ae9ac5b6bac4100f1594e"
+    },
+    {
+      "path": "test_v2_hardening.py",
+      "sha256": "4826e93efdb7d79a063940436f575eb66518e2a3b197031a609d13a0feadf659"
+    },
+    {
+      "path": "test_v3_hardening.py",
+      "sha256": "d7de8509cd2de8e48b3cd2ffad11ca1380f147ac681de86aca869129a85068ce"
+    },
+    {
+      "path": "test_v4_hardening.py",
+      "sha256": "2c0943debcb09f6be03dfb670690fc5f91f5bad330df5b4603c2cc3857a5ddb7"
+    },
+    {
+      "path": "test_v7_research_hardening.py",
+      "sha256": "b89175a5987c1e8b2f1f18bf33410b908679b38df71fdf0d0501b97d3d24be1c"
+    },
+    {
+      "path": "test_v9_hardening.py",
+      "sha256": "8197a9d37965857f4c9e1ae39f4943a9586306a63870b0e64bd617fa3ede696b"
+    }
+  ],
+  "production_enabled": false,
+  "profitability_claim": false
+}

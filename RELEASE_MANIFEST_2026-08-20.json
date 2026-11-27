@@ -1,0 +1,29 @@
+{
+  "version": "15.2.0",
+  "release_date": "2026-08-20",
+  "codename": "PIT + Non-Overlapping OOS + Historical Microstructure",
+  "baseline_tests_before_changes": 290,
+  "changes": [
+    "Strict PIT filtering and cache partitioning for live news providers",
+    "Removed unsafe raw cross-market fallback in relative-strength factor",
+    "Replaced overlapping horizon-return OOS proxy with stateful non-overlapping portfolio backtest",
+    "Added unified dataset quality helper and Nobitex gap gate",
+    "Added append-only historical microstructure store and optional Nobitex stream persistence",
+    "Moved Gemini model selection to runtime configuration with a current GA Flash default and legacy compatibility",
+    "Added regression/security tests for the new research-integrity constraints"
+  ],
+  "safety": {
+    "paper_only": true,
+    "historical_external_ai_blocked": true,
+    "historical_live_news_blocked": true
+  },
+  "note": "No live trading enablement was introduced by this release.",
+  "final_tests_passed": 296,
+  "final_tests_failed": 0,
+  "verification": {
+    "pytest": "296 passed, 0 failed",
+    "compileall": "passed",
+    "ast_parse": "122 python files, 0 errors",
+    "coverage_total_pct": 77
+  }
+}

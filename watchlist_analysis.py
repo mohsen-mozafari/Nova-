@@ -1,0 +1,289 @@
+"""End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
+import argparse,hashlib
+import pandas as pd
+from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from multi_horizon import fit_all_horizons
+from instrument_registry import resolve
+from multi_factor import analyze_gold_silver_fund,analyze_crypto
+from horizon import infer_timeframe_minutes
+import trade_journal
+
+
+def _attach_probability(report, price_df, horizon_days, extra_features=None, cost_bps=None, *, research_fit=True):
+    """Attach model metadata. Research mode may fit; normal analysis is read-only champion inference."""
+    try:
+        if getattr(report,"metadata",None) is None: report.metadata={}
+        if "date" in price_df.columns and len(price_df):
+            ts=pd.to_datetime(price_df["date"].iloc[-1],utc=True,errors="coerce")
+            if pd.notna(ts): report.metadata["as_of"]=ts.isoformat()
+        from runtime_config import DECISION_MODE, ALLOW_LIVE_TRAINING
+        from model_service import train_all_horizons, infer_all_horizons
+        if research_fit:
+            all_meta=fit_all_horizons(price_df,extra_features=extra_features,cost_bps=cost_bps)
+            report.metadata["training_mode"]="research"; report.metadata["probability_models_by_horizon"]=all_meta.get("horizon_models",{})
+        else:
+            try:
+                all_meta=infer_all_horizons(report.symbol,price_df,extra_features=extra_features,allow_degraded=True,selected_horizon_days=horizon_days)
+            except Exception as exc:
+                all_meta={"horizon_models":{},"horizon_errors":{"all":str(exc)}}
+            report.metadata["training_mode"]="champion_inference"; report.metadata["probability_models_by_horizon"]=all_meta.get("horizon_models",{})
+        selected_code = all_meta.get("selected_horizon")
+        canonical=(all_meta.get("horizon_models") or {}).get(selected_code) or (all_meta.get("selected_horizon_model") or {}) or (all_meta.get("horizon_models") or {}).get("MEDIUM") or next(iter((all_meta.get("horizon_models") or {}).values()),{})
+        if selected_code:
+            report.metadata["selected_horizon"] = selected_code
+        if not canonical:
+            canonical={"probability_up":0.5,"probability_down":0.5,"fitted":False,"calibrated":False,"production_eligible":False,"degraded":True,"trained_in_live_path":False}
+        report.probability_up=canonical.get("probability_up")
+        report.metadata["probability_model"]=canonical
+    except Exception as exc:
+        report.metadata["probability_model"]={"fitted":False,"error":str(exc),"trained_in_live_path":False}
+
+def _cross_features_for_price(price_df,cross,asset):
+    if cross is None or cross.empty: return None
+    left=price_df[["date"]].copy(); left["date"]=pd.to_datetime(left["date"],utc=True,errors="coerce")
+    right=cross.copy(); right["date"]=pd.to_datetime(right["date"],utc=True,errors="coerce")
+    from data_integrity import tolerance_for_timeframe
+    from runtime_config import CROSS_MARKET_MAX_AGE_MULTIPLIER
+    timeframe = infer_timeframe_minutes(price_df.get("date", [])) or 1440
+    out=pd.merge_asof(left.sort_values("date"),right.sort_values("date"),on="date",direction="backward",tolerance=pd.Timedelta(tolerance_for_timeframe(timeframe, multiplier=CROSS_MARKET_MAX_AGE_MULTIPLIER)))
+    pref=asset.lower()+"_"
+    return out[[c for c in out.columns if c!="date" and (c.startswith(pref) or c=="usdt_irt")]].reset_index(drop=True)
+
+def _attach_source_quality(report, market=None, **sources):
+    """Record source timestamps/ages and conservative quality metadata.
+
+    `market` is explicit for OHLCV quality evaluation; the previous implementation
+    referenced an out-of-scope `symbol` variable and silently converted that bug into
+    a 0.5 quality score. Quality failures are now fail-closed (0.0) and diagnosable.
+    """
+    import pandas as pd
+    qualities=[]
+    quality_map={}
+    from market_quality import evaluate_ohlcv_quality
+    explicit_market = str(market).lower() if market else None
+    for name, df in sources.items():
+        q=1.0
+        last_ts=None
+        error=None
+        try:
+            if df is None or len(df)==0:
+                q=0.0
+                error="empty_source"
+            elif all(c in df.columns for c in ["date","open","high","low","close","volume"]):
+                mkt = explicit_market or ("nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse")
+                q = float(evaluate_ohlcv_quality(df, market=mkt, as_of=report.metadata.get("as_of")).score)
+                ts = pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
+                if not ts.empty:
+                    last_ts=ts.iloc[-1].isoformat()
+            elif "date" in df.columns:
+                ts=pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
+                if not ts.empty:
+                    last_ts=ts.iloc[-1].isoformat()
+                    ref_ts = pd.to_datetime(report.metadata.get("as_of"), utc=True, errors="coerce") if report.metadata.get("as_of") else pd.Timestamp.now(tz="UTC")
+                    if pd.isna(ref_ts): ref_ts = pd.Timestamp.now(tz="UTC")
+                    age_hours=max(0.0,(ref_ts-ts.iloc[-1]).total_seconds()/3600)
+                    if age_hours>168: q=0.7
+                    elif age_hours>72: q=0.85
+        except Exception as exc:
+            q=0.0
+            error=f"{type(exc).__name__}: {exc}"
+        age_seconds=None
+        if last_ts:
+            try:
+                reference = pd.to_datetime(report.metadata.get("as_of"), utc=True, errors="coerce") if report.metadata.get("as_of") else pd.NaT
+                if pd.isna(reference): reference = pd.Timestamp.now(tz="UTC")
+                age_seconds=max(0.0,(reference-pd.to_datetime(last_ts,utc=True)).total_seconds())
+            except Exception:
+                age_seconds=None
+        quality_map[name]={
+            "quality":round(max(0.0,min(1.0,q)),3),
+            "last_timestamp":last_ts,
+            "age_seconds":age_seconds,
+            "freshness_score":round(max(0.0,min(1.0,1.0-(age_seconds/604800.0 if age_seconds is not None else 1.0))),3),
+            "error":error,
+        }
+        qualities.append(max(0.0,min(1.0,q)))
+    source_quality=float(sum(qualities)/len(qualities)) if qualities else 0.0
+    report.data_quality=min(float(report.data_quality), source_quality)
+    report.metadata["source_quality"] = quality_map
+    report.metadata["data_quality_gate"] = {"value":round(report.data_quality,3)}
+
+def _seed(symbol):
+    return int.from_bytes(hashlib.sha256(symbol.encode("utf-8")).digest()[:4], "big") % 1000
+def _history_for_journal(symbol,use_synthetic):
+    if use_synthetic:return generate_synthetic_data(90,_seed(symbol))
+    spec=resolve(str(symbol))
+    if spec.instrument_id == "AYAR_TSETMC":
+        return fetch_tse_fund(spec.symbol)
+    if spec.instrument_id == "SILVER_NOVA":
+        from commodity_provider import fetch_silver
+        return fetch_silver(spec.symbol)
+    return fetch_nobitex(spec.symbol,days_back=60)
+def _current_price_for_journal(symbol,use_synthetic):
+    if use_synthetic:return float(generate_synthetic_data(10,_seed(symbol))["close"].iloc[-1])
+    spec=resolve(str(symbol))
+    if spec.instrument_id == "AYAR_TSETMC":
+        return float(fetch_tse_fund(spec.symbol)["close"].iloc[-1])
+    if spec.instrument_id == "SILVER_NOVA":
+        from commodity_provider import fetch_silver
+        return float(fetch_silver(spec.symbol)["close"].iloc[-1])
+    return float(fetch_nobitex(spec.symbol)["close"].iloc[-1])
+def _ai_evidence(report, extra=None, price_df=None, cross_df=None):
+    """Build a strictly independent second-opinion evidence packet.
+
+    Internal probabilities, scores, model health, risk gates and recommendations are
+    deliberately omitted so Gemini cannot anchor on the bot's own answer.
+    """
+    meta=getattr(report,"metadata",{}) or {}
+    raw_sources={}
+    for name, item in (meta.get("source_quality",{}) or {}).items():
+        raw_sources[name]={k:item.get(k) for k in ("last_timestamp","age_seconds") if k in item}
+    raw_news=[]
+    for f in getattr(report,"factors",[]) or []:
+        news=(getattr(f,"metadata",{}) or {}).get("news")
+        if isinstance(news,dict):
+            raw_news.extend(news.get("articles") or news.get("headlines") or [])
+        elif isinstance(news,list):
+            raw_news.extend(news)
+    packet = {
+        "symbol": report.symbol,
+        "market_snapshot": extra or meta.get("evidence_snapshot",{}),
+        "news": raw_news[:200],
+        "source_metadata": raw_sources,
+        "as_of": meta.get("as_of"),
+        "independence_contract": {
+            "forbidden_inputs": ["model probabilities","bot score","bot recommendation","trade quality","risk gate","expected return from bot"]
+        },
+        "provenance": {"as_of": meta.get("as_of"), "source_quality": raw_sources},
+    }
+    if price_df is not None and not price_df.empty:
+        cols=[c for c in ("date","open","high","low","close","volume") if c in price_df.columns]
+        history=price_df[cols].copy().tail(168)
+        if "date" in history:
+            history["date"]=pd.to_datetime(history["date"],utc=True,errors="coerce").dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if "close" in history.columns:
+            history["return_1"] = pd.to_numeric(history["close"],errors="coerce").pct_change()
+            history["range_pct"] = (pd.to_numeric(history.get("high"),errors="coerce")/pd.to_numeric(history.get("low"),errors="coerce")-1) if "high" in history and "low" in history else None
+            history["realized_vol_20"] = pd.to_numeric(history["close"],errors="coerce").pct_change().rolling(20).std()
+        packet["market_history"] = history.replace([float("inf"),float("-inf")],pd.NA).tail(168).to_dict("records")
+    if cross_df is not None and not cross_df.empty:
+        keep=[c for c in cross_df.columns if c == "date" or c.startswith(report.symbol.split("/")[0].lower()+"_") or c == "usdt_irt" or c.startswith("quote_") or "premium" in c]
+        packet["cross_market_history"] = cross_df[keep].tail(120).to_dict("records") if keep else cross_df.tail(120).to_dict("records")
+    return packet
+
+def _fetch_silver(symbol):
+    from commodity_provider import fetch_silver
+    return fetch_silver(symbol)
+
+
+def validate_required_assets(reports, *, required_symbols=("عیار", "سیلور", "BTC", "ETH")):
+    """Fail-closed validation for the mandatory four-asset watchlist."""
+    symbols={str(getattr(r,"symbol","")).strip().upper() for r,_ in reports}
+    missing=[]
+    joined=" ".join(symbols)
+    for required in required_symbols:
+        if str(required).upper() not in joined:
+            missing.append(str(required))
+    return {"ok": not missing and len(reports)==4, "missing": missing, "count": len(reports), "symbols": sorted(symbols)}
+
+
+def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbook, reports, fx, usd):
+    """Fail closed for decision mode when mandatory evidence is missing.
+
+    Research/synthetic runs remain intentionally permissive; paper/shadow/production
+    decision paths require market, macro, news, and order-book evidence plus AI when
+    external AI is explicitly enabled.
+    """
+    from runtime_config import DECISION_MODE, REQUIRE_FULL_DECISION_EVIDENCE, ALLOW_EXTERNAL_AI
+    if use_synthetic or DECISION_MODE == "research" or not REQUIRE_FULL_DECISION_EVIDENCE:
+        return {"ok": True, "reasons": []}
+    reasons=[]
+    if fx is None: reasons.append("macro_fx_missing")
+    if usd is None: reasons.append("global_market_context_missing")
+    if not use_news: reasons.append("news_not_requested")
+    if not use_orderbook: reasons.append("orderbook_not_requested")
+    if ALLOW_EXTERNAL_AI and not use_ai: reasons.append("ai_not_requested")
+    if not reports: reasons.append("no_asset_reports")
+    for r in reports:
+        if r is None: reasons.append("null_asset_report")
+    return {"ok": not reasons, "reasons": reasons}
+
+def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fund_symbol="سیلور",record_to_journal=True,horizon_days=None,notify_telegram=False,use_orderbook=False,strict_required_assets=True):
+    if horizon_days is None:
+        from runtime_config import MEDIUM_HORIZON_DAYS
+        horizon_days = MEDIUM_HORIZON_DAYS
+    reports=[]
+    try: usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else fetch_usd_index()
+    except Exception as e: print("DXY رد شد:",e); usd=None
+    try: fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usd_irr_proxy()
+    except Exception as e: print("USDTIRT رد شد:",e); fx=None
+    required_failures=[]
+    try:
+        fund=generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار"); metal=generate_synthetic_data(seed=102,drift=.0006,vol=.008,start_price=2000) if use_synthetic else fetch_global_metal("GC=F"); r=analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False); _attach_source_quality(r,market="عیار",fund=fund,global_metal=metal,usd=usd,fx=fx); r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1])}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
+    except Exception as e:
+        required_failures.append(f"عیار:{e}"); print("عیار رد شد:",e)
+    try:
+        fund=generate_synthetic_data(seed=201,drift=.0018,vol=.018,start_price=30000) if use_synthetic else _fetch_silver(silver_fund_symbol); metal=generate_synthetic_data(seed=202,drift=.0005,vol=.014,start_price=25) if use_synthetic else fetch_global_metal("SI=F"); r=analyze_gold_silver_fund(f"{silver_fund_symbol} (نقره)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("سیلور"),research_fit=False); _attach_source_quality(r,market="iran_silver",fund=fund,global_metal=metal,usd=usd,fx=fx); r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1])}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
+    except Exception as e:
+        required_failures.append(f"{silver_fund_symbol}:{e}"); print("سیلور رد شد:",e)
+    try:
+        if use_synthetic:
+            btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000); btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000); eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000); eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+        else:
+            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=d["USDTIRT"]
+        d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
+        cross=build_cross_market_features(d)
+        for asset,usdt,irt in (("BTC",btc_usdt,btc_irt),("ETH",eth_usdt,eth_irt)):
+            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
+    except Exception as e: print("کریپتو دو-قیمتی رد شد:",e)
+    validation = validate_required_assets(reports)
+    if strict_required_assets and not validation["ok"]:
+        raise RuntimeError(f"mandatory watchlist incomplete: missing={validation['missing']}, count={validation['count']}")
+    if not strict_required_assets and not validation["ok"]:
+        # Degraded observation mode is explicitly non-trading: partial watchlists
+        # may be inspected but must never reach the decision/journal layers.
+        return reports, ids if 'ids' in locals() else {}
+    ai_results={}; decisions=[]
+    if use_ai:
+        from ai_second_opinion import get_independent_ai_opinion
+        for r,_ in reports:
+            try:
+                ai_results[r.symbol]=get_independent_ai_opinion(
+                    r.symbol, evidence=_ai_evidence(
+                        r, r.metadata.get("quotes") or r.metadata.get("evidence_snapshot") or r.metadata.get("cross_market_latest"),
+                        price_df=r.metadata.get("_ai_price_history"),
+                        cross_df=r.metadata.get("_ai_cross_history"),
+                    )
+                )
+            except Exception as e: print("AI رد شد:",e)
+    ids={}
+    gate = _full_decision_evidence_gate(use_synthetic=use_synthetic, use_news=use_news, use_ai=use_ai, use_orderbook=use_orderbook, reports=reports, fx=fx, usd=usd)
+    if not gate["ok"]:
+        for r, _price in reports:
+            r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": gate["reasons"]}
+            r.recommendation = "HOLD"
+            r.metadata["no_trade_reason_codes"] = list(gate["reasons"])
+        if DECISION_MODE != "research" and record_to_journal:
+            record_to_journal = False
+    for r,price in reports:
+        print(f"{r.symbol}: score={r.final_score:+.3f}, p_up={(r.probability_up or .5)*100:.1f}% -> {r.recommendation}")
+        d = None
+        if r.symbol in ai_results:
+            from decision_engine import make_final_decision,print_final_decision; d=make_final_decision(r,ai_results[r.symbol]); print_final_decision(d); decisions.append(d); ai_score=d.ai_score
+        else:
+            from decision_engine import make_final_decision
+            d=make_final_decision(r,{}); ai_score=None
+        # Expose the exact core arbiter decision to downstream UI/API consumers.
+        # This is metadata only: no scoring or risk logic is changed here.
+        r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
+        if record_to_journal:
+            ids[r.symbol]=trade_journal.record_analysis(r,float(price),horizon_days=horizon_days,ai_score=ai_score,timeframe_minutes=(int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes",1440))),decision=d)
+    if notify_telegram and decisions:
+        try:
+            from telegram_notifier import send_watchlist_summary; send_watchlist_summary(decisions)
+        except Exception as e: print("Telegram رد شد:",e)
+    return reports,ids
+def check_journal_and_learn(use_synthetic=False):
+    trade_journal.auto_check_outcomes(lambda s:_current_price_for_journal(s,use_synthetic),history_fetcher_fn=lambda s:_history_for_journal(s,use_synthetic)); print(trade_journal.learn_from_journal()); print(trade_journal.learn_source_trust())
+if __name__=="__main__":
+    p=argparse.ArgumentParser(); p.add_argument("--synthetic",action="store_true"); p.add_argument("--use-news",action="store_true"); p.add_argument("--use-ai",action="store_true"); p.add_argument("--use-orderbook",action="store_true"); p.add_argument("--silver-symbol",default="سیلور"); p.add_argument("--horizon-days",type=int,default=5); p.add_argument("--no-journal",action="store_true"); p.add_argument("--check-journal",action="store_true"); p.add_argument("--notify-telegram",action="store_true"); a=p.parse_args(); check_journal_and_learn(a.synthetic) if a.check_journal else analyze_watchlist(a.synthetic,a.use_news,a.use_ai,a.silver_symbol,not a.no_journal,a.horizon_days,a.notify_telegram,a.use_orderbook)

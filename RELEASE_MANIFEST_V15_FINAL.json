@@ -1,0 +1,39 @@
+{
+  "version": "15.0.0",
+  "patch_date": "2026-08-18",
+  "tests": {
+    "passed": 278,
+    "failed": 0
+  },
+  "compileall": true,
+  "runtime_config_valid": true,
+  "replay_smoke": {
+    "status": "ok",
+    "live_external_calls": false,
+    "future_matching": false
+  },
+  "safety": {
+    "historical_external_ai_blocked": true,
+    "production_external_ai_default": false,
+    "partial_universe_research_blocked": true
+  },
+  "added_modules": [
+    "dataset_contract.py",
+    "full_stack_replay.py",
+    "run_full_stack_replay.py"
+  ],
+  "added_tests": [
+    "test_v15_hardening.py",
+    "test_v15_pipeline.py"
+  ],
+  "primary_fixes": [
+    "strict acquisition/research dataset gate",
+    "timeframe-aware dual-quote tolerance",
+    "PIT full-stack historical replay",
+    "independent AI raw-evidence history packet",
+    "three-way locked final-test research protocol",
+    "production external-AI fail-closed default",
+    "ETF premium dynamics utility",
+    "auditable execution-cost assumptions"
+  ]
+}

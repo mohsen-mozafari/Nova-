@@ -1,0 +1,601 @@
+"""
+news_analyzer.py
+
+⚠️ آپدیت مهم: پلن رایگان Developer نوبیتکس... نه ببخشید، منظور CryptoPanic
+است - طبق اعلامیه خودشون، پلن رایگان Developer API از ۱ آوریل ۲۰۲۶ **کاملاً
+حذف شده** و فقط پلن‌های پولی باقی مانده‌اند
+(https://cryptopanic.com/developers/api/). برای همین منبع پیش‌فرض اخبار
+کریپتوی این پروژه دیگر CryptoPanic نیست.
+
+منبع پیش‌فرض جدید (کاملاً رایگان، بدون کلید/ثبت‌نام): فیدهای RSS عمومی
+CoinDesk و Cointelegraph (`fetch_free_crypto_news`). چون RSS رأی
+bullish/bearish واقعی کاربران را نمی‌دهد (برخلاف CryptoPanic)، امتیاز
+احساسات از روی متن تیتر/خلاصه خبر با `score_text_sentiment` محاسبه می‌شود -
+دقتش کمتر از رأی واقعی کاربرهاست، ولی رایگان و همیشه در دسترس است.
+
+اگر خودت اشتراک پولی CryptoPanic داری، توابع `fetch_cryptopanic_posts` و
+`cryptopanic_sentiment_score` هنوز موجودند و کار می‌کنند (چون منطقاً هیچ‌چیز
+تو خودِ API عوض نشده، فقط پلن رایگانش دیگر وجود ندارد) - کافیه
+CRYPTOPANIC_TOKEN را با کلید پلن پولی‌ات ست کنی.
+
+- اخبار عمومی/بورس: NewsAPI.org -> https://newsapi.org/register (پلن رایگان محدود دارد)
+
+روش کلیدها را در متغیر محیطی بگذار، نه داخل کد:
+    export CRYPTOPANIC_TOKEN="..."   # فقط اگر پلن پولی CryptoPanic داری
+    export NEWSAPI_KEY="..."
+
+⚠️ محدودیت‌های صادقانه:
+- منبع رایگان جدید (RSS) فقط تیتر/خلاصه خبر می‌دهد، نه رأی جمعی معامله‌گرها؛
+  پس امتیازش از حدس NLP روی متن می‌آید، نه «نظر جمعی واقعی» مثل قبل.
+- برای اخبار عمومی، اگر کتابخانه NLP نصب نباشد، از یک لیست کلمات مثبت/منفی ساده
+  استفاده می‌شود که خیلی خام است (مثلاً طعنه یا نفی را نمی‌فهمد). برای دقت بهتر
+  نصب کن: pip install vaderSentiment --break-system-packages
+- اخبار به‌تنهایی یک استراتژی معاملاتی نیست؛ اینجا فقط یک «فیلتر» است که کنار
+  سیگنال تکنیکال استفاده می‌شود، نه جایگزین آن.
+"""
+
+import os
+import requests
+import pandas as pd
+import numpy as np
+import xml.etree.ElementTree as ET
+from urllib.parse import quote_plus
+import re
+import hashlib
+import time as _time
+
+from http_utils import get_with_retry
+
+
+def _contains_persian(text: str) -> bool:
+    """True if the text contains any character in the Persian/Arabic Unicode
+    block (U+0600–U+06FF). Used to avoid scoring Persian text with the
+    English-only VADER lexicon (which would report a misleading neutral)."""
+    return any("\u0600" <= ch <= "\u06ff" for ch in (text or ""))
+
+
+def _decay_reference_time(as_of=None) -> "pd.Timestamp":
+    """Resolve the reference timestamp for news time-decay.
+
+    Audit fix (stage-2 issue #4): in historical replay/backtest the decay of a
+    news item must be measured from the *decision* time, never wall-clock
+    ``now()`` — otherwise a 2025 decision would decay news using a 2026 clock.
+
+    - If ``as_of`` is provided it is used (parsed as UTC).
+    - Else, in historical mode we refuse to silently use ``now()`` (fail-closed):
+      the caller must pass the decision time.
+    - Else (live mode) wall-clock ``now()`` is the correct reference.
+    """
+    if as_of is not None:
+        ts = pd.to_datetime(as_of, utc=True, errors="coerce")
+        if pd.isna(ts):
+            raise ValueError(f"invalid as_of for news decay: {as_of!r}")
+        return ts
+    try:
+        from runtime_config import is_historical_mode
+        if is_historical_mode():
+            raise ValueError(
+                "news decay requires an explicit as_of/decision_time in historical mode; "
+                "refusing to fall back to wall-clock now()"
+            )
+    except ImportError:
+        pass
+    return pd.Timestamp.now(tz="UTC")
+
+CRYPTOPANIC_BASE = "https://cryptopanic.com/api/v1/posts/"
+NEWSAPI_BASE = "https://newsapi.org/v2/everything"
+
+# فیدهای RSS عمومی و کاملاً رایگان (بدون کلید/ثبت‌نام) - جایگزین پیش‌فرض CryptoPanic
+CRYPTO_RSS_FEEDS = {
+    "CoinDesk": "https://www.coindesk.com/arc/outboundfeeds/rss/",
+    "Cointelegraph": "https://cointelegraph.com/rss",
+}
+
+# لیست خام کلمات - فقط fallback وقتی هیچ کتابخانه NLP نصب نیست
+_POSITIVE_WORDS = {
+    "surge", "rally", "bullish", "gain", "gains", "growth", "soar", "jump",
+    "record", "high", "profit", "boom", "recovery", "breakthrough", "adoption",
+    "upgrade", "positive", "win", "approval", "approved", "success",
+}
+_NEGATIVE_WORDS = {
+    "crash", "plunge", "bearish", "loss", "losses", "decline", "drop", "fall",
+    "selloff", "sell-off", "ban", "hack", "hacked", "fraud", "scam", "lawsuit",
+    "investigation", "collapse", "fear", "warning", "risk", "recession", "default",
+}
+
+
+def fetch_cryptopanic_posts(currencies=None, filter_="rising", limit=50):
+    """
+    دریافت اخبار و رأی‌های bullish/bearish کاربران از CryptoPanic.
+    ⚠️ نیاز به اشتراک پولی دارد (پلن رایگان از ۱ آوریل ۲۰۲۶ حذف شده). اگه
+    اشتراک پولی نداری، از fetch_free_crypto_news استفاده کن که پیش‌فرض این
+    پروژه است و کاملاً رایگان است.
+    currencies: لیست نمادها مثل ['BTC', 'ETH']
+    filter_: 'rising', 'hot', 'bullish', 'bearish', 'important', ...
+    """
+    token = os.environ.get("CRYPTOPANIC_TOKEN")
+    if not token:
+        raise EnvironmentError(
+            "متغیر محیطی CRYPTOPANIC_TOKEN تنظیم نشده. توجه: پلن رایگان "
+            "CryptoPanic از ۱ آوریل ۲۰۲۶ حذف شده، پس این کلید فقط اگه اشتراک "
+            "پولی داری لازمه - export CRYPTOPANIC_TOKEN='...'. برای جایگزین "
+            "رایگان از fetch_free_crypto_news استفاده کن."
+        )
+
+    params = {"auth_token": token, "filter": filter_, "public": "true"}
+    if currencies:
+        params["currencies"] = ",".join(currencies)
+
+    resp = get_with_retry(CRYPTOPANIC_BASE, params=params, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+    results = data.get("results", [])[:limit]
+
+    rows = []
+    for post in results:
+        votes = post.get("votes", {})
+        rows.append({
+            "title": post.get("title"),
+            "published_at": post.get("published_at"),
+            "positive_votes": votes.get("positive", 0),
+            "negative_votes": votes.get("negative", 0),
+            "important_votes": votes.get("important", 0),
+            "url": post.get("url"),
+        })
+    return pd.DataFrame(rows)
+
+
+_FREE_CRYPTO_NEWS_CACHE = {}
+_NEWSAPI_NEWS_CACHE = {}
+
+def _assert_live_news_allowed(as_of=None, source_name="live news"):
+    """Historical/replay code must use an archived PIT source, never a live feed."""
+    try:
+        from runtime_config import is_historical_mode
+        historical = is_historical_mode()
+    except Exception:
+        historical = False
+    if historical:
+        raise RuntimeError(
+            f"{source_name} is not point-in-time replay safe in historical mode. Use PIT news/event store for as_of={as_of!r}."
+        )
+
+
+def _filter_news_pit(df: pd.DataFrame, as_of=None) -> pd.DataFrame:
+    """Fail-closed PIT filter for records carrying publication/availability timestamps."""
+    if df is None or df.empty or as_of is None:
+        return df if df is not None else pd.DataFrame()
+    cutoff = pd.to_datetime(as_of, utc=True, errors="coerce")
+    if pd.isna(cutoff):
+        raise ValueError(f"invalid as_of={as_of!r}")
+    out = df.copy()
+    for field in ("event_time", "published_at", "available_at", "ingested_at", "ingestion_time"):
+        if field not in out.columns:
+            continue
+        ts = pd.to_datetime(out[field], utc=True, errors="coerce")
+        # Unknown timestamps are excluded in PIT mode; future timestamps are excluded too.
+        out = out.loc[ts.notna() & (ts <= cutoff)].copy()
+    return out.reset_index(drop=True)
+
+
+def fetch_pit_news(as_of, *, assets=None, path=None, limit=100) -> pd.DataFrame:
+    """Return archived news/events available at `as_of` from the PIT event store.
+
+    Historical mode uses this function instead of live RSS/API sources. Each record
+    must have an availability timestamp no later than the decision time.
+    """
+    from runtime_config import PIT_DATA_DIR
+    store_path = path or (PIT_DATA_DIR / "news_events.json")
+    try:
+        from pit_event_store import PITEventStore
+        rows = PITEventStore(store_path).query(as_of, assets=assets, require_available_at=True)
+    except Exception:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+    if not rows:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+    df = pd.DataFrame(rows)
+    if "text" in df.columns and "description" not in df.columns:
+        df["description"] = df["text"]
+    if "source" not in df.columns:
+        df["source"] = "PITEventStore"
+    # Historical consumers must have an explicit availability timestamp.
+    # Falling back to publication time can create look-ahead whenever a provider
+    # published first and delivered/indexed the item later.
+    if "available_at" not in df.columns:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+    df = _filter_news_pit(df, as_of=as_of)
+    if as_of is not None and df.empty:
+        return df
+    return deduplicate_news(df).head(int(limit)).reset_index(drop=True)
+
+
+def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as_of=None) -> pd.DataFrame:
+    """
+    منبع پیش‌فرض رایگان اخبار کریپتو (جایگزین CryptoPanic که پلن رایگانش از
+    ۱ آوریل ۲۰۲۶ حذف شده) - از فیدهای RSS عمومی CoinDesk و Cointelegraph
+    می‌خواند. کاملاً رایگان، بدون کلید API، بدون ثبت‌نام.
+
+    currencies: لیست نمادها/نام‌ها مثل ['BTC', 'bitcoin'] - اگر بدی، فقط
+        خبرهایی که یکی از این کلمات در تیتر یا خلاصه‌شان هست نگه داشته می‌شوند
+        (چون RSS برخلاف CryptoPanic فیلتر ارز ندارد). اگر ندی، همه خبرها.
+    limit: حداکثر تعداد خبر برگشتی (بعد از فیلتر)
+
+    خروجی هم‌فرمت fetch_newsapi_headlines است (title/description/published_at/
+    source/url) تا بشه با همون newsapi_sentiment_score امتیازدهی کرد.
+    """
+    _assert_live_news_allowed(as_of=as_of, source_name="free crypto RSS")
+    # Cache identity must include decision time in any caller that supplies it.
+    # Live RSS is never used for historical replay; when `as_of` is supplied we
+    # still retain the guard below so an accidental provider call cannot leak.
+    normalized_as_of = None if as_of is None else pd.to_datetime(as_of, utc=True, errors="coerce")
+    if as_of is not None and pd.isna(normalized_as_of):
+        raise ValueError(f"invalid as_of={as_of!r}")
+    key=(tuple(sorted(str(x).upper() for x in (currencies or []))), int(limit),
+         None if normalized_as_of is None else normalized_as_of.isoformat())
+    now=_time.monotonic()
+    cached=_FREE_CRYPTO_NEWS_CACHE.get(key)
+    if cache_seconds>0 and cached and now-cached[0] < float(cache_seconds):
+        return cached[1].copy()
+    rows = []
+    ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
+    for source_name, feed_url in CRYPTO_RSS_FEEDS.items():
+        try:
+            resp = get_with_retry(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            resp.raise_for_status()
+            root = ET.fromstring(resp.content)
+            for item in root.findall(".//item"):
+                title = (item.findtext("title") or "").strip()
+                description = (item.findtext("description") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                pub_date = (item.findtext("pubDate") or "").strip()
+                rows.append({
+                    "title": title, "description": description,
+                    "published_at": pub_date, "available_at": ingested_at, "ingested_at": ingested_at, "source": source_name, "url": link,
+                })
+        except Exception:
+            # یه فید که در دسترس نیست نباید کل تابع رو خراب کنه - از فید بعدی ادامه بده
+            continue
+
+    df = pd.DataFrame(rows)
+    if df.empty:
+        return df
+
+    if currencies:
+        needles = [c.lower() for c in currencies]
+        mask = df.apply(
+            lambda r: any(n in f"{r['title']} {r['description']}".lower() for n in needles), axis=1
+        )
+        df = df[mask]
+
+    result = deduplicate_news(df).head(limit).reset_index(drop=True)
+    if normalized_as_of is not None:
+        published = pd.to_datetime(result["published_at"], utc=True, errors="coerce")
+        result = result.loc[published.notna() & (published <= normalized_as_of)].copy()
+        result.attrs["pit_safe"] = False
+        result.attrs["pit_note"] = "live RSS snapshot; publication-filtered only, not historically availability-proven"
+    _FREE_CRYPTO_NEWS_CACHE[key] = (now, result.copy())
+    return result
+
+
+def cryptopanic_sentiment_score(posts_df: pd.DataFrame, half_life_hours: float = 24.0, as_of=None) -> dict:
+    """
+    امتیاز احساسات بر پایه رأی واقعی کاربران، نه حدس NLP.
+    خروجی بین -1 (کاملاً نزولی) تا +1 (کاملاً صعودی).
+
+    ⚠️ اصلاح (بررسی خارجی #10): مثل newsapi_sentiment_score، رأی‌های پست‌های
+    تازه‌تر با decay نمایی وزن بیشتری می‌گیرند (نیم‌عمر پیش‌فرض ۲۴ ساعت) -
+    یک پست پرطرفدار از ۵ روز پیش نباید هم‌وزن یک پست همین‌الان باشد.
+    """
+    if posts_df.empty:
+        return {"score": 0.0, "label": "بدون داده", "total_posts": 0}
+
+    now = _decay_reference_time(as_of)
+    weighted_pos, weighted_neg = 0.0, 0.0
+    total_pos = posts_df["positive_votes"].sum()
+    total_neg = posts_df["negative_votes"].sum()
+
+    for _, row in posts_df.iterrows():
+        weight = 1.0
+        published_at = row.get("published_at")
+        if published_at:
+            ts = pd.to_datetime(published_at, utc=True, errors="coerce")
+            if pd.notna(ts):
+                age_hours = max(0.0, (now - ts).total_seconds() / 3600)
+                weight = 0.5 ** (age_hours / half_life_hours)
+        weighted_pos += row.get("positive_votes", 0) * weight
+        weighted_neg += row.get("negative_votes", 0) * weight
+
+    weighted_total = weighted_pos + weighted_neg
+    if weighted_total == 0:
+        return {"score": 0.0, "label": "خنثی (بدون رأی)", "total_posts": len(posts_df)}
+
+    score = (weighted_pos - weighted_neg) / weighted_total
+    if score > 0.3:
+        label = "صعودی (bullish)"
+    elif score < -0.3:
+        label = "نزولی (bearish)"
+    else:
+        label = "خنثی"
+
+    return {
+        "score": round(float(score), 3), "label": label,
+        "total_posts": len(posts_df), "positive_votes": int(total_pos),
+        "negative_votes": int(total_neg),
+        "note": f"وزن‌دار بر اساس تازگی رأی/پست (نیم‌عمر {half_life_hours} ساعت).",
+    }
+
+
+def fetch_newsapi_headlines(query, language="en", page_size=30, *, cache_seconds=120.0, as_of=None):
+    """دریافت اخبار عمومی/اقتصادی از NewsAPI.org با کش مستقل و PIT-safe.
+
+    در حالت تاریخی (`as_of` یا historical_mode) درخواست بدون کلید زمان‌بندی قابل
+    اتکا نباید به دادهٔ امروز متصل شود؛ برای replay واقعی باید خبر PIT از store
+    تاریخی وارد شود. این تابع بنابراین در historical mode سخت fail می‌کند.
+    """
+    from runtime_config import is_historical_mode
+    if is_historical_mode():
+        raise RuntimeError("live NewsAPI is disabled in historical mode; use a PIT news store")
+    api_key = os.environ.get("NEWSAPI_KEY")
+    if not api_key:
+        raise EnvironmentError(
+            "متغیر محیطی NEWSAPI_KEY تنظیم نشده. در newsapi.org ثبت‌نام کن: "
+            "export NEWSAPI_KEY='...'"
+        )
+
+    import time as _time
+    normalized_as_of = None if as_of is None else pd.to_datetime(as_of, utc=True, errors="coerce")
+    if as_of is not None and pd.isna(normalized_as_of):
+        raise ValueError(f"invalid as_of={as_of!r}")
+    key = (str(query).strip(), str(language).lower(), int(page_size),
+           None if normalized_as_of is None else normalized_as_of.isoformat())
+    now = _time.monotonic()
+    cached = _NEWSAPI_NEWS_CACHE.get(key)
+    if cache_seconds > 0 and cached and now - cached[0] < float(cache_seconds):
+        return cached[1].copy()
+
+    params = {
+        "q": query, "language": language, "sortBy": "publishedAt",
+        "pageSize": page_size, "apiKey": api_key,
+    }
+    resp = get_with_retry(NEWSAPI_BASE, params=params, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("status") != "ok":
+        raise ValueError(f"NewsAPI خطا داد: {data.get('message')}")
+
+    articles = data.get("articles", [])
+    ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
+    rows = [{
+        "title": a.get("title"), "description": a.get("description"),
+        "published_at": a.get("publishedAt"), "available_at": ingested_at, "ingested_at": ingested_at,
+        "source": (a.get("source") or {}).get("name"),
+        "url": a.get("url"),
+    } for a in articles]
+    result = pd.DataFrame(rows)
+    if normalized_as_of is not None and not result.empty:
+        # In normal/live mode retain the public function's compatibility contract:
+        # `as_of` filters by publication time. This result is explicitly marked as
+        # *not* replay-safe because provider availability before the cutoff cannot
+        # be proven from a live NewsAPI response. Historical mode is blocked above.
+        published = pd.to_datetime(result["published_at"], utc=True, errors="coerce")
+        result = result.loc[published.notna() & (published <= normalized_as_of)].copy()
+        result.attrs["pit_safe"] = False
+        result.attrs["pit_note"] = "live NewsAPI response; publication-filtered only, not historically availability-proven"
+    _NEWSAPI_NEWS_CACHE[key] = (now, result.copy())
+    return result.reset_index(drop=True)
+
+
+def score_text_sentiment(text: str) -> float:
+    """
+    امتیاز احساسات یک متن، بین -1 تا +1.
+    اگر vaderSentiment نصب باشد از آن استفاده می‌شود (دقیق‌تر، چون منفی‌سازی و
+    قیدهای تشدیدکننده مثل "very"/"not" را می‌فهمد)، وگرنه از یک لیست کلمات
+    ساده (خام، فقط fallback) استفاده می‌شود.
+
+    ⚠️ باگ واقعی که هنگام اجرای تست (نه در بررسی خارجی) کشف و اصلاح شد:
+    لغت‌نامه‌ی عمومی VADER اصلاً برای متن مالی/کریپتو ساخته نشده و به‌شکل
+    سیستماتیک نامتقارن است - کلمات منفی رایج مالی مثل crash/loss/drop/fear/
+    hacked/fraud/scam/collapse در لغت‌نامه‌ی عمومی VADER هم هستند (چون در
+    انگلیسی روزمره هم منفی‌اند)، ولی کلمات صعودی رایج مالی/کریپتو مثل surge/
+    rally/soar/bullish/boom/breakthrough اصلاً در لغت‌نامه‌ی عمومی نیستند
+    (امتیاز خنثی 0.0 می‌گیرند، چون خارج از زمینه‌ی مالی معنای احساسی قوی‌ای
+    ندارند). نتیجه: یک تیتر «bitcoin surge rally record high» با VADER خام
+    دقیقاً compound=0.0 می‌گیرد، در حالی که «bitcoin crash plunge fear» با
+    همون VADER خام compound=-0.78 می‌گیرد - یعنی اخبار صعودی به‌طور سیستماتیک
+    دست‌کم گرفته می‌شدند و فیلتر اخبار (apply_news_filter) و عامل اخبار در
+    multi_factor.py هر دو به این سوگیری منفی آلوده بودند. الان یک لغت‌نامه‌ی
+    مکمل مالی/کریپتو (فقط کلمات به‌وضوح یک‌طرفه، نه کلمات مبهم) به نسخه‌ی
+    VADER اضافه می‌شود (`analyzer.lexicon.update(...)`) - VADER بعد از این
+    آپدیت هنوز منفی‌سازی/قید تشدید را طبق منطق خودش اعمال می‌کند (فقط
+    امتیاز پایه‌ی این کلمات خاص عوض شده)، پس چیزی از قدرت اصلی VADER گم نشده.
+    """
+    if not text:
+        return 0.0
+    # ⚠️ VADER (even with the finance lexicon additions) is an ENGLISH-only
+    # lexicon: it contains zero Persian entries, so a Persian headline scores a
+    # misleading ~0.0 (neutral) regardless of whether it is strongly bullish or
+    # bearish. If the text is (partly) Persian, score it with the dedicated
+    # Persian phrase counter from news_intelligence instead of silently letting
+    # VADER report neutral. The result is normalized to the same [-1, 1] contract.
+    # Mixed-language headlines are common. Score Persian and Latin spans separately
+    # and combine only available evidence; do not let one language suppress the other.
+    has_persian = _contains_persian(text)
+    has_latin = any("a" <= ch.lower() <= "z" for ch in text)
+    components = []
+    if has_persian:
+        try:
+            from news_intelligence import _count_persian_sentiment
+            pos, neg = _count_persian_sentiment(text.lower())
+            total = pos + neg
+            if total:
+                components.append((pos - neg) / total)
+        except Exception:
+            pass
+    if has_latin or not has_persian:
+        try:
+            analyzer = _get_finance_aware_vader()
+            components.append(analyzer.polarity_scores(text)["compound"])
+        except ImportError:
+            words = text.lower().split()
+            pos = sum(1 for w in words if w.strip(".,!?") in _POSITIVE_WORDS)
+            neg = sum(1 for w in words if w.strip(".,!?") in _NEGATIVE_WORDS)
+            total = pos + neg
+            if total:
+                components.append((pos - neg) / total)
+    if components:
+        return max(-1.0, min(1.0, sum(components) / len(components)))
+    return 0.0
+
+
+# --- مقادیر لغت‌نامه مالی/کریپتو مکمل ---------------------------------------
+# فقط کلمات واقعاً یک‌طرفه (نه مبهم مثل "high"/"record"/"win" که بار احساسی
+# قوی‌شون به‌شدت وابسته به زمینه‌ست) با مقیاس تقریباً هم‌ارز خودِ VADER (بین
+# -4 تا +4؛ کلمات موجود مشابه مثل profit=1.9, crash=-1.7, fear=-2.2 به‌عنوان
+# لنگر انتخاب شدند تا این کلمات جدید هم‌وزن/متعادل با بقیه لغت‌نامه باشند).
+_FINANCE_LEXICON_ADDITIONS = {
+    # صعودی
+    "surge": 2.2, "rally": 2.0, "soar": 2.5, "bullish": 2.3, "boom": 2.2,
+    "breakthrough": 2.3, "recovery": 1.7, "jump": 1.4, "adoption": 1.2,
+    "upgrade": 1.1, "uptrend": 1.6, "moon": 1.8, "rebound": 1.6,
+    # نزولی
+    "plunge": -2.5, "bearish": -2.3, "selloff": -2.0, "sell-off": -2.0,
+    "decline": -1.3, "fall": -1.0, "hack": -2.5, "investigation": -1.2,
+    "default": -1.8, "downtrend": -1.6, "slump": -1.8, "tumble": -1.7,
+}
+
+_finance_vader_analyzer = None
+
+
+def _get_finance_aware_vader():
+    """
+    نمونه‌ی SentimentIntensityAnalyzer را (فقط یک‌بار، چون ساختنش کمی هزینه دارد)
+    با لغت‌نامه‌ی مکمل مالی/کریپتو بالا آپدیت می‌کند و برمی‌گرداند. اگر
+    vaderSentiment نصب نباشد، ImportError را همون‌طور که caller انتظار داره
+    (score_text_sentiment) دوباره raise می‌کنه.
+    """
+    global _finance_vader_analyzer
+    if _finance_vader_analyzer is None:
+        from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+        analyzer = SentimentIntensityAnalyzer()
+        analyzer.lexicon.update(_FINANCE_LEXICON_ADDITIONS)
+        _finance_vader_analyzer = analyzer
+    return _finance_vader_analyzer
+
+
+def newsapi_sentiment_score(articles_df: pd.DataFrame, half_life_hours: float = 24.0, as_of=None) -> dict:
+    """
+    میانگین احساسات روی تیتر+توضیح خبرها.
+
+    ⚠️ اصلاح (بررسی خارجی #10): قبلاً میانگین ساده (هم‌وزن) بین همه‌ی خبرها
+    گرفته می‌شد - یعنی خبر ۳۰ دقیقه پیش دقیقاً همون وزن خبر ۵ روز پیش را
+    داشت. الان با نمایی decay بر اساس `published_at`، خبرهای تازه‌تر وزن
+    بیشتری می‌گیرند: وزن هر خبر = 0.5 ** (ساعت‌های گذشته / half_life_hours).
+    یعنی با half_life_hours پیش‌فرض ۲۴، خبر یک روز پیش نصف وزن خبر همین‌الان
+    را دارد، خبر دو روز پیش یک‌چهارم، و به همین ترتیب.
+
+    اگه published_at یک خبر قابل‌پارس نباشد یا کلاً وجود نداشته باشد، آن خبر
+    وزن ۱ (خنثی نسبت به decay، نه حذف) می‌گیرد - نه اینکه کل تابع خراب شود.
+    """
+    if articles_df.empty:
+        return {"score": 0.0, "label": "بدون داده", "total_articles": 0}
+
+    now = _decay_reference_time(as_of)
+    scores, weights = [], []
+    for _, row in articles_df.iterrows():
+        text = f"{row.get('title', '')} {row.get('description', '')}"
+        scores.append(score_text_sentiment(text))
+
+        weight = 1.0
+        published_at = row.get("published_at")
+        if published_at:
+            ts = pd.to_datetime(published_at, utc=True, errors="coerce")
+            if pd.notna(ts):
+                age_hours = max(0.0, (now - ts).total_seconds() / 3600)
+                weight = 0.5 ** (age_hours / half_life_hours)
+        weights.append(weight)
+
+    total_weight = sum(weights)
+    if total_weight <= 0:
+        avg = sum(scores) / len(scores) if scores else 0.0
+    else:
+        avg = sum(s * w for s, w in zip(scores, weights)) / total_weight
+
+    if avg > 0.15:
+        label = "مثبت"
+    elif avg < -0.15:
+        label = "منفی"
+    else:
+        label = "خنثی"
+
+    return {
+        "score": round(avg, 3), "label": label, "total_articles": len(articles_df),
+        "note": f"میانگین وزن‌دار بر اساس تازگی خبر (نیم‌عمر {half_life_hours} ساعت) - نه میانگین ساده هم‌وزن.",
+    }
+
+
+SOURCE_WEIGHTS={"Reuters":1.0,"Bloomberg":1.0,"CNBC":.9,"Financial Times":.95,"Kitco":.9,"CoinDesk":.85,"Cointelegraph":.75,"IRNA":.9,"ISNA":.8,"Tasnim":.75,"Google News":.55}
+EVENT_RULES={"rate_hike":([ -2.5,-1.5],["rate hike","higher rates","interest rate increase","افزایش نرخ بهره"]),"rate_cut":([1.8,1.0],["rate cut","lower rates","interest rate reduction","کاهش نرخ بهره"]),"inflation":([1.2,-1.2],["inflation rises","inflation surge","تورم افزایش","تورم"]),"geopolitics":([1.0,-.5],["war","attack","conflict","تحریم","جنگ","درگیری"]),"regulation":([1.2,-1.4],["etf approval","approved","ban","regulation","ممنوعیت","تأیید"]),"central_bank_gold":([1.6,0],["central bank buys gold","gold reserves","خرید طلا توسط بانک مرکزی"]),"crypto_security":([-1.8,.8],["hack","exploit","breach","هک","آسیب پذیری"])}
+
+def _normalize_title(text):
+    text=re.sub(r"https?://\S+","",str(text or "").lower()); text=re.sub(r"[^\w\sآ-ی]"," ",text); return re.sub(r"\s+"," ",text).strip()
+
+def deduplicate_news(df):
+    if df is None or df.empty: return pd.DataFrame(columns=["title","description","published_at","source","url"])
+    out=df.copy(); out["_key"]=out["title"].map(_normalize_title); out["_hash"]=out["_key"].map(lambda x:hashlib.sha1(x.encode("utf-8")).hexdigest()); out["_w"]=out["source"].map(lambda x:SOURCE_WEIGHTS.get(str(x),.55)); out=out.sort_values(["_hash","_w"],ascending=[True,False]); return out.drop_duplicates("_hash",keep="first").drop(columns=["_key","_hash","_w"]).reset_index(drop=True)
+
+def _google_news_rss(query,lang="fa",country="IR",limit=20,as_of=None):
+    _assert_live_news_allowed(as_of=as_of, source_name="Google News RSS")
+    url=f"https://news.google.com/rss/search?q={quote_plus(query)}&hl={lang}&gl={country}&ceid={country}:{lang}"
+    try: r=get_with_retry(url,timeout=15,headers={"User-Agent":"TradingBot/2.0"}); root=ET.fromstring(r.content)
+    except Exception: return pd.DataFrame()
+    rows=[]
+    ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
+    for item in root.findall(".//item")[:limit]: rows.append({"title":(item.findtext("title") or "").strip(),"description":(item.findtext("description") or "").strip(),"published_at":item.findtext("pubDate"),"available_at":ingested_at,"ingested_at":ingested_at,"source":(item.findtext("source") or "Google News"),"url":item.findtext("link")})
+    return pd.DataFrame(rows)
+
+def fetch_iran_market_news(asset="gold",limit=40,*,as_of=None):
+    qs=[f"{asset} طلا نقره بورس ارز اقتصاد ایران",f"{asset} دلار تتر بانک مرکزی ایران",f"{asset} site:irna.ir",f"{asset} site:isna.ir",f"{asset} site:tasnimnews.com"]
+    _assert_live_news_allowed(as_of=as_of, source_name="Iran market RSS")
+    frames=[_google_news_rss(q,"fa","IR",max(8,limit//len(qs))) for q in qs]; frames=[x for x in frames if not x.empty]; return deduplicate_news(pd.concat(frames,ignore_index=True)).head(limit) if frames else pd.DataFrame()
+
+def fetch_metals_macro_news(asset_keywords,limit=50,*,as_of=None):
+    _assert_live_news_allowed(as_of=as_of, source_name="metals/macro RSS")
+    key=" OR ".join(asset_keywords); qs=[
+        f"({key}) gold silver Federal Reserve inflation dollar site:kitco.com",
+        f"({key}) central banks gold demand geopolitics site:mining.com",
+        f"({key}) silver demand supply deficit gold site:silverinstitute.org",
+        f"({key}) gold silver Reuters markets site:reuters.com",
+        f"({key}) ایران طلا نقره دلار بانک مرکزی site:irna.ir OR site:isna.ir OR site:tasnimnews.com",
+    ]
+    frames=[_google_news_rss(q,"en","US",max(8,limit//len(qs))) for q in qs[:4]]+[_google_news_rss(qs[4],"fa","IR",max(8,limit//len(qs)))]; frames=[x for x in frames if not x.empty]; return deduplicate_news(pd.concat(frames,ignore_index=True)).head(limit) if frames else pd.DataFrame()
+
+def news_event_score(df,target="",as_of=None):
+    if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}
+    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]
+    for _,row in df.iterrows():
+        text=f"{row.get('title','')} {row.get('description','')}"; weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55); ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
+        available_ts = pd.to_datetime(row.get("available_at"), utc=True, errors="coerce") if row.get("available_at") is not None else pd.NaT
+        if pd.notna(available_ts) and available_ts > now:
+            continue
+        if pd.notna(ts):
+            if ts > now:
+                continue
+            weight*=0.5**((now-ts).total_seconds()/3600/36)
+        sentiment=score_text_sentiment(text); ev="generic"; evscore=0
+        low=text.lower()
+        for name,(dirs,needles) in EVENT_RULES.items():
+            if any(n.lower() in low for n in needles): ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
+        vals.append((.6*sentiment+.4*np.tanh(evscore/2))*weight); total+=weight; events.append(ev)
+    final=float(sum(vals)/total) if total else 0; label="مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
+    from collections import Counter; summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3))
+    return {"score":round(float(np.clip(final,-1,1)),3),"label":label,"article_count":len(df),"coverage":min(1.0,len(df)/20),"event_summary":summary,"articles":df.head(100).to_dict("records")}
+
+def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
+    """
+    فیلتر ساده: اگر احساسات بازار به‌شدت نزولی است، سیگنال خرید را نادیده بگیر
+    (حتی اگر تکنیکال بگوید بخر). این یک قانون احتیاطی است، نه علم دقیق -
+    اخبار می‌تواند به همان اندازه که هشدار می‌دهد، دیر هم برسد.
+    """
+    if signal == 1 and sentiment_score < bearish_threshold:
+        return 0  # سیگنال خرید را به دلیل جو منفی اخبار لغو کن
+    return signal

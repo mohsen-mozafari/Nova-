@@ -1,0 +1,12 @@
+{
+  "version": "13.0.1",
+  "based_on": "13.0.0 (Research-Grade Production Architecture)",
+  "patch_date": "2026-08-18",
+  "python_compile": true,
+  "tests": {"passed": 210, "failed": 0, "duration_seconds": 8.76, "note": "measured in this environment; 181 baseline + 29 added"},
+  "safety": {"paper_only": true, "live_training": false, "historical_external_ai_blocked": true},
+  "changed_modules": ["indicators.py", "market_calendar.py", "news_intelligence.py", "fetch_historical.py", "acquire_core_history.py", "microstructure.py", "nobitex_stream.py"],
+  "added_tests": ["test_market_calendar_iran.py", "test_indicators_invariants.py", "test_news_persian.py"],
+  "audit": "AUDIT_2026-08-18.md",
+  "supersedes_manifest": "RELEASE_MANIFEST_V13.json (181 tests) — kept as the historical V13 record"
+}

@@ -1,0 +1,190 @@
+"""Android adapter for the unchanged NOVA Python services.
+
+This module intentionally imports NOVA modules only after initialize() has set
+all Android-private storage paths and secrets. It exposes JSON strings to Kotlin.
+"""
+from __future__ import annotations
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+_INITIALIZED = False
+
+
+def _clean(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(k): _clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v) for v in value]
+    if hasattr(value, "item"):
+        try:
+            return _clean(value.item())
+        except Exception:
+            pass
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            pass
+    return str(value)
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(_clean(value), ensure_ascii=False, default=str, allow_nan=False)
+
+
+def _error(exc: Exception) -> str:
+    return _dump({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+
+
+def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "") -> str:
+    """Configure the app-private state location before importing NOVA modules."""
+    global _INITIALIZED
+    path = Path(state_dir).expanduser()
+    path.mkdir(parents=True, exist_ok=True)
+    os.environ["TRADINGBOT_STATE_DIR"] = str(path)
+    os.environ["TRADINGBOT_PIT_DATA_DIR"] = str(path / "pit_data")
+    os.environ["TRADINGBOT_RAW_MARKET_DATA_DIR"] = str(path / "raw_market_data")
+    os.environ["TRADINGBOT_DECISION_MODE"] = "paper"
+    os.environ["TRADINGBOT_ALLOW_LIVE_TRAINING"] = "0"
+    os.environ["TRADINGBOT_ALLOW_EXTERNAL_AI"] = "1"
+    os.environ["TRADINGBOT_GEMINI_MODEL"] = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
+    os.environ["GEMINI_API_KEY"] = (gemini_api_key or "").strip()
+    os.environ["NEWSAPI_KEY"] = (newsapi_key or "").strip()
+    # Load runtime config only after the environment is fixed.
+    import runtime_config as cfg
+    cfg.DECISION_MODE = "paper"
+    cfg.ALLOW_LIVE_TRAINING = False
+    cfg.PAPER_ONLY = True
+    for folder in (cfg.STATE_DIR, cfg.PIT_DATA_DIR, cfg.MODEL_REGISTRY_DIR,
+                   cfg.DECISION_SNAPSHOT_DIR, cfg.MODEL_HISTORY_DIR,
+                   cfg.MODEL_TRAINING_DIR, cfg.SHADOW_LOG_DIR, cfg.RAW_MARKET_DATA_DIR):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    _INITIALIZED = True
+    return _dump({"ok": True, "state_dir": str(cfg.STATE_DIR), "paper_only": True,
+                  "mode": cfg.DECISION_MODE})
+
+
+def _services():
+    if not _INITIALIZED:
+        raise RuntimeError("NOVA Android هنوز initialize نشده است.")
+    import nova_services
+    return nova_services
+
+
+def status_json() -> str:
+    try:
+        return _dump(_services().get_app_status())
+    except Exception as exc:
+        return _error(exc)
+
+
+def strategies_json() -> str:
+    try:
+        from strategy import STRATEGIES
+        return _dump({"ok": True, "strategies": list(STRATEGIES.keys())})
+    except Exception as exc:
+        return _error(exc)
+
+
+def analysis_json(synthetic: bool, use_news: bool, use_ai: bool,
+                  use_orderbook: bool, record_to_journal: bool) -> str:
+    try:
+        result = _services().run_watchlist_analysis(
+            synthetic=bool(synthetic), use_news=bool(use_news), use_ai=bool(use_ai),
+            use_orderbook=bool(use_orderbook), record_to_journal=bool(record_to_journal))
+        return _dump({"ok": True, "result": result})
+    except Exception as exc:
+        return _error(exc)
+
+
+def backtest_json(symbol: str, strategy_name: str, starting_balance: float,
+                  risk_pct: float, synthetic: bool) -> str:
+    try:
+        result = _services().run_backtest_job(
+            symbol=str(symbol), strategy_name=str(strategy_name),
+            starting_balance=float(starting_balance), risk_pct=float(risk_pct),
+            synthetic=bool(synthetic))
+        return _dump({"ok": True, "result": result})
+    except Exception as exc:
+        return _error(exc)
+
+
+def paper_json() -> str:
+    try:
+        from runtime_config import STATE_DIR
+        root = Path(STATE_DIR)
+        def read(path: Path):
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except Exception as exc:
+                return {"read_error": f"{type(exc).__name__}: {exc}"}
+        portfolio = read(root / "portfolio_state.json") if (root / "portfolio_state.json").exists() else None
+        files = []
+        for path in sorted(root.glob("paper_state_*.json")):
+            if path.name.endswith(".breaker.json"):
+                continue
+            files.append({"name": path.name, "state": read(path)})
+        return _dump({"ok": True, "portfolio": portfolio, "symbols": files,
+                      "read_only": True, "state_dir": str(root)})
+    except Exception as exc:
+        return _error(exc)
+
+
+def journal_json() -> str:
+    try:
+        svc = _services()
+        entries, error = svc.load_journal_entries()
+        try:
+            import trade_journal
+            summary = trade_journal.journal_summary()
+        except Exception as exc:
+            summary = {"error": f"{type(exc).__name__}: {exc}"}
+        return _dump({"ok": True, "entries": entries, "error": error, "summary": summary})
+    except Exception as exc:
+        return _error(exc)
+
+
+def manual_outcome_json(entry_id: str, outcome_type: str, value: float, feedback: str = "") -> str:
+    try:
+        svc = _services()
+        if outcome_type == "price":
+            svc.record_manual_outcome(str(entry_id), outcome_price=float(value), feedback=feedback or None)
+        elif outcome_type == "return":
+            svc.record_manual_outcome(str(entry_id), outcome_return_pct=float(value), feedback=feedback or None)
+        else:
+            raise ValueError("نوع نتیجه نامعتبر است.")
+        return _dump({"ok": True, "saved": True})
+    except Exception as exc:
+        return _error(exc)
+
+
+def learning_json(update_outcomes: bool, min_samples: int) -> str:
+    try:
+        result = _services().run_learning_job(
+            update_outcomes=bool(update_outcomes), min_samples=int(min_samples))
+        return _dump({"ok": True, "result": result})
+    except Exception as exc:
+        return _error(exc)
+
+
+def models_json() -> str:
+    try:
+        return _dump({"ok": True, "models": _services().list_champion_models()})
+    except Exception as exc:
+        return _error(exc)
+
+
+def health_json(include_gemini: bool, timeout: float) -> str:
+    try:
+        result = _services().run_readonly_health_check(
+            include_gemini=bool(include_gemini), timeout=float(timeout))
+        return _dump({"ok": True, "result": result})
+    except Exception as exc:
+        return _error(exc)

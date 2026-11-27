@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "config": {
+    "daily_loss_limit_pct": 3.0,
+    "max_consecutive_losses": 4,
+    "max_stale_candles": 2,
+    "max_spread_pct": 2.0,
+    "max_consecutive_api_failures": 5
+  },
+  "states": {}
+}

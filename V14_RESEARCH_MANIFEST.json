@@ -1,0 +1,15 @@
+{
+  "version": "NOVA V14 Research Framework 2026-08-18",
+  "tests": "257 passed",
+  "compileall": "passed",
+  "files": {
+    "market_research_framework.py": "07ad16ebcf9dac657946216662afdda51cacb7b2dc8a2f7058358963b07d9829",
+    "research_lock.py": "928a34a4a4a1e891a83b90f498686c09638c937249316e117d8546d1cf3d7f48",
+    "run_market_research.py": "d38ec360ac7fd7dc948ac0697e60e04285d33d656cd1e02854f7734df087b1bb",
+    "V14_BACKTEST_VALIDATION.md": "68ec0e11555e7f60ec9d847cf26326cc0471de56a1c5efd43be61d31a3c8de17",
+    "test_market_research_framework.py": "188914c4ff3cc9934c0495376c266295559faa13afb6e6e14ff79511424a2219",
+    "test_research_lock.py": "368411f4beb820866eb4bb47bbd9d76424c9002970dacc047d41a662cfb0ec79"
+  },
+  "real_data_acquisition": "historical_data_engine.py",
+  "note": "Live network acquisition was not executed in the build environment because DNS/network access was unavailable."
+}

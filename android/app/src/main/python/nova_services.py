@@ -1,0 +1,307 @@
+"""Thin application services for the NOVA desktop dashboard.
+
+This module deliberately delegates all financial logic to the existing NOVA
+modules. It contains no independent signal generation or trading strategy.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+ROOT = Path(__file__).resolve().parent
+
+
+def _load_local_env() -> None:
+    """Load simple KEY=VALUE entries from project .env without overriding OS env."""
+    env_path = ROOT / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8-sig").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key.replace("_", "").isalnum():
+                os.environ.setdefault(key, value)
+    except OSError:
+        # A missing/unreadable optional .env must not prevent the dashboard from opening.
+        return
+
+
+_load_local_env()
+
+
+def _safe_json(value: Any) -> Any:
+    """Convert common scientific Python values into JSON-safe values."""
+    if value is None or isinstance(value, (str, int, float, bool)):
+        if isinstance(value, float) and (value != value or value in (float("inf"), float("-inf"))):
+            return None
+        return value
+    if isinstance(value, dict):
+        return {str(k): _safe_json(v) for k, v in value.items() if not str(k).startswith("_")}
+    if isinstance(value, (list, tuple)):
+        return [_safe_json(v) for v in value]
+    if hasattr(value, "item"):
+        try:
+            return _safe_json(value.item())
+        except Exception:
+            pass
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            pass
+    return str(value)
+
+
+def load_journal_entries() -> tuple[list[dict], str | None]:
+    """Load journal rows without mutating persistent state."""
+    try:
+        from runtime_config import JOURNAL_PATH
+        path = Path(JOURNAL_PATH)
+        if not path.exists():
+            return [], None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, list):
+            return [], f"قالب دفتر ثبت معتبر نیست: انتظار آرایه در {path.name}"
+        return [row for row in payload if isinstance(row, dict)], None
+    except Exception as exc:
+        return [], f"خواندن دفتر ثبت ناموفق بود: {type(exc).__name__}: {exc}"
+
+
+def get_app_status() -> dict[str, Any]:
+    """Return local configuration/state only; this function makes no network calls."""
+    from VERSION import __version__, RELEASE_CODENAME
+    import runtime_config as cfg
+
+    journal, journal_error = load_journal_entries()
+    resolved = [row for row in journal if row.get("outcome_return_pct") is not None]
+    state_dir = Path(cfg.STATE_DIR)
+    model_dir = Path(cfg.MODEL_REGISTRY_DIR)
+    model_manifests = list(model_dir.glob("*_champion.json")) if model_dir.exists() else []
+    try:
+        summary = __import__("trade_journal").journal_summary()
+    except Exception as exc:
+        summary = {"total_entries": len(journal), "resolved": len(resolved), "note": f"خلاصه آماده نشد: {exc}"}
+
+    return {
+        "version": __version__,
+        "codename": RELEASE_CODENAME,
+        "mode": cfg.DECISION_MODE,
+        "paper_only": bool(cfg.PAPER_ONLY),
+        "live_training_enabled": bool(cfg.ALLOW_LIVE_TRAINING),
+        "external_ai_allowed": bool(cfg.ALLOW_EXTERNAL_AI),
+        "gemini_configured": bool(os.environ.get("GEMINI_API_KEY")),
+        "newsapi_configured": bool(os.environ.get("NEWSAPI_KEY")),
+        "state_dir": str(state_dir),
+        "journal_entries": len(journal),
+        "resolved_entries": len(resolved),
+        "champion_manifests": len(model_manifests),
+        "summary": summary,
+        "journal_error": journal_error,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -> dict[str, Any]:
+    metadata = getattr(report, "metadata", {}) or {}
+    factors = []
+    for factor in getattr(report, "factors", []) or []:
+        factors.append({
+            "name": getattr(factor, "name", "عامل"),
+            "score": _safe_json(getattr(factor, "score", None)),
+            "weight": _safe_json(getattr(factor, "weight", None)),
+            "detail": str(getattr(factor, "detail", "")),
+            "metadata": _safe_json(getattr(factor, "metadata", {}) or {}),
+        })
+    history_points = []
+    history_df = metadata.get("_ai_price_history")
+    if history_df is not None and not getattr(history_df, "empty", True):
+        try:
+            cols = [c for c in ("date", "close") if c in history_df.columns]
+            if len(cols) == 2:
+                recent = history_df[cols].tail(120).copy()
+                recent["date"] = recent["date"].astype(str)
+                recent["close"] = pd.to_numeric(recent["close"], errors="coerce")
+                recent = recent.dropna(subset=["close"])
+                history_points = _safe_json(recent.to_dict("records"))
+        except Exception:
+            history_points = []
+    probability_model = metadata.get("probability_model", {}) or {}
+    fitted_probability = bool(probability_model.get("fitted"))
+    probability_up = getattr(report, "probability_up", None) if fitted_probability else None
+    return {
+        "symbol": str(getattr(report, "symbol", "نامشخص")),
+        "price": _safe_json(price),
+        "score": _safe_json(getattr(report, "final_score", None)),
+        "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
+        "horizon": str(getattr(report, "time_horizon", "")),
+        "probability_up": _safe_json(probability_up),
+        "probability_status": ("calibrated" if probability_model.get("calibrated") else "uncalibrated") if fitted_probability else "unavailable",
+        "data_quality": _safe_json(getattr(report, "data_quality", None)),
+        "regime": str(getattr(report, "regime", "unknown")),
+        "as_of": _safe_json(metadata.get("as_of")),
+        "decision_gate": _safe_json(metadata.get("decision_gate", {})),
+        "final_decision": _safe_json(metadata.get("final_decision", {})),
+        "probability_model": _safe_json(probability_model),
+        "source_quality": _safe_json(metadata.get("source_quality", {})),
+        "quotes": _safe_json(metadata.get("quotes", {})),
+        "evidence_snapshot": _safe_json(metadata.get("evidence_snapshot", {})),
+        "factors": factors,
+        "history": history_points,
+        "journal_id": decision_ids.get(str(getattr(report, "symbol", ""))),
+    }
+
+
+def run_watchlist_analysis(
+    *,
+    synthetic: bool = False,
+    use_news: bool = False,
+    use_ai: bool = False,
+    use_orderbook: bool = False,
+    record_to_journal: bool = True,
+) -> dict[str, Any]:
+    """Run the existing four-instrument NOVA pipeline and return display-safe data.
+
+    Synthetic runs are explicitly non-persistent. Real runs retain the project's
+    own evidence gates and journal policy.
+    """
+    if synthetic and record_to_journal:
+        raise ValueError("تحلیل آزمایشی نباید وارد دفتر ثبت نتایج واقعی شود.")
+
+    from watchlist_analysis import analyze_watchlist
+    reports, journal_ids = analyze_watchlist(
+        use_synthetic=synthetic,
+        use_news=use_news,
+        use_ai=use_ai,
+        record_to_journal=bool(record_to_journal and not synthetic),
+        use_orderbook=use_orderbook,
+        strict_required_assets=False,
+    )
+    serialized = [_serialize_report(report, price, journal_ids or {}) for report, price in reports]
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "data_mode": "SYNTHETIC_DEMO" if synthetic else "LIVE_PROVIDER_DATA",
+        "is_synthetic": synthetic,
+        "recorded": bool(journal_ids),
+        "journal_ids": journal_ids or {},
+        "asset_count": len(serialized),
+        "required_asset_count": 4,
+        "complete_watchlist": len(serialized) == 4,
+        "assets": serialized,
+        "note": (
+            "داده‌ها مصنوعی‌اند؛ این نتایج صرفاً برای آزمایش رابط و مسیر تحلیل هستند و نباید مبنای تصمیم مالی قرار گیرند."
+            if synthetic else
+            "داده واقعی فقط در صورت اعتبارسنجی provider و عبور از gateهای هسته قابل استفاده است. نبود دارایی یا evidence الزامی باید NO_TRADE/عدم تصمیم تلقی شود."
+        ),
+    }
+
+
+def run_backtest_job(
+    *,
+    symbol: str = "BTC/USDT",
+    strategy_name: str = "trend_follow_rsi",
+    starting_balance: float = 10000.0,
+    risk_pct: float = 1.0,
+    synthetic: bool = True,
+) -> dict[str, Any]:
+    """Use the existing CLI/backtester implementation; no new strategy is added."""
+    if starting_balance <= 0:
+        raise ValueError("سرمایه اولیه باید بیشتر از صفر باشد.")
+    if not 0 < risk_pct <= 5:
+        raise ValueError("ریسک هر معامله باید در بازه بزرگ‌تر از صفر و حداکثر ۵ درصد باشد.")
+    from bot import run_backtest
+    results, trades = run_backtest(
+        symbol=symbol,
+        market="crypto",
+        strategy_name=strategy_name,
+        account_balance=float(starting_balance),
+        risk_pct=float(risk_pct),
+        use_synthetic=bool(synthetic),
+        news_filter=False,
+    )
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "data_mode": "SYNTHETIC_DEMO" if synthetic else "LIVE_PROVIDER_DATA",
+        "results": _safe_json(results),
+        "trades": _safe_json(trades),
+        "trade_count": len(trades or []),
+    }
+
+
+def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -> dict[str, Any]:
+    """Explicitly run journal outcome resolution (optional) and the existing learner."""
+    import trade_journal
+    updated = None
+    if update_outcomes:
+        from watchlist_analysis import _current_price_for_journal, _history_for_journal
+        updated = trade_journal.auto_check_outcomes(
+            lambda symbol: _current_price_for_journal(symbol, False),
+            history_fetcher_fn=lambda symbol: _history_for_journal(symbol, False),
+        )
+    learning = trade_journal.learn_from_journal(min_samples=int(min_samples))
+    try:
+        source_trust = trade_journal.learn_source_trust()
+    except Exception as exc:
+        source_trust = {"error": f"{type(exc).__name__}: {exc}"}
+    return {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "outcomes_updated": updated,
+        "learning": _safe_json(learning),
+        "source_trust": _safe_json(source_trust),
+    }
+
+
+def record_manual_outcome(entry_id: str, *, outcome_price: float | None = None,
+                          outcome_return_pct: float | None = None, feedback: str | None = None) -> None:
+    """Delegate manual outcome handling to the existing immutable-lifecycle-aware journal API."""
+    if outcome_price is not None and outcome_price <= 0:
+        raise ValueError("قیمت نتیجه باید مثبت باشد.")
+    if outcome_price is None and outcome_return_pct is None:
+        raise ValueError("قیمت نتیجه یا درصد بازده را وارد کن.")
+    import trade_journal
+    trade_journal.record_manual_outcome(
+        entry_id,
+        outcome_price=outcome_price,
+        outcome_return_pct=outcome_return_pct,
+        user_feedback=feedback,
+    )
+
+
+def run_readonly_health_check(*, include_gemini: bool = False, timeout: float = 5.0) -> dict[str, Any]:
+    """Run the project's existing read-only external integration probes."""
+    from integration_health import run_live_smoke
+    return _safe_json(run_live_smoke(include_gemini=include_gemini, timeout=float(timeout)))
+
+
+def list_champion_models() -> list[dict[str, Any]]:
+    from runtime_config import MODEL_REGISTRY_DIR
+    folder = Path(MODEL_REGISTRY_DIR)
+    rows = []
+    if not folder.exists():
+        return rows
+    for path in sorted(folder.glob("*_champion.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            meta = payload.get("model", {}) or {}
+            rows.append({
+                "file": path.name,
+                "symbol": payload.get("symbol"),
+                "horizon": payload.get("horizon"),
+                "model_version": payload.get("model_version"),
+                "role": payload.get("role"),
+                "created_at": payload.get("created_at"),
+                "model_available_at": payload.get("model_available_at"),
+                "model_meta": _safe_json(meta),
+            })
+        except Exception as exc:
+            rows.append({"file": path.name, "error": f"{type(exc).__name__}: {exc}"})
+    return rows

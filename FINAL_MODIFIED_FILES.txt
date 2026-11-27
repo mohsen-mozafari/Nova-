@@ -1,0 +1,14 @@
+evolutionary_learner.py
+trade_journal.py
+trading_engine.py
+paper_trader.py
+news_analyzer.py
+data_fetcher.py
+runtime_config.py
+cost_model.py
+backtester.py
+bot.py
+compare_markets.py
+real_historical_research.py
+test_review_fixes_round5.py
+FINAL_HARDENING_REPORT_2026-08-18.md

@@ -1,0 +1,27 @@
+runtime_state/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.json
+!*.schema.json
+
+# Local credentials and user-specific environment
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+# Local UI/runtime logs and launcher state
+runtime_state/logs/
+*.log
+*.pid
+# Desktop build artifacts
+build/
+dist/
+*.spec
+# Android/Gradle build output
+.gradle/
+**/build/
+local.properties
+*.jks
+*.keystore

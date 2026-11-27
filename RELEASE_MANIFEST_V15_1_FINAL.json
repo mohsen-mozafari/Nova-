@@ -1,0 +1,25 @@
+{
+  "version": "15.1.0",
+  "patch_date": "2026-08-18",
+  "tests": {
+    "passed": 285,
+    "failed": 0
+  },
+  "compileall": true,
+  "research_integrity": {
+    "pit_requires_explicit_availability": true,
+    "cross_market_asset_fallback": false,
+    "champion_preferred_in_replay": true,
+    "gemini_stage1_search_grounded": true,
+    "nobitex_history_bounded": true
+  },
+  "statistics": {
+    "deflated_sharpe_multiple_testing": "Bonferroni-tail-confidence",
+    "pbo_method": "CSCV_approx_half_combinations"
+  },
+  "safety": {
+    "historical_external_ai_blocked": true,
+    "paper_only_default": true,
+    "partial_universe_research_blocked": true
+  }
+}

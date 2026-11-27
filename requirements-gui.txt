@@ -1,0 +1,2 @@
+# Desktop dashboard dependency. Core dependencies remain in requirements.txt.
+streamlit>=1.40,<2

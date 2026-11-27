@@ -57,10 +57,12 @@ chaquopy {
             install("joblib>=1.3")
             install("requests>=2.31")
             install("yfinance>=0.2.40")
-            install("ccxt>=4.3.0")
+            // Pin the synchronous CCXT client to an Android-compatible dependency set.
+            install("ccxt==4.4.100")
+            // Chaquopy has cp312 Android wheels for both configured ABIs.
+            install("cryptography==42.0.8")
             // Android uses nova_tse_adapter.py for TSETMC daily history.
             // The upstream pytse-client dependency remains in the desktop requirements only.
-            install("aiohttp==3.9.1")
             install("tenacity>=8.0")
             install("jdatetime>=4.0")
             install("vaderSentiment>=3.3")

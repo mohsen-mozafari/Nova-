@@ -115,7 +115,11 @@ jobs:
         run: python -m compileall -q .
 
       - name: Run regression tests
-        run: pytest -q
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: |
+          python -c "import android_ml_compat; print('Android NumPy ML compatibility import OK')"
+          pytest -q
 
       - name: Smoke-test Android bridge with synthetic data only
         env:

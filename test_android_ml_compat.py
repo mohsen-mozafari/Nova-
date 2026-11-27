@@ -72,19 +72,37 @@ def test_numpy_platt_calibration_and_joblib_roundtrip(tmp_path):
     assert np.all((after >= 0.0) & (after <= 1.0))
 
 
-def test_android_environment_selects_numpy_estimators(monkeypatch):
-    monkeypatch.setenv("NOVA_USE_NUMPY_ML", "1")
-    for name in ("probability_scorer", "evolutionary_learner", "research_validation"):
-        sys.modules.pop(name, None)
-    probability = importlib.import_module("probability_scorer")
-    learner = importlib.import_module("evolutionary_learner")
-    validation = importlib.import_module("research_validation")
+def test_android_environment_selects_numpy_estimators():
+    import subprocess
+    import textwrap
 
-    assert probability.LogisticRegression is LogisticRegression
-    assert learner.LogisticRegression is LogisticRegression
-    assert validation.brier_score_loss is brier_score_loss
+    code = textwrap.dedent(
+        """
+        import os
+        import sys
+        sys.path.insert(0, os.path.abspath("android/app/src/main/python"))
+        os.environ["NOVA_USE_NUMPY_ML"] = "1"
 
-    # Restore the default state for other tests in this same process.
-    monkeypatch.delenv("NOVA_USE_NUMPY_ML", raising=False)
-    for name in ("probability_scorer", "evolutionary_learner", "research_validation"):
-        sys.modules.pop(name, None)
+        import android_ml_compat
+        import probability_scorer
+        import evolutionary_learner
+        import research_validation
+
+        assert probability_scorer._USE_NUMPY_ML is True
+        assert probability_scorer.LogisticRegression is android_ml_compat.LogisticRegression
+        assert evolutionary_learner.LogisticRegression is android_ml_compat.LogisticRegression
+        assert research_validation.brier_score_loss is android_ml_compat.brier_score_loss
+        print("Android NumPy estimator selection OK")
+        """
+    )
+    env = os.environ.copy()
+    env["NOVA_USE_NUMPY_ML"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + "\\n" + result.stderr

@@ -58,13 +58,10 @@ chaquopy {
             install("requests>=2.31")
             install("yfinance>=0.2.40")
             install("ccxt>=4.3.0")
-            // pytse-client 1.0.0b1 requires pandas>=2.2.2, for which no Android
-            // wheel is available here. Its Ticker.history path uses the pandas
-            // DataFrame APIs available in 2.1.3. Install the pure-Python client
-            // without re-resolving metadata, then supply compatible deps below.
+            // Android uses nova_tse_adapter.py for TSETMC daily history.
+            // The upstream pytse-client dependency remains in the desktop requirements only.
             install("aiohttp==3.9.1")
             install("tenacity>=8.0")
-            install("--no-deps", "pytse-client==1.0.0b1")
             install("jdatetime>=4.0")
             install("vaderSentiment>=3.3")
             install("google-genai==2.23.0")

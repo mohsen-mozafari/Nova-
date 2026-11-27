@@ -1,0 +1,169 @@
+"""Android-only TSETMC history adapter.
+
+The Android NOVA data_fetcher consumes only the Ticker(..., adjust=False).history
+interface from pytse-client. This module implements that surface using the
+public HTTPS TSETMC APIs and the requests/pandas packages already in the APK.
+The desktop application continues to use upstream pytse-client.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from urllib.parse import quote
+from typing import Any
+
+import pandas as pd
+import requests
+
+
+_API = "https://cdn.tsetmc.com/api"
+_SEARCH_URL = _API + "/Instrument/GetInstrumentSearch/{}"
+_HISTORY_URL = _API + "/ClosingPrice/GetClosingPriceDailyList/{}/0"
+_HEADERS = {
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "en-US,en;q=0.9,fa-IR;q=0.8,fa;q=0.7",
+    "Cache-Control": "no-cache",
+    "Origin": "https://www.tsetmc.com",
+    "Pragma": "no-cache",
+    "Referer": "https://www.tsetmc.com/",
+    "User-Agent": (
+        "Mozilla/5.0 (Linux; Android 13; Mobile) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/120.0.0.0 Mobile Safari/537.36"
+    ),
+}
+_HISTORY_COLUMNS = [
+    "date", "open", "high", "low", "adjClose",
+    "value", "volume", "count", "yesterday", "close",
+]
+
+
+def _normalize_symbol(value: Any) -> str:
+    symbol = str(value or "").strip()
+    symbol = symbol.replace("ي", "ی").replace("ك", "ک").replace("\u200c", "")
+    aliases = {
+        "AYAR": "عیار",
+        "عیار (طلا)": "عیار",
+        "عیار(طلا)": "عیار",
+    }
+    return aliases.get(symbol.upper(), aliases.get(symbol, symbol))
+
+
+def _to_int(value: Any, default: int = 0) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        return int(float(str(value).replace(",", "").strip()))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+class Ticker:
+    """Small compatibility wrapper for the Ticker.history API used by NOVA."""
+
+    def __init__(
+        self,
+        symbol: str,
+        adjust: bool = False,
+        *,
+        timeout: float = 20.0,
+        session: Any = None,
+    ) -> None:
+        if adjust:
+            raise NotImplementedError(
+                "Android TSETMC adapter supports raw prices only; pass adjust=False."
+            )
+        normalized = _normalize_symbol(symbol)
+        if not normalized:
+            raise ValueError("TSETMC symbol must not be empty.")
+        self.symbol = normalized
+        self.adjust = False
+        self.timeout = float(timeout)
+        self._session = session or requests.Session()
+        self._session.headers.update(_HEADERS)
+        self._ins_code: str | None = None
+        self._history: pd.DataFrame | None = None
+
+    def _get_json(self, url: str) -> dict[str, Any]:
+        try:
+            response = self._session.get(url, timeout=self.timeout)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError) as exc:
+            raise RuntimeError(f"خطا در دریافت داده از TSETMC: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("پاسخ TSETMC ساختار JSON مورد انتظار را ندارد.")
+        return payload
+
+    def _resolve_instrument_code(self) -> str:
+        if self._ins_code:
+            return self._ins_code
+
+        url = _SEARCH_URL.format(quote(self.symbol, safe=""))
+        payload = self._get_json(url)
+        rows = payload.get("instrumentSearch") or []
+        exact_matches = [
+            row for row in rows
+            if isinstance(row, dict)
+            and _normalize_symbol(row.get("lVal18AFC")) == self.symbol
+        ]
+        active = [
+            row for row in exact_matches
+            if _to_int(row.get("lastDate")) > 0
+            and str(row.get("insCode") or "").strip()
+        ]
+        if not active:
+            raise ValueError(f"نماد فعال «{self.symbol}» در TSETMC پیدا نشد.")
+        self._ins_code = str(active[0]["insCode"])
+        return self._ins_code
+
+    @property
+    def index(self) -> str:
+        return self._resolve_instrument_code()
+
+    @property
+    def history(self) -> pd.DataFrame:
+        if self._history is not None:
+            return self._history
+
+        ins_code = self._resolve_instrument_code()
+        payload = self._get_json(_HISTORY_URL.format(ins_code))
+        rows = payload.get("closingPriceDaily") or []
+        records: list[dict[str, Any]] = []
+
+        for row in rows:
+            if not isinstance(row, dict) or _to_int(row.get("zTotTran")) <= 0:
+                continue
+            raw_date = str(row.get("dEven") or "").strip()
+            if len(raw_date) < 8 or not raw_date[:8].isdigit():
+                continue
+            try:
+                day = datetime.strptime(raw_date[:8], "%Y%m%d")
+            except ValueError:
+                continue
+
+            records.append({
+                "date": day,
+                "open": _to_int(row.get("priceFirst")),
+                "high": _to_int(row.get("priceMax")),
+                "low": _to_int(row.get("priceMin")),
+                # Match pytse-client's raw-history column semantics.
+                "adjClose": _to_int(row.get("pClosing")),
+                "value": _to_int(row.get("qTotCap")),
+                "volume": _to_int(row.get("qTotTran5J")),
+                "count": _to_int(row.get("zTotTran")),
+                "yesterday": _to_int(row.get("priceYesterday")),
+                "close": _to_int(row.get("pDrCotVal")),
+            })
+
+        if not records:
+            self._history = pd.DataFrame(columns=_HISTORY_COLUMNS)
+            return self._history
+
+        frame = pd.DataFrame.from_records(records, columns=_HISTORY_COLUMNS)
+        frame["date"] = pd.to_datetime(frame["date"])
+        self._history = (
+            frame.sort_values("date", kind="stable")
+            .drop_duplicates(subset=["date"], keep="last")
+            .reset_index(drop=True)
+        )
+        return self._history

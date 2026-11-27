@@ -498,15 +498,15 @@ def enrich_fund_nav(df: pd.DataFrame) -> pd.DataFrame:
 
 def fetch_tse(symbol: str) -> pd.DataFrame:
     """
-    دریافت داده تاریخی نماد بورس تهران با کتابخانه pytse-client.
+    دریافت تاریخچه بورس تهران از آداپتور HTTPS مخصوص اندروید.
     symbol: نام نماد فارسی یا انگلیسی، مثل 'فولاد', 'وبملت', 'خودرو'
 
-    نصب: pip install pytse-client --break-system-packages
+    این نسخه اندروید، داده روزانه را مستقیم از API عمومی HTTPS تی‌اس‌ئی می‌خواند.
     """
     try:
-        import pytse_client as tse
-    except ImportError:
-        raise ImportError("pytse-client نصب نیست. اجرا کن: pip install pytse-client --break-system-packages")
+        import nova_tse_adapter as tse
+    except ImportError as exc:
+        raise ImportError("آداپتور اندروید TSETMC در بسته موجود نیست") from exc
 
     # Make the price policy explicit.  Research/replay keeps raw traded prices;
     # callers that need corporate-action-adjusted series must request that as a

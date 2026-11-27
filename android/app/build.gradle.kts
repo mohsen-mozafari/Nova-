@@ -52,13 +52,19 @@ chaquopy {
         version = "3.12"
         pip {
             install("numpy>=1.24")
-            install("pandas>=2.0")
+            // Chaquopy currently publishes Python 3.12 Android wheels for pandas 2.1.3.
+            install("pandas==2.1.3")
             install("joblib>=1.3")
             install("requests>=2.31")
             install("yfinance>=0.2.40")
             install("ccxt>=4.3.0")
-            // Legacy TSE client conflicts with google-genai over tenacity; its direct runtime dependencies are installed above.
-            install("pytse-client==1.0.0b1")
+            // pytse-client 1.0.0b1 requires pandas>=2.2.2, for which no Android
+            // wheel is available here. Its Ticker.history path uses the pandas
+            // DataFrame APIs available in 2.1.3. Install the pure-Python client
+            // without re-resolving metadata, then supply compatible deps below.
+            install("aiohttp==3.9.1")
+            install("tenacity>=8.0")
+            install("--no-deps", "pytse-client==1.0.0b1")
             install("jdatetime>=4.0")
             install("vaderSentiment>=3.3")
             install("google-genai==2.23.0")

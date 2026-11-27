@@ -4,7 +4,7 @@ NOVA Android embeds the existing Python research/decision core inside the APK us
 
 ## Device/runtime model
 
-- Python 3.13 and the existing NOVA Python modules are packaged inside the application.
+- Python 3.12 and the existing NOVA Python modules are packaged inside the application.
 - Processing, decision gates, backtests, local model registry, learning and the journal execute on the phone.
 - Persistent state is redirected to the app-private `files/nova_state` directory and survives ordinary app upgrades. Uninstalling the app removes that private data.
 - The build targets `arm64-v8a` and `x86_64`, with Android API 24 as the minimum.
@@ -15,9 +15,9 @@ NOVA Android embeds the existing Python research/decision core inside the APK us
 
 ## Build
 
-A GitHub Actions workflow at `.github/workflows/android-apk.yml` runs Python regression tests, then builds `android/app/build/outputs/apk/debug/app-debug.apk`. The artifact is signed with the standard debug key and can be installed for testing. A separately signed release APK should be added only when a release keystore and protected GitHub secrets have been configured.
+The GitHub Actions workflow at `.github/workflows/bootstrap-android.yml` extracts the source archive, runs Python checks and builds `android/app/build/outputs/apk/debug/app-debug.apk`. The artifact is signed with the standard debug key and is intended for installation/testing. A separately signed release APK requires a release keystore and protected GitHub secrets.
 
-Manual build (JDK 17, Python 3.13, Android SDK, Gradle 8.13):
+Manual build (JDK 17, Python 3.12, Android SDK, Gradle 8.13):
 
 ```bash
 cd android
@@ -41,4 +41,4 @@ The Kotlin layer is only an adapter and renderer. It does not calculate scores o
 
 ## Validation status
 
-The source port and build workflow are prepared, but this environment has no Android SDK/Gradle installation and cannot execute a real device build. The first GitHub Actions run is the authoritative Android dependency/build check. In particular, Chaquopy must resolve every dependency from `requirements.txt` for the selected Android ABIs; any package compatibility issue must be corrected based on that build log before calling the APK verified.
+A successful source-level test or synthetic bridge test is not proof of a working APK. The authoritative build result is the GitHub Actions run. The Android dependency configuration pins the available Python 3.12 Android Pandas wheel and installs the pure-Python TSETMC client with its compatible runtime dependencies, because its package metadata currently asks for a newer Pandas wheel which Chaquopy does not provide for this target. The APK must still pass Gradle packaging and on-device checks before being called verified.

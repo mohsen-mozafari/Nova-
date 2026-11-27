@@ -58,7 +58,8 @@ chaquopy {
             install("requests>=2.31")
             install("yfinance>=0.2.40")
             install("ccxt>=4.3.0")
-            install("pytse-client>=0.19")
+            // Legacy TSE client conflicts with google-genai over tenacity; its direct runtime dependencies are installed above.
+            install("pytse-client>=0.19", "--no-deps")
             install("vaderSentiment>=3.3")
             install("google-genai==2.23.0")
             install("python-dateutil>=2.8")

@@ -96,9 +96,9 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
         errors.append(f"Nobitex: {type(exc).__name__}: {exc}")
     try:
         ticker=fetch_crypto_ticker(f"{asset}/USDT","binance")
-            return float(ticker["price"]), {"provider":ticker.get("provider","Binance public ticker"),"unit":"USDT","updated_at":ticker.get("updated_at"),"is_live_quote":True,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:300]}
-        except Exception as exc:
-            errors.append(f"Binance: {type(exc).__name__}: {exc}")
+        return float(ticker["price"]), {"provider":ticker.get("provider","Binance public ticker"),"unit":"USDT","updated_at":ticker.get("updated_at"),"is_live_quote":True,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:300]}
+    except Exception as exc:
+        errors.append(f"Binance: {type(exc).__name__}: {exc}")
     return float(fallback_price), {"provider":str(provider)+" historical candle","unit":"تومان" if str(provider).lower().startswith("nobitex") else "USDT","updated_at":None,"is_live_quote":False,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:420]}
 
 

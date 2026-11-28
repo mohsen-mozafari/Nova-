@@ -201,8 +201,8 @@ def _fetch_open_graph_image(article_url: str) -> str:
         response.raise_for_status()
         html = response.text[:500_000]
         patterns = (
-            r'<meta[^>]+(?:property|name)=["\\'](?:og:image|twitter:image)["\\'][^>]+content=["\\']([^"\\']+)["\\']',
-            r'<meta[^>]+content=["\\']([^"\\']+)["\\'][^>]+(?:property|name)=["\\'](?:og:image|twitter:image)["\\']',
+            r"""<meta[^>]+(?:property|name)=['"](?:og:image|twitter:image)['"][^>]+content=['"]([^'"]+)['"]""",
+            r"""<meta[^>]+content=['"]([^'"]+)['"][^>]+(?:property|name)=['"](?:og:image|twitter:image)['"]""",
         )
         for pattern in patterns:
             match = re.search(pattern, html, re.IGNORECASE)

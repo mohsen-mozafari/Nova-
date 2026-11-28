@@ -767,35 +767,70 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     combined.attrs["provider_status"] = statuses
     return combined
 def _economic_news_relevance(text: str, target: str = "") -> float:
-    """Return 0..1 relevance; generic non-market news is excluded from metal scores."""
+    """Return a conservative 0..1 score for asset-linked economic/market news."""
     low = str(text or "").lower()
-    financial = [
+    economic_context = [
         "price", "prices", "market", "markets", "trading", "trade", "commodity",
-        "gold", "silver", "bullion", "metal", "metals", "dollar", "usd", "dxy",
-        "inflation", "cpi", "pce", "interest rate", "rate cut", "rate hike",
-        "central bank", "federal reserve", "fed", "treasury", "yield", "bond",
-        "tariff", "sanction", "geopolit", "war", "reserve", "demand", "supply",
-        "etf", "futures", "spot", "currency", "forex", "oil", "energy",
-        "قیمت", "بازار", "معاملات", "طلا", "نقره", "دلار", "ارز", "تورم",
-        "شاخص", "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "اونس", "سکه",
-        "صندوق", "عرضه", "تقاضا", "تحریم", "ذخایر", "نقدینگی", "ریال",
+        "bullion", "metal", "metals", "dollar", "usd", "dxy", "inflation",
+        "cpi", "pce", "interest rate", "rate cut", "rate hike", "central bank",
+        "federal reserve", "fed", "treasury", "yield", "bond", "etf", "futures",
+        "spot", "currency", "forex", "oil", "energy", "demand", "supply",
+        "mining", "industrial", "manufacturing", "solar", "electronics",
+        "exchange", "liquidity", "volume", "flows", "regulation", "sec",
+        "قیمت", "بازار", "معاملات", "دلار", "ارز", "تورم", "شاخص",
+        "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "اونس", "سکه", "صندوق",
+        "عرضه", "تقاضا", "ذخایر", "نقدینگی", "ریال", "صنعتی", "تولید",
+        "پنل خورشیدی", "صرافی", "نقدشوندگی", "حجم معاملات", "قانون‌گذاری",
     ]
     specific = {
-        "gold": ["gold", "bullion", "طلای", "طلا", "سکه", "gold etf", "gold reserve"],
-        "silver": ["silver", "نقره", "سیلور"],
+        "gold": ["gold", "bullion", "gold etf", "gold reserve", "طلای", "طلا", "سکه", "صندوق طلا"],
+        "silver": ["silver", "silver etf", "silver futures", "نقره", "سیلور", "صندوق نقره"],
         "btc": ["bitcoin", "btc", "بیت کوین", "بیت‌کوین"],
         "eth": ["ethereum", "eth", "اتریوم"],
-        "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency", "رمزارز", "ارز دیجیتال"],
+        "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency",
+                   "digital asset", "رمزارز", "ارز دیجیتال", "بیت کوین", "اتریوم"],
     }
-    market_hits = sum(1 for term in financial if term in low)
+    macro_drivers = {
+        "gold": ["federal reserve", "fed", "interest rate", "rate cut", "rate hike",
+                 "real yield", "treasury yield", "dxy", "us dollar", "inflation",
+                 "cpi", "pce", "central bank", "gold reserve", "بانک مرکزی",
+                 "فدرال رزرو", "نرخ بهره", "تورم", "شاخص قیمت مصرف‌کننده", "دلار"],
+        "silver": ["federal reserve", "fed", "interest rate", "real yield",
+                   "treasury yield", "dxy", "us dollar", "inflation", "industrial demand",
+                   "solar", "electronics", "manufacturing", "china pmi", "تقاضای صنعتی",
+                   "پنل خورشیدی", "تولید صنعتی", "نرخ بهره", "دلار", "تورم"],
+        "btc": ["bitcoin etf", "spot etf", "crypto regulation", "sec", "stablecoin",
+                "exchange", "liquidation", "halving", "on-chain", "network upgrade",
+                "federal reserve", "interest rate", "dollar", "etf flows",
+                "صندوق قابل معامله", "رمزارز", "تتر", "صرافی", "نرخ بهره"],
+        "eth": ["ethereum etf", "spot etf", "crypto regulation", "sec", "stablecoin",
+                "exchange", "liquidation", "staking", "network upgrade", "on-chain",
+                "federal reserve", "interest rate", "dollar", "etf flows",
+                "اتریوم", "رمزارز", "تتر", "صرافی", "نرخ بهره"],
+        "crypto": ["crypto regulation", "sec", "stablecoin", "exchange", "liquidation",
+                   "halving", "staking", "network upgrade", "on-chain", "etf flows",
+                   "federal reserve", "interest rate", "دلار", "نرخ بهره", "صرافی", "تتر"],
+    }
+    economic_hits = sum(1 for term in economic_context if term in low)
     target_key = str(target or "").lower()
     target_hits = sum(1 for term in specific.get(target_key, []) if term in low)
-    # Generic economic context is weakly relevant; an explicit target mention is stronger.
-    if market_hits == 0:
+    driver_hits = sum(1 for term in macro_drivers.get(target_key, []) if term in low)
+
+    # "All" means all economic/market stories, not general politics or entertainment.
+    if target_key not in specific:
+        if economic_hits == 0:
+            return 0.0
+        return min(1.0, 0.30 + 0.12 * min(economic_hits, 4))
+
+    # Asset news must mention the instrument, or a recognized macro/industry driver
+    # AND contain financial context. A celebrity/news headline must never qualify
+    # merely because it contains a coincidental ticker/metal word.
+    if economic_hits == 0 or (target_hits == 0 and driver_hits == 0):
         return 0.0
-    if target_key in specific and target_hits == 0:
-        return 0.0
-    return min(1.0, 0.35 + 0.15 * min(market_hits, 3) + 0.2 * bool(target_hits))
+    return min(
+        1.0,
+        0.30 + 0.10 * min(economic_hits, 4) + 0.18 * bool(target_hits) + 0.12 * bool(driver_hits),
+    )
 
 
 def news_event_score(df,target="",as_of=None):
@@ -830,10 +865,15 @@ def news_event_score(df,target="",as_of=None):
     label="بدون خبر مرتبط" if final is None else "مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
     from collections import Counter
     summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
+    publishers = sorted({
+        str(item.get("publisher_group") or item.get("source") or "").strip()
+        for item in relevant_rows if str(item.get("publisher_group") or item.get("source") or "").strip()
+    })
     return {"score":None if final is None else round(float(np.clip(final,-1,1)),3),"label":label,
             "article_count":len(relevant_rows),"coverage":min(1.0,len(relevant_rows)/12),
             "event_summary":summary,"articles":relevant_rows[:100],"filtered_out":filtered_out,
-            "relevance_method":"economic context + explicit target mention; unrelated headlines excluded"}
+            "publisher_groups":publishers,
+            "relevance_method":"asset-specific economic context and macro drivers; unrelated headlines excluded"}
 
 def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
     """

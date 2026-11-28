@@ -611,23 +611,85 @@ def nav_premium_factor(fund_df: pd.DataFrame, label: str = "صرف/کسر NAV") 
     premium=float(s.iloc[-1]); score=float(np.clip(-premium/5,-1,1))
     return FactorResult(label,score,1.2,f"صرف/کسر فعلی نسبت به NAV: {premium:+.2f}%",{"quality":.9,"premium_pct":premium})
 
-def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طلا/نقره و کلان", as_of=None) -> FactorResult:
+def _market_news_frame(frames):
+    """Concatenate available source frames without losing publisher/source columns."""
+    frames = [frame for frame in (frames or []) if frame is not None and not getattr(frame, "empty", True)]
+    if not frames:
+        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "publisher_group", "url"])
+    from news_analyzer import deduplicate_news
+    return deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+
+
+def _news_factor_from_frame(frame, target: str, label: str, *, source_name: str, as_of=None) -> FactorResult:
+    from news_analyzer import news_event_score
+    result = news_event_score(frame, target=target, as_of=as_of)
+    count = int(result.get("article_count") or 0)
+    publishers = list(result.get("publisher_groups") or [])
+    score = result.get("score")
+    eligible = count >= 2 and len(publishers) >= 2 and score is not None
+    quality = min(1.0, 0.35 + 0.10 * min(count, 4) + 0.10 * min(len(publishers), 3)) if eligible else 0.0
+    result["publisher_count"] = len(publishers)
+    detail = (
+        f"{result.get('label', 'بدون خبر مرتبط')} · {count} خبر اقتصادی مرتبط "
+        f"از {len(publishers)} ناشر · منابع: {', '.join(publishers) if publishers else 'هیچ ناشر مرتبطی'}"
+    )
+    return FactorResult(
+        label, float(score or 0.0), 1.0 if eligible else 0.0, detail,
+        {"quality": quality, "news": result, "source": source_name,
+         "status": "eligible" if eligible else "insufficient_relevant_news",
+         "publisher_groups": publishers, "article_count": count},
+    )
+
+
+def news_factor_crypto(currencies: list, label: str = "اخبار/احساسات بازار",
+                        use_paid_cryptopanic: bool = False, as_of=None) -> FactorResult:
+    """Asset-specific crypto/economic news from Iranian and international publishers."""
     try:
         from runtime_config import is_historical_mode
-        from news_analyzer import fetch_metals_macro_news, news_event_score, fetch_pit_news
+        from news_analyzer import fetch_free_crypto_news, fetch_iran_market_news, fetch_pit_news
+        target = str((currencies or ["crypto"])[0]).lower()
+        if target not in {"btc", "eth"}:
+            target = "crypto"
         if is_historical_mode():
-            a = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
-            r = news_event_score(a, label, as_of=as_of)
-            return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else 0.0,
-                                 f"PIT news: {r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                                 {"quality": r["coverage"], "news": r, "source": "pit_event_store"})
-        a = fetch_metals_macro_news(asset_keywords)
-        r = news_event_score(a, label, as_of=as_of)
-        return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else .5,
-                             f"{r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                             {"quality": r["coverage"], "news": r})
+            frame = fetch_pit_news(as_of, assets=currencies, limit=100)
+            source_name = "PIT archive"
+        else:
+            iran = fetch_iran_market_news(asset=target, limit=40, as_of=as_of)
+            international = fetch_free_crypto_news(
+                currencies=["BTC", "ETH"] if target == "crypto" else [target.upper()],
+                limit=60, as_of=as_of,
+            )
+            frame = _market_news_frame([iran, international])
+            source_name = "IRNA/ISNA/Tasnim + CoinDesk/Mining.com/Kitco News"
+        return _news_factor_from_frame(frame, target, label, source_name=source_name, as_of=as_of)
     except Exception as exc:
-        return FactorResult(label, 0, 0, f"اخبار در دسترس نبود: {exc}", {"quality": 0.0})
+        return FactorResult(
+            label, 0.0, 0.0, f"خبرخوان اقتصادی در دسترس نبود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "unavailable"},
+        )
+
+
+def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طلا/نقره و کلان", as_of=None) -> FactorResult:
+    """Combine Iranian direct publisher RSS and international market coverage."""
+    try:
+        from runtime_config import is_historical_mode
+        from news_analyzer import fetch_iran_market_news, fetch_metals_macro_news, fetch_pit_news
+        target_asset = "silver" if "نقر" in label.lower() or "silver" in label.lower() else "gold"
+        if is_historical_mode():
+            frame = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
+            source_name = "PIT archive"
+        else:
+            iran = fetch_iran_market_news(asset=target_asset, limit=50, as_of=as_of)
+            foreign = fetch_metals_macro_news(asset_keywords, limit=60, as_of=as_of)
+            frame = _market_news_frame([iran, foreign])
+            source_name = "IRNA/ISNA/Tasnim + CoinDesk/Mining.com/Kitco News"
+        return _news_factor_from_frame(frame, target_asset, label, source_name=source_name, as_of=as_of)
+    except Exception as exc:
+        return FactorResult(
+            label, 0.0, 0.0, f"خبرخوان اقتصادی فلزات در دسترس نبود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "unavailable"},
+        )
+
 
 def cross_market_premium_factor(series: pd.Series, label="واگرایی قیمت ریالی/تتری") -> FactorResult:
     """Score local-vs-USDT premium only with enough valid aligned observations."""

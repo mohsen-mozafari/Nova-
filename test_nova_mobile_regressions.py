@@ -190,11 +190,17 @@ def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_impo
         assert os.environ["NOVA_USE_NUMPY_ML"] == "1"
 
         from sklearn.linear_model import LogisticRegression
+        from sklearn.linear_model._logistic import LogisticRegression as PersistedLogisticRegression
         from sklearn.pipeline import Pipeline
         from sklearn.preprocessing import StandardScaler
+        from sklearn.preprocessing._data import StandardScaler as PersistedStandardScaler
         from sklearn.calibration import CalibratedClassifierCV, FrozenEstimator
+        from sklearn.frozen._frozen import FrozenEstimator as PersistedFrozenEstimator
         from sklearn.metrics import roc_auc_score
 
+        assert LogisticRegression is PersistedLogisticRegression
+        assert StandardScaler is PersistedStandardScaler
+        assert FrozenEstimator is PersistedFrozenEstimator
         assert LogisticRegression.__module__ == "android_ml_compat"
         assert Pipeline.__module__ == "android_ml_compat"
         assert StandardScaler.__module__ == "android_ml_compat"

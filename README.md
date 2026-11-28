@@ -1,4 +1,4 @@
-# NOVA V15.6.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
+# NOVA V15.7.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
 
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)
@@ -71,7 +71,7 @@ Free tier در Gemini به معنی رایگان/نامحدود بودن product
 - A hash-addressed research experiment ledger records dataset/code/config/candidate provenance for explicit training runs.
 
 
-## Android 15.6.0
+## Android 15.7.0
 - Dashboard redesigned around four instruments: عیار، سیلور، BTC and ETH.
 - Added public keyless publisher-scoped news coverage from three Iranian and three international sources.
 - Added AI failover: Gemini → xAI/Grok → Cloudflare Workers AI → OpenRouter.
@@ -79,3 +79,11 @@ Free tier در Gemini به معنی رایگان/نامحدود بودن product
 - Replaced raw JSON output panels with Persian-labelled readable summaries.
 - Public Nobitex and TSETMC market data does not require private API credentials.
 - Stable signed releases use the protected GitHub Secrets documented in `android/README.md`.
+
+
+### Android 15.7.0
+- Rebuilt the native UI as a dark Material 3 dashboard with bottom navigation and a section menu.
+- Uses real provider data by default while retaining read-only / paper-only execution.
+- Connects RSS news, Nobitex order-book checks and optional Firecrawl web research to the four-asset analysis path.
+- Keeps incomplete watchlists and unavailable required evidence fail-closed instead of presenting a complete signal.
+- Adds a NOVA launcher icon, the `Developed by mozafari` settings credit, and APK signing/package checks in CI.

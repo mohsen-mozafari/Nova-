@@ -683,7 +683,8 @@ def news_event_score(df, target="", as_of=None):
         ts = pd.to_datetime(row.get("published_at"), utc=True, errors="coerce")
         if pd.notna(ts) and ts > now:
             continue
-        weight = SOURCE_WEIGHTS.get(str(row.get("source", "")), 0.55) * relevance
+        publisher = str(row.get("publisher_group") or row.get("source", ""))
+        weight = SOURCE_WEIGHTS.get(publisher, 0.55) * relevance
         if pd.notna(ts):
             weight *= 0.5 ** ((now - ts).total_seconds() / 3600 / 36)
         sentiment = score_text_sentiment(text)

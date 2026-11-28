@@ -838,58 +838,87 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
     if not gate["ok"]:
         for r, _price in reports:
             r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": gate["reasons"]}
-            r.recommendation = "HOLD"
-            r.metadata["no_trade_reason_codes"] = list(gate["reasons"])
         if DECISION_MODE != "research" and record_to_journal:
             record_to_journal = False
-    for r,price in reports:
-        d = None
+    for r, price in reports:
+        price_quote = r.metadata.get("price_quote") or {}
+        research_signal = _build_internal_research_signal(
+            r, r.metadata.get("web_research") or {},
+            data_quality=getattr(r, "data_quality", 0.0),
+            price_age_seconds=price_quote.get("age_seconds"),
+            price_timestamp_status=price_quote.get("timestamp_status")
+                if price_quote.get("timestamp_status") == "unverified" else None,
+        )
+        r.metadata["internal_research_signal"] = research_signal
+
+        from decision_engine import make_final_decision
         if r.symbol in ai_results:
-            from decision_engine import make_final_decision
             d = make_final_decision(r, ai_results[r.symbol])
             ai_score = d.ai_score
-            # Keep the full independent opinion available to the report UI.
-            r.metadata["ai_second_opinion"] = dict(ai_results[r.symbol]) if isinstance(ai_results[r.symbol], dict) else {"summary": str(ai_results[r.symbol])[:1200]}
+            r.metadata["ai_second_opinion"] = (
+                dict(ai_results[r.symbol]) if isinstance(ai_results[r.symbol], dict)
+                else {"summary": str(ai_results[r.symbol])[:1200]}
+            )
         else:
-            from decision_engine import make_final_decision
             d = make_final_decision(r, {})
             ai_score = None
 
-        if gate["ok"]:
+        reasons = []
+        if not gate["ok"]:
+            reasons.extend(gate["reasons"])
+        if not research_signal.get("trade_eligible"):
+            status = str(research_signal.get("research_status") or "PRELIMINARY")
+            if status == "UNAVAILABLE":
+                reasons.append("core_chart_evidence_unavailable_or_low_quality")
+            if float(research_signal.get("evidence_coverage", 0.0)) < float(research_signal.get("minimum_directional_coverage", 0.75)):
+                reasons.append("research_evidence_coverage_below_0.75")
+            if float(research_signal.get("data_quality", 0.0)) < 0.65:
+                reasons.append("research_data_quality_below_0.65")
+            reasons.extend(
+                item for item in research_signal.get("limitations", [])
+                if item in {"market_price_older_than_24_hours", "quote_timestamp_unverified"}
+            )
+
+        if reasons:
             r.metadata["decision_gate"] = {
-                "status": "READY", "reasons": [],
+                "status": "NO_TRADE",
+                "reasons": list(dict.fromkeys(reasons)),
                 "optional_missing": list(gate.get("optional_missing") or []),
+                "research_status": research_signal.get("research_status"),
+                "trade_eligible": False,
             }
-        else:
-            # The evidence gate is authoritative. A model/AI direction must never
-            # override missing mandatory evidence in the app-facing decision.
-            r.metadata["decision_gate"] = {
-                "status": "NO_TRADE", "reasons": list(gate["reasons"]),
-                "optional_missing": list(gate.get("optional_missing") or []),
-            }
-            r.recommendation = "HOLD"
-            d.label = "فعلاً تصمیمی صادر نشد"
-            d.reasoning = "شواهد الزامی کامل نیست؛ خروجی جهت‌دار به عدم تصمیم تنزل داده شد: " + ", ".join(gate["reasons"])
-            d.risk_gate = "blocked:evidence_gate"
+            d.label = "نظر پژوهشی موجود است؛ ورود معاملاتی مجاز نیست"
+            d.reasoning = (
+                str(d.reasoning or "") + " | کنترل NOVA: "
+                + "، ".join(dict.fromkeys(reasons))
+                + ". نظر پژوهشی مقدماتی جداگانه نمایش داده می‌شود؛ تا تکمیل شواهد، معامله‌ای مجاز نیست."
+            ).strip(" |")
+            d.risk_gate = "blocked:research_evidence" if gate["ok"] else "blocked:evidence_gate"
             d.action_type = "NO_ACTION"
-            d.confidence_pct = 0.0
+            d.confidence_pct = min(float(getattr(d, "confidence_pct", 0.0) or 0.0), 49.0)
             d.success_probability_pct = None
             d.probability_profitable_pct = None
             d.expected_net_return_pct = None
-            r.metadata["no_trade_reason_codes"] = list(gate["reasons"])
+            d.expected_long_net_return_pct = None
+            d.expected_exit_net_return_pct = None
+            r.metadata["no_trade_reason_codes"] = list(dict.fromkeys(reasons))
+        else:
+            r.metadata["decision_gate"] = {
+                "status": "READY",
+                "reasons": [],
+                "optional_missing": list(gate.get("optional_missing") or []),
+                "research_status": research_signal.get("research_status"),
+                "trade_eligible": True,
+            }
 
-        price_quote=r.metadata.get("price_quote") or {}
-        r.metadata["internal_research_signal"]=_build_internal_research_signal(
-            r,r.metadata.get("web_research") or {},
-            data_quality=getattr(r,"data_quality",0.0),
-            price_age_seconds=price_quote.get("age_seconds"),
-            price_timestamp_status=price_quote.get("timestamp_status") if price_quote.get("timestamp_status") == "unverified" else None,
-        )
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
-        print(f"{r.symbol}: research={r.metadata['internal_research_signal']['recommendation']}, decision={d.label}, risk_gate={d.risk_gate}")
+        print(
+            f"{r.symbol}: research={research_signal['recommendation']} "
+            f"({research_signal.get('research_status')}), decision={d.label}, risk_gate={d.risk_gate}"
+        )
         if r.symbol in ai_results:
             decisions.append(d)
-        if record_to_journal and gate["ok"] and str(getattr(d,"risk_gate",""))=="passed":
+        if record_to_journal and gate["ok"] and research_signal.get("trade_eligible") and str(getattr(d, "risk_gate", "")) == "passed":
             ids[r.symbol] = trade_journal.record_analysis(
                 r, float(price), horizon_days=horizon_days, ai_score=ai_score,
                 timeframe_minutes=int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes", 1440)),

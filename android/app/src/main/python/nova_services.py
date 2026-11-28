@@ -113,14 +113,28 @@ def get_app_status() -> dict[str, Any]:
 
 def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -> dict[str, Any]:
     metadata = getattr(report, "metadata", {}) or {}
+    source_factors = list(getattr(report, "factors", []) or [])
+    raw_factors = metadata.get("raw_factors") or {}
+    total_weight = sum(max(0.0, float(getattr(item, "weight", 0.0) or 0.0)) for item in source_factors)
     factors = []
-    for factor in getattr(report, "factors", []) or []:
+    for factor in source_factors:
+        name = str(getattr(factor, "name", "عامل"))
+        score = float(getattr(factor, "score", 0.0) or 0.0)
+        weight = max(0.0, float(getattr(factor, "weight", 0.0) or 0.0))
+        original = raw_factors.get(name) if isinstance(raw_factors, dict) else None
+        factor_meta = getattr(factor, "metadata", {}) or {}
         factors.append({
-            "name": getattr(factor, "name", "عامل"),
-            "score": _safe_json(getattr(factor, "score", None)),
-            "weight": _safe_json(getattr(factor, "weight", None)),
+            "name": name,
+            "score": _safe_json(score),
+            "weight": _safe_json(weight),
+            "weighted_contribution": _safe_json((score * weight / total_weight) if total_weight > 0 else 0.0),
+            "weighted_contribution_pct": _safe_json(round((score * weight / total_weight) * 100.0, 3) if total_weight > 0 else 0.0),
+            "raw_score": _safe_json(original.get("score")) if isinstance(original, dict) else _safe_json(score),
+            "raw_weight": _safe_json(original.get("weight")) if isinstance(original, dict) else _safe_json(weight),
+            "quality": _safe_json(factor_meta.get("quality", 1.0)),
+            "active": bool(weight > 0.0),
             "detail": str(getattr(factor, "detail", "")),
-            "metadata": _safe_json(getattr(factor, "metadata", {}) or {}),
+            "metadata": _safe_json(factor_meta),
         })
     history_points = []
     history_df = metadata.get("_ai_price_history")
@@ -152,10 +166,27 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "decision_gate": _safe_json(metadata.get("decision_gate", {})),
         "final_decision": _safe_json(metadata.get("final_decision", {})),
         "probability_model": _safe_json(probability_model),
+        "horizon_models": _safe_json(probability_model.get("horizon_models", {})),
+        "risk_context": _safe_json(metadata.get("risk_context", {})),
+        "event_risk": _safe_json(metadata.get("event_risk", {})),
+        "ai_second_opinion": _safe_json(metadata.get("ai_second_opinion", {})),
+        "learning_context": _safe_json(metadata.get("learning_context", {})),
+        "learning_applied": bool(metadata.get("learning_applied", False)),
+        "learning_selection": _safe_json(metadata.get("learning_selection", "none")),
         "source_quality": _safe_json(metadata.get("source_quality", {})),
         "quotes": _safe_json(metadata.get("quotes", {})),
+        "cross_market_latest": _safe_json(metadata.get("cross_market_latest", {})),
         "evidence_snapshot": _safe_json(metadata.get("evidence_snapshot", {})),
         "web_research": _safe_json(metadata.get("web_research", {})),
+        "factor_summary": {
+            "total": len(factors),
+            "active": sum(1 for item in factors if item["active"]),
+            "positive": sum(1 for item in factors if item["active"] and float(item["score"] or 0) > 0),
+            "negative": sum(1 for item in factors if item["active"] and float(item["score"] or 0) < 0),
+            "neutral": sum(1 for item in factors if item["active"] and float(item["score"] or 0) == 0),
+            "total_weight": _safe_json(total_weight),
+        },
+        "factor_engine_version": str(metadata.get("factor_engine_version", "1.x")),
         "factors": factors,
         "history": history_points,
         "journal_id": decision_ids.get(str(getattr(report, "symbol", ""))),
@@ -198,6 +229,28 @@ def run_watchlist_analysis(
     if not complete and not synthetic:
         missing = validation.get("missing") or []
         note = "فهرست چهار‌دارایی ناقص است؛ خروجی فقط عیب‌یابی داده است و هیچ تصمیم خرید/فروش کامل صادر نمی‌شود. موارد ناموجود: " + ", ".join(missing)
+
+    quality_values = [float(item.get("data_quality") or 0.0) for item in serialized]
+    average_quality = (sum(quality_values) / len(quality_values)) if quality_values else 0.0
+    fitted_models = sum(1 for item in serialized if (item.get("probability_model") or {}).get("fitted"))
+    calibrated_models = sum(1 for item in serialized if (item.get("probability_model") or {}).get("calibrated"))
+    decision_ready = sum(1 for item in serialized if (item.get("final_decision") or {}).get("risk_gate") == "passed")
+    blocked = sum(1 for item in serialized if str((item.get("final_decision") or {}).get("risk_gate", "")).startswith("blocked"))
+    if complete and calibrated_models == 0 and not synthetic:
+        note += " مدل احتمال کالیبره‌شدهٔ آماده برای هیچ‌کدام از دارایی‌ها پیدا نشد؛ امتیاز عوامل را نباید با احتمال موفقیت اشتباه گرفت."
+    analysis_summary = {
+        "assets_completed": len(serialized),
+        "assets_required": 4,
+        "average_data_quality_pct": round(average_quality * 100.0, 1),
+        "factors_total": sum(item.get("factor_summary", {}).get("total", 0) for item in serialized),
+        "factors_active": sum(item.get("factor_summary", {}).get("active", 0) for item in serialized),
+        "fitted_probability_models": fitted_models,
+        "calibrated_probability_models": calibrated_models,
+        "decisions_passed_risk_gates": decision_ready,
+        "decisions_blocked": blocked,
+        "assets_with_ai_opinion": sum(1 for item in serialized if item.get("ai_second_opinion")),
+        "factor_engine_version": "2.0",
+    }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "data_mode": "SYNTHETIC_DEMO" if synthetic else "LIVE_PROVIDER_DATA",
@@ -212,9 +265,9 @@ def run_watchlist_analysis(
         "validation": validation,
         "missing_assets": validation.get("missing", []),
         "decision_evidence_ready": complete and not synthetic and all(
-            (getattr(report, "metadata", {}) or {}).get("decision_gate", {}).get("status") != "NO_TRADE"
-            for report, _price in reports
+            (item.get("decision_gate") or {}).get("status") == "READY" for item in serialized
         ),
+        "analysis_summary": analysis_summary,
         "assets": serialized,
         "note": note,
     }

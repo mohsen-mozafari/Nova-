@@ -133,6 +133,10 @@ jobs:
           with tempfile.TemporaryDirectory(prefix="nova-mobile-ci-") as state:
               initialized = json.loads(android_bridge.initialize(state, "", ""))
               assert initialized["ok"] and initialized["paper_only"] is True
+              assert initialized["read_only"] is True
+              assert initialized["market_data_mode"] == "LIVE_PROVIDER_DATA"
+              assert initialized["synthetic_default"] is False
+              assert initialized["order_execution_enabled"] is False
               status = json.loads(android_bridge.status_json())
               assert status["paper_only"] is True
               analysis = json.loads(android_bridge.analysis_json(True, False, False, False, False))
@@ -173,6 +177,12 @@ jobs:
       - name: Build debug APK for on-device execution
         working-directory: android
         run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify debug APK signature and package metadata
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova.debug' versionCode='157' versionName='15.7.0-debug'"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

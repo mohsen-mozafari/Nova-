@@ -1,6 +1,12 @@
-# NOVA Android 15.6.0 — on-device build
+# NOVA Android 15.7.0 — on-device build
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
+
+## Live research and news integration
+
+The default analysis path uses real provider data (`LIVE_PROVIDER_DATA`), with synthetic data disabled by default. Home/analysis requests enable news factors and Nobitex order-book checks; when a Firecrawl key is configured, one combined web/news search is added to the independent AI evidence packet and cached for 15 minutes. The watchlist validator checks all four required instruments (عیار، سیلور، BTC، ETH). Incomplete data or missing required evidence must be reported as NO_TRADE / incomplete; it is never converted into a complete four-asset signal.
+
+NOVA remains **read-only research / paper-only**: the app does not submit orders and the paper-only execution guard is intentionally retained. Live market data is not the same as live trading.
 
 ## Market and news providers
 
@@ -20,7 +26,7 @@ Keys are encrypted locally with AES-GCM using Android Keystore. They are passed 
 
 ## Build and validation
 
-The main CI workflow is `.github/workflows/bootstrap-android.yml`. It runs Python regression tests and builds the debug APK for `arm64-v8a` and `x86_64`.
+The main CI workflow is `.github/workflows/bootstrap-android.yml`. It runs Python regression tests, checks the Android bridge in synthetic test mode, builds the debug APK for `arm64-v8a` and `x86_64`, and verifies APK signature and package metadata.
 
 ## Stable signed updates
 
@@ -31,7 +37,11 @@ The tag workflow `.github/workflows/android-release.yml` publishes a signed APK 
 - `NOVA_ANDROID_KEY_ALIAS`: key alias
 - `NOVA_ANDROID_KEY_PASSWORD`: key password
 
-Never commit the keystore or passwords. Keep a secure backup; losing the key prevents future releases from updating installations signed with it. Debug and Release use different application IDs, so they can be installed side-by-side. Their private app data is separate and is not migrated automatically. Removing the Debug app later deletes its local data. After the first stable Release installation, later releases signed with the same key can be installed as updates.
+Never commit the keystore or passwords. Keep a secure backup; losing the key prevents future releases from updating installations signed with it. Debug and Release use different application IDs, so they can be installed side-by-side. Their private app data and encrypted keys are separate and are not migrated automatically. The cloud runner's debug signing key is not a stable release identity; do not rely on successive debug artifacts installing over one another. The first stable Release installation uses the protected keystore; later releases signed with that same key and a higher versionCode can be installed as updates.
+
+## Visual identity
+
+The Android app now uses a dark Material 3 dashboard, compact bottom navigation with a section menu, a custom NOVA launcher mark, and a readable per-provider evidence summary instead of dumping full JSON into every asset card. Settings include the requested `Developed by mozafari` credit.
 
 ## Safety and limitations
 

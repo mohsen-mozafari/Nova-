@@ -9,7 +9,7 @@ on:
       release_tag:
         description: "Release tag, e.g. v15.6.0"
         required: true
-        default: "v15.6.0"
+        default: "v15.7.0"
 
 permissions:
   contents: write
@@ -92,6 +92,13 @@ jobs:
       - name: Build signed release APK
         working-directory: android
         run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Verify signed APK package and certificate
+        working-directory: android
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova' versionCode='157' versionName='15.7.0'"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4

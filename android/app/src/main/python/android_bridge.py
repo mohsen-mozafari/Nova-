@@ -81,8 +81,13 @@ def _install_android_ml_compat() -> None:
         return module
 
     linear_model = register("sklearn.linear_model", {"LogisticRegression": LogisticRegression})
+    # joblib artifacts persist the implementation module path, not just the
+    # public import path. Register both public and private sklearn modules used
+    # by the actual estimator classes so old champion artifacts can be loaded.
+    register("sklearn.linear_model._logistic", {"LogisticRegression": LogisticRegression})
     pipeline = register("sklearn.pipeline", {"Pipeline": Pipeline})
     preprocessing = register("sklearn.preprocessing", {"StandardScaler": StandardScaler})
+    register("sklearn.preprocessing._data", {"StandardScaler": StandardScaler})
     calibration = register(
         "sklearn.calibration",
         {
@@ -90,6 +95,8 @@ def _install_android_ml_compat() -> None:
             "FrozenEstimator": FrozenEstimator,
         },
     )
+    frozen = register("sklearn.frozen", {"FrozenEstimator": FrozenEstimator})
+    register("sklearn.frozen._frozen", {"FrozenEstimator": FrozenEstimator})
     metrics = register(
         "sklearn.metrics",
         {
@@ -99,10 +106,17 @@ def _install_android_ml_compat() -> None:
             "roc_auc_score": roc_auc_score,
         },
     )
+    register("sklearn.metrics._classification", {
+        "accuracy_score": accuracy_score,
+        "brier_score_loss": brier_score_loss,
+        "log_loss": log_loss,
+    })
+    register("sklearn.metrics._ranking", {"roc_auc_score": roc_auc_score})
     root.linear_model = linear_model
     root.pipeline = pipeline
     root.preprocessing = preprocessing
     root.calibration = calibration
+    root.frozen = frozen
     root.metrics = metrics
     sys.modules["sklearn"] = root
 

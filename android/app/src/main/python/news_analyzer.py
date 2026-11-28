@@ -675,9 +675,9 @@ def _fetch_iran_publisher_feed(publisher: str, feed_url: str, limit: int) -> pd.
         return frame
 
 
-def fetch_iran_publisher_news(limit=40) -> pd.DataFrame:
+def fetch_iran_publisher_news(limit=40, *, as_of=None) -> pd.DataFrame:
     """Read current headlines directly from IRNA, ISNA and Tasnim public RSS feeds."""
-    _assert_live_news_allowed(source_name="Iran direct publisher RSS")
+    _assert_live_news_allowed(as_of=as_of, source_name="Iran direct publisher RSS")
     limit = max(3, min(120, int(limit)))
     per_source = max(12, min(60, (limit + 2) // 3 * 2))
     frames = []
@@ -713,7 +713,7 @@ def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
         "eth": ["اتریوم", "ETH", "رمزارز", "تتر", "نوبیتکس"],
         "all": ["طلا", "سکه", "نقره", "سیلور", "دلار", "ارز", "تورم", "بورس", "بیت کوین", "بیت‌کوین", "اتریوم", "رمزارز", "تتر", "نوبیتکس"],
     }.get(str(asset or "all").lower(), [str(asset)])
-    base = fetch_iran_publisher_news(limit=60)
+    base = fetch_iran_publisher_news(limit=60, as_of=as_of)
     statuses = list(base.attrs.get("provider_status") or [])
     if base.empty:
         return base

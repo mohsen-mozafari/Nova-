@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
 import sys
 from pathlib import Path
 
@@ -166,3 +168,74 @@ def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypa
     assert result["asset_count"] == 0
     assert result["diagnostics"]["provider_errors"][0]["error"] == "history timeout"
     assert result["diagnostics"]["macro_errors"][0]["provider"] == "DXY"
+
+
+def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_imports(monkeypatch, tmp_path):
+    """The Android interpreter must not need a scikit-learn wheel at runtime."""
+    bridge = _load_android_module("_nova_android_bridge_compat_test", "android_bridge.py")
+
+    previous = {
+        name: sys.modules.get(name)
+        for name in (
+            "sklearn", "sklearn.linear_model", "sklearn.pipeline",
+            "sklearn.preprocessing", "sklearn.calibration", "sklearn.metrics",
+        )
+    }
+    try:
+        initialized = json.loads(bridge.initialize(str(tmp_path), mobile_runtime=True))
+        assert initialized["ok"] is True
+        assert os.environ["NOVA_USE_NUMPY_ML"] == "1"
+
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.calibration import CalibratedClassifierCV, FrozenEstimator
+        from sklearn.metrics import roc_auc_score
+
+        assert LogisticRegression.__module__ == "android_ml_compat"
+        assert Pipeline.__module__ == "android_ml_compat"
+        assert StandardScaler.__module__ == "android_ml_compat"
+        assert CalibratedClassifierCV.__module__ == "android_ml_compat"
+        assert FrozenEstimator.__module__ == "android_ml_compat"
+        assert callable(roc_auc_score)
+    finally:
+        for name, old_module in previous.items():
+            if old_module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = old_module
+
+
+def test_iranian_news_snapshot_reads_three_direct_publisher_feeds(monkeypatch):
+    """Iranian headlines must not depend on Google News site-search availability."""
+    import news_analyzer
+
+    payload = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item><title>افزایش مبادلات اقتصادی ایران</title><description>خبر اقتصادی نمونه</description>
+        <link>https://example.test/iran/1</link><pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate></item>
+    </channel></rss>"""
+
+    class FakeResponse:
+        content = payload.encode("utf-8")
+
+        def raise_for_status(self):
+            return None
+
+    requested = []
+
+    def fake_get(url, **kwargs):
+        requested.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(news_analyzer, "get_with_retry", fake_get)
+    result = news_analyzer.fetch_iran_publisher_news(limit=12)
+
+    expected = {"IRNA", "ISNA", "Tasnim"}
+    assert expected.issubset(set(result["publisher_group"]))
+    assert expected.issubset({row["publisher"] for row in result.attrs["provider_status"]})
+    assert all(row["status"] == "connected" for row in result.attrs["provider_status"])
+    assert len(requested) == 3
+    assert all(url.startswith("https://") for url in requested)
+    assert all("news.google.com" not in url for url in requested)
+

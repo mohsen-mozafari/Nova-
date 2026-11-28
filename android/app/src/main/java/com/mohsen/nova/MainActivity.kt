@@ -911,7 +911,7 @@ private fun AnalysisResults(raw: String) {
 }
 
 @Composable
-private fun ResearchStanceCard(signal: JSONObject) {
+private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) {
     val stance = signal.optString("recommendation", "WAIT")
     val tint = when (stance) {
         "BUY" -> Color(0xFF5FE0B4)
@@ -936,17 +936,19 @@ private fun ResearchStanceCard(signal: JSONObject) {
                 MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
                 MetricCard("پوشش شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("نمودار", scoreText("chart_score"), Modifier.weight(1f))
-                MetricCard("خبر", scoreText("news_score"), Modifier.weight(1f))
-                MetricCard("وب", scoreText("web_score"), Modifier.weight(1f))
-            }
-            Text("قدرت شواهد است، نه احتمال موفقیت یا تضمین سود.",
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (limitations.length() > 0) {
-                val notes = (0 until limitations.length()).joinToString(" · ") { limitations.optString(it) }
-                Text("محدودیت‌ها: $notes", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (showDetails) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("نمودار", scoreText("chart_score"), Modifier.weight(1f))
+                    MetricCard("خبر", scoreText("news_score"), Modifier.weight(1f))
+                    MetricCard("وب", scoreText("web_score"), Modifier.weight(1f))
+                }
+                Text("قدرت شواهد است، نه احتمال موفقیت یا تضمین سود.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (limitations.length() > 0) {
+                    val notes = (0 until limitations.length()).joinToString(" · ") { limitations.optString(it) }
+                    Text("محدودیت‌ها: $notes", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -964,98 +966,133 @@ private fun AssetResearchCard(asset: JSONObject) {
     val risk = asset.optJSONObject("risk_context") ?: JSONObject()
     val event = asset.optJSONObject("event_risk") ?: JSONObject()
     val ai = asset.optJSONObject("ai_second_opinion") ?: JSONObject()
+    val research = asset.optJSONObject("internal_research_signal") ?: JSONObject()
     val calibratedProbability = if (model.optBoolean("calibrated")) {
         percentText(asset.opt("probability_up"))
     } else {
         "مدل کالیبره در دسترس نیست"
     }
+    var detailsExpanded by remember(symbol, asset.optString("as_of")) { mutableStateOf(false) }
 
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+        shape = RoundedCornerShape(26.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xAC1A293B)),
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+            Color.White.copy(alpha = 0.26f),
+            Color(0x665FD4C5),
+            Color.White.copy(alpha = 0.06f)
+        )))
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     Text(symbol, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "زمان آخرین کندل نمودار: " + asset.optString("as_of", "نامشخص"),
+                        "آخرین کندل: " + asset.optString("as_of", "نامشخص"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                val blocked = gate.optString("status") == "NO_TRADE"
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (gate.optString("status") == "NO_TRADE")
-                        MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                    color = if (blocked) MaterialTheme.colorScheme.errorContainer
+                        else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        if (gate.optString("status") == "NO_TRADE") "NO TRADE" else "RESEARCH",
+                        if (blocked) "NO TRADE" else "RESEARCH",
                         Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (gate.optString("status") == "NO_TRADE")
-                            MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                        color = if (blocked) MaterialTheme.colorScheme.onErrorContainer
+                            else MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("آخرین قیمت", asset.optString("price", "—") + " " + asset.optString("price_unit", ""),
-                    Modifier.weight(1f))
+                MetricCard(
+                    "آخرین قیمت",
+                    asset.optString("price", "—") + " " + asset.optString("price_unit", ""),
+                    Modifier.weight(1f)
+                )
                 MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
             }
-            Text("منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
-                " · " + if (asset.optBoolean("price_is_live")) "قیمت لحظه‌ای" else "آخرین قیمت ثبت‌شده",
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (asset.optString("price_updated_at").isNotBlank()) Text(
-                "زمان به‌روزرسانی قیمت: " + asset.optString("price_updated_at"),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val research = asset.optJSONObject("internal_research_signal") ?: JSONObject()
-            if (research.length() > 0) ResearchStanceCard(research)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("کیفیت داده", percentText(asset.opt("data_quality")), Modifier.weight(1f))
-                MetricCard("P(up) کالیبره", calibratedProbability, Modifier.weight(1f))
-            }
             Text(
-                "جمع‌بندی عوامل: " + asset.optString("factor_recommendation", "نامشخص"),
-                style = MaterialTheme.typography.bodyMedium
+                "منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
+                    " · " + if (asset.optBoolean("price_is_live")) "قیمت لحظه‌ای" else "آخرین قیمت ثبت‌شده",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            DecisionReportCard(decision, gate)
 
-            if (risk.length() > 0) {
-                val riskStatus = risk.optString("risk_status", "unknown")
-                InfoCard(
-                    "زمینهٔ نوسان: " + riskStatus +
-                        " · نسبت نوسان " + risk.optString("volatility_ratio", "نامشخص") + "x" +
-                        " · افت از سقف اخیر " + risk.optString("drawdown_60_pct", "نامشخص") + "%"
+            if (research.length() > 0) {
+                ResearchStanceCard(research, showDetails = detailsExpanded)
+            } else {
+                Text(
+                    "پیشنهاد پژوهشی فعلاً در دسترس نیست؛ جزئیات کیفیت داده و خطاهای منبع را باز کن.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            if (history.length() >= 2) {
-                Text("تاریخچهٔ قیمت · " + history.length() + " نقطه", style = MaterialTheme.typography.titleSmall)
-                HistoryChart(history)
+
+            TextButton(
+                onClick = { detailsExpanded = !detailsExpanded },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (detailsExpanded) "بستن جزئیات تخصصی  ↑" else "جزئیات داده، مدل و ریسک  ↓")
             }
 
-            HorizonModelsPanel(model)
-            if (factors.length() > 0) {
-                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                Text("تجزیهٔ عوامل و سهم هرکدام", style = MaterialTheme.typography.titleMedium)
-                for (i in 0 until factors.length()) {
-                    val factor = factors.optJSONObject(i) ?: continue
-                    FactorDetailCard(factor)
+            if (detailsExpanded) {
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                if (asset.optString("price_updated_at").isNotBlank()) {
+                    Text(
+                        "زمان به‌روزرسانی قیمت: " + asset.optString("price_updated_at"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("کیفیت داده", percentText(asset.opt("data_quality")), Modifier.weight(1f))
+                    MetricCard("P(up) کالیبره", calibratedProbability, Modifier.weight(1f))
+                }
+                Text(
+                    "جمع‌بندی عوامل: " + asset.optString("factor_recommendation", "نامشخص"),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                DecisionReportCard(decision, gate)
+
+                if (risk.length() > 0) {
+                    val riskStatus = risk.optString("risk_status", "unknown")
+                    InfoCard(
+                        "زمینهٔ نوسان: " + riskStatus +
+                            " · نسبت نوسان " + risk.optString("volatility_ratio", "نامشخص") + "x" +
+                            " · افت از سقف اخیر " + risk.optString("drawdown_60_pct", "نامشخص") + "%"
+                    )
+                }
+                if (history.length() >= 2) {
+                    Text("تاریخچهٔ قیمت · " + history.length() + " نقطه", style = MaterialTheme.typography.titleSmall)
+                    HistoryChart(history)
+                }
+
+                HorizonModelsPanel(model)
+                if (factors.length() > 0) {
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Text("تجزیهٔ عوامل و سهم هرکدام", style = MaterialTheme.typography.titleMedium)
+                    for (i in 0 until factors.length()) {
+                        val factor = factors.optJSONObject(i) ?: continue
+                        FactorDetailCard(factor)
+                    }
+                }
+                if (event.length() > 0) {
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    JsonPanel("ریسک رویداد و خبر", event.toString())
+                }
+                if (ai.length() > 0) {
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    JsonPanel("نظر دوم مستقل هوش مصنوعی", ai.toString())
+                }
+                SourceQualitySummary(asset)
             }
-            if (event.length() > 0) {
-                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                JsonPanel("ریسک رویداد و خبر", event.toString())
-            }
-            if (ai.length() > 0) {
-                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                JsonPanel("نظر دوم مستقل هوش مصنوعی", ai.toString())
-            }
-            SourceQualitySummary(asset)
         }
     }
 }
@@ -1572,13 +1609,22 @@ private fun NewsPage(
         }
         for (i in 0 until articles.length()) {
             val item = articles.optJSONObject(i) ?: continue
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xA91B2A3D)),
+                border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+                    Color.White.copy(alpha = 0.22f),
+                    Color(0x555FD4C5),
+                    Color.White.copy(alpha = 0.05f)
+                )))
+            ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val imageUrl = item.optString("image_url")
                     if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
                         AsyncImage(
                             model = imageUrl,
-                            contentDescription = "تصویر خبر",
+                            contentDescription = item.optString("title", "تصویر خبر"),
                             modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )

@@ -13,6 +13,8 @@ FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
 GITHUB_RELEASES_URL = "https://api.github.com/repos/mohsen-mozafari/Nova-/releases/latest"
 _CACHE = {}
 _CACHE_SECONDS = 180
+_WEB_SEARCH_CACHE = {}
+_WEB_SEARCH_CACHE_SECONDS = 900
 
 
 def _firecrawl_key():
@@ -38,6 +40,13 @@ def firecrawl_search(query: str, limit: int = 6) -> dict:
     if len(query) < 2:
         raise ValueError("عبارت جست‌وجو را حداقل با دو نویسه وارد کن.")
     limit = max(1, min(10, int(limit)))
+    cache_key = query.casefold()
+    cached = _WEB_SEARCH_CACHE.get(cache_key)
+    now = time.monotonic()
+    if cached and (now - cached[0]) < _WEB_SEARCH_CACHE_SECONDS:
+        result = dict(cached[1])
+        result["cached"] = True
+        return result
     response = requests.post(
         FIRECRAWL_SEARCH_URL,
         headers={"Authorization": f"Bearer {_firecrawl_key()}", "Content-Type": "application/json"},
@@ -71,14 +80,17 @@ def firecrawl_search(query: str, limit: int = 6) -> dict:
                 "published_at": item.get("date") or item.get("publishedDate"),
                 "content_preview": str(item.get("markdown") or "")[:2600],
             })
-    return {
+    result = {
         "query": query,
         "results": results[:limit],
         "count": len(results[:limit]),
         "credits_used": payload.get("creditsUsed"),
         "provider": "Firecrawl v2",
+        "cached": False,
         "note": "نتایج وب برای پژوهش هستند؛ قبل از استفاده، تاریخ و منبع اصلی را بازبینی کن.",
     }
+    _WEB_SEARCH_CACHE[cache_key] = (time.monotonic(), result)
+    return result
 
 
 def firecrawl_scrape(url: str) -> dict:

@@ -1,5 +1,5 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
-import argparse,hashlib
+import argparse,hashlib,os
 import pandas as pd
 from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
 from multi_horizon import fit_all_horizons
@@ -145,6 +145,18 @@ def _ai_evidence(report, extra=None, price_df=None, cross_df=None):
             raw_news.extend(news.get("articles") or news.get("headlines") or [])
         elif isinstance(news,list):
             raw_news.extend(news)
+    web_payload = meta.get("web_research") or {}
+    if isinstance(web_payload, dict):
+        for item in (web_payload.get("results") or [])[:20]:
+            if isinstance(item, dict):
+                raw_news.append({
+                    "title": item.get("title", ""),
+                    "description": item.get("description", ""),
+                    "published_at": item.get("published_at"),
+                    "source": item.get("source", "Firecrawl web search"),
+                    "url": item.get("url", ""),
+                    "research_type": "web_search",
+                })
     packet = {
         "symbol": report.symbol,
         "market_snapshot": extra or meta.get("evidence_snapshot",{}),
@@ -187,7 +199,7 @@ def validate_required_assets(reports, *, required_symbols=("عیار", "سیلو
     return {"ok": not missing and len(reports)==4, "missing": missing, "count": len(reports), "symbols": sorted(symbols)}
 
 
-def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbook, reports, fx, usd):
+def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbook, reports, fx, usd, ai_results=None):
     """Fail closed for decision mode when mandatory evidence is missing.
 
     Research/synthetic runs remain intentionally permissive; paper/shadow/production
@@ -200,9 +212,45 @@ def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbo
     reasons=[]
     if fx is None: reasons.append("macro_fx_missing")
     if usd is None: reasons.append("global_market_context_missing")
-    if not use_news: reasons.append("news_not_requested")
-    if not use_orderbook: reasons.append("orderbook_not_requested")
-    if ALLOW_EXTERNAL_AI and not use_ai: reasons.append("ai_not_requested")
+    if not use_news:
+        reasons.append("news_not_requested")
+    else:
+        for report in reports:
+            has_news = False
+            for factor in getattr(report, "factors", []) or []:
+                news = (getattr(factor, "metadata", {}) or {}).get("news")
+                if isinstance(news, dict):
+                    count = news.get("article_count") or news.get("total_articles") or len(news.get("articles") or news.get("headlines") or [])
+                    has_news = bool(count)
+                elif isinstance(news, (list, tuple)):
+                    has_news = bool(news)
+                elif hasattr(news, "empty"):
+                    has_news = not bool(news.empty)
+                if has_news:
+                    break
+            if not has_news:
+                reasons.append("news_unavailable:" + str(getattr(report, "symbol", "unknown")))
+    if not use_orderbook:
+        reasons.append("orderbook_not_requested")
+    elif not use_synthetic:
+        for report in reports:
+            symbol = str(getattr(report, "symbol", "")).upper()
+            if "BTC" not in symbol and "ETH" not in symbol:
+                continue
+            has_orderbook = any(
+                str(getattr(factor, "name", "")) == "فشار عمق بازار"
+                and float(getattr(factor, "weight", 0.0) or 0.0) > 0
+                for factor in (getattr(report, "factors", []) or [])
+            )
+            if not has_orderbook:
+                reasons.append("orderbook_unavailable:" + symbol)
+    if use_ai:
+        if not ALLOW_EXTERNAL_AI:
+            reasons.append("ai_disabled_by_policy")
+        elif not ai_results:
+            reasons.append("ai_opinion_unavailable")
+        elif len(ai_results) < len(reports):
+            reasons.append("ai_opinion_incomplete")
     if not reports: reasons.append("no_asset_reports")
     for r in reports:
         if r is None: reasons.append("null_asset_report")
@@ -243,6 +291,21 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         # Degraded observation mode is explicitly non-trading: partial watchlists
         # may be inspected but must never reach the decision/journal layers.
         return reports, ids if 'ids' in locals() else {}
+    # Optional web evidence is searched once per full-watchlist run, then
+    # attached to the independent AI evidence packet for each instrument.
+    web_research = {}
+    if use_news and not use_synthetic and os.environ.get("FIRECRAWL_API_KEY", "").strip():
+        try:
+            from mobile_research import firecrawl_search
+            web_research = firecrawl_search(
+                "Bitcoin BTC Ethereum ETH gold silver Iranian gold fund Ayar silver fund macro markets latest news",
+                limit=10,
+            )
+        except Exception as exc:
+            web_research = {"results": [], "count": 0, "error": f"{type(exc).__name__}: {str(exc)[:220]}"}
+        for report, _price in reports:
+            report.metadata["web_research"] = web_research
+
     ai_results={}; decisions=[]
     if use_ai:
         from ai_second_opinion import get_independent_ai_opinion
@@ -257,7 +320,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 )
             except Exception as e: print("AI رد شد:",e)
     ids={}
-    gate = _full_decision_evidence_gate(use_synthetic=use_synthetic, use_news=use_news, use_ai=use_ai, use_orderbook=use_orderbook, reports=reports, fx=fx, usd=usd)
+    gate = _full_decision_evidence_gate(use_synthetic=use_synthetic, use_news=use_news, use_ai=use_ai, use_orderbook=use_orderbook, reports=reports, fx=fx, usd=usd, ai_results=ai_results)
     if not gate["ok"]:
         for r, _price in reports:
             r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": gate["reasons"]}

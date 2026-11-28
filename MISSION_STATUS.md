@@ -4,13 +4,15 @@ Updated: 2026-11-29 (Asia/Baku)
 
 ## Current checkpoint
 
-- Mission state: active; execution occurs only during an active ChatGPT session.
-- Immediate APK recovery priority: #135 is currently running regression tests; its artifact list was empty before build. A new bootstrap run is triggered by this commit, and the workflow now uploads a recovery APK immediately after Gradle assembly, before version/signing verification.
-- Current cycle: 5 — harden external AI evidence sanitization at the provider-router boundary; cycle 3 and cycle 4 workflows are pending.
-- Source baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
-- Last engineering commit: `56b23d820390cf963e687e79fab537e0d8b364e8`.
-- Qualified successful cycles: 2 of 20.
-- Failed mission workflow attempts: 1 confirmed (#130 failed at old hard-coded APK version grep; regression tests, smoke and Gradle succeeded, artifact upload skipped). #131–#133 still in progress at last checkpoint.
+- Mission state: active; execution occurs only during an active ChatGPT session. No background hours are claimed.
+- Last verified repository engineering head: `57e32cdcf26cce006f2a389b35c8a24d58f9636e`; latest CI configuration commit: `ed5695ba07a4e6ffac2abd9bb9e595f2c12c7c38`.
+- Current cycle: 5 — make desktop AI router enforce the same recursive raw-evidence sanitization as the Android router.
+- Qualified successful engineering cycles: 4 of 20 (cycles 1–4).
+- Confirmed failed mission workflow attempts: #130, #135, #136. #135/#136 each exposed the same two desktop AI evidence-sanitization regressions (418 passed, 2 failed); the shared cause was desktop/Android router behavior drift. A fix is committed and the workflow now runs when either router or its tests change.
+- Successful APK delivery: Bootstrap #134 (run `46196988549`, source commit `56b23d820390cf963e687e79fab537e0d8b364e8`) completed all steps. Artifact `15283648645` (`NOVA-Android-debug-APK`) downloaded and ZIP integrity checked. Extracted APK: `NOVA-15.12.2-debug.apk`, 99,404,145 bytes, SHA-256 `9a8dd18f67e076a676af284f26bde902da3ed5221a3f09967656c693780af683`. CI package/version/signature verification passed; no physical-device launch test has been performed.
+- Previous successful cycle-3 APK: Bootstrap #133 (run `46196799594`), artifact `15284306833`, based on `7d2865817aabf6cb60854d9cd45309c48ce41395`, version 15.12.1 / code 176. Cycle 3 is qualified because the corrected run uploaded a valid APK and passed verification.
+- Cycle 4 APK: version 15.12.2 / code 177; actual Binance trade event timestamp implementation.
+- Workflow #137 is expected from the router parity and workflow path-filter commits; verify its actual run before claiming any result.
 - Pre-mission baseline: Bootstrap #127 had 410 passed / 3 failed; live diagnostic #17 passed. Historical baseline failure is not included in mission attempt count.
 
 ## Cycle 1 — partial-evidence research and point-in-time news diagnostics
@@ -65,13 +67,19 @@ Source commit pending; validation pending:
 - Bumped versionCode to 177 and versionName to 15.12.2.
 - Bootstrap #134 (`46196988549`) and live #21 (`46196988570`) are the corresponding validations; pending at last status checkpoint.
 
-## Cycle 5 — enforce AI evidence independence at the router boundary
+## Cycle 5 — enforce AI evidence independence at every router boundary
 
-Source commit pending; validation pending:
-- The report builder already constructs a raw-evidence packet, and Gemini's evidence serializer sanitizes it, but the shared AI router accepted arbitrary caller evidence and sent it unfiltered to prompt-based providers and passed the unfiltered dict to Gemini.
-- Added a single recursive sanitizer adapter that reuses `ai_second_opinion._sanitize_external_evidence`.
-- Sanitize once before building any prompt and pass the exact same cleaned object to every provider route, including Gemini.
-- Added tests for recursive removal of probability, bot score, model outputs, risk gate, derived evidence and recommendation keys while retaining raw prices/news.
+Engineering commits:
+- Android router implementation: `94e454873cd527a2b2b87be5584de0d69e914127` (the Android copy already called the shared sanitizer).
+- Desktop parity fix: `57e32cdcf26cce006f2a389b35c8a24d58f9636e`.
+- CI path-filter coverage: `ed5695ba07a4e6ffac2abd9bb9e595f2c12c7c38`.
+
+Findings and changes:
+- #135 and #136 failed at the same two regression tests because root-level `ai_router.py` did not sanitize evidence, although the Android copy did. The external Gemini/provider boundary in the desktop router could therefore receive NOVA-derived probabilities and decision fields.
+- Root desktop router now reuses `ai_second_opinion._sanitize_external_evidence`, sanitizes before prompt construction, and passes the same cleaned evidence object to every provider, including Gemini.
+- CI path filters now include `ai_router.py`, `ai_second_opinion.py`, and `test_ai_provider_chain.py`, preventing this class of desktop-only regression from escaping the Android bootstrap test workflow.
+- Existing tests cover nested probability, bot score, recommendation, risk gate, decision_result and derived_evidence removal while preserving raw prices, volume, market regime and news.
+- Bootstrap #137 result: pending verification; do not count cycle 5 until tests, Android build, package/signature checks and artifact download all pass.
 
 ## Remaining engineering work
 

@@ -1,9 +1,14 @@
-# NOVA Android 15.11.4 — explicit final decision and TSETMC timestamp
+# NOVA Android 15.11.5 — Nobitex trade schema compatibility
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
 
-## 15.11.4 — explicit final decision and TSETMC timestamp
+## 15.11.5 — Nobitex trade schema compatibility
+
+- Nobitex recent-trade size fields are normalized across amount, volume, quantity, qty and vol.
+- Missing trade size no longer interrupts exchange timestamp extraction; buy/sell volume falls back safely to zero when unavailable.
+- Regression coverage includes real-world payloads without the amount field.
+- Android package metadata is synchronized to versionCode 170 / versionName 15.11.5.
 
 - The research direction is explicitly labelled as research, not as a trade instruction.
 - The final gated engine decision (BUY / SELL / WAIT), its reason and risk-gate state are now visible directly on the asset card, without opening advanced details.

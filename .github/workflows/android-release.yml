@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag, e.g. v15.6.0"
+        required: true
+        default: "v15.6.0"
 
 permissions:
   contents: write
@@ -15,6 +21,18 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+          else
+            TAG="$GITHUB_REF_NAME"
+          fi
+          case "$TAG" in v*) ;; *) echo "::error::Release tag must start with v"; exit 1;; esac
+          echo "NOVA_RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
 
       - name: Require protected signing secrets
         env:
@@ -87,7 +105,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            --title "NOVA Android $GITHUB_REF_NAME" \
-            --generate-notes \
-            android/app/build/outputs/apk/release/app-release.apk
+          if gh release view "$NOVA_RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$NOVA_RELEASE_TAG" android/app/build/outputs/apk/release/app-release.apk --clobber
+          else
+            gh release create "$NOVA_RELEASE_TAG" \
+              --title "NOVA Android $NOVA_RELEASE_TAG" \
+              --generate-notes \
+              android/app/build/outputs/apk/release/app-release.apk
+          fi

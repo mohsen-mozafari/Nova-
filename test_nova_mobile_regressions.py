@@ -81,7 +81,7 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
 
 
 def test_news_snapshot_filters_unrelated_headlines_for_selected_asset(monkeypatch):
-    news_analyzer = _load_android_module("_nova_news_snapshot_relevance_analyzer", "news_analyzer.py")
+    news_analyzer = _load_android_module("news_analyzer", "news_analyzer.py")
     mobile_research = _load_android_module("_nova_news_snapshot_relevance_mobile", "mobile_research.py")
 
     iran = pd.DataFrame([
@@ -817,7 +817,7 @@ def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes
     assert result["trade_eligible"] is False
     assert result["evidence_components"][0]["name"] == "روند تکنیکال"
     assert result["evidence_components"][0]["provider"] == "Nobitex"
-    assert "insufficient_evidence_coverage" in result["limitations"]
+    assert "partial_evidence_coverage" in result["limitations"]
 
 
 
@@ -1239,7 +1239,7 @@ def test_momentum_and_rial_devaluation_require_their_actual_lookback():
 
 
 def test_news_factor_for_metals_combines_iranian_and_foreign_market_publishers(monkeypatch):
-    news = _load_android_module("_nova_news_factor_sources_analyzer", "news_analyzer.py")
+    news = _load_android_module("news_analyzer", "news_analyzer.py")
     factors = _load_android_module("_nova_news_factor_sources_multi_factor", "multi_factor.py")
     iran = pd.DataFrame([
         {"title": "افزایش قیمت طلا و تقاضای صندوق‌های طلا", "description": "بازار طلا و دلار",

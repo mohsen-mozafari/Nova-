@@ -414,35 +414,27 @@ private fun NovaTopBar(
         Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val glassShape = RoundedCornerShape(27.dp)
+        val glassShape = RoundedCornerShape(20.dp)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = glassShape,
-            color = Color(0xD615263D),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 18.dp
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 4.dp
         ) {
             Row(
                 Modifier.fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.075f), Color.White.copy(alpha = 0.015f))
-                        )
-                    )
-                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
-                    Modifier.size(48.dp)
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFF9AF1FF), Color(0xFF398BBF), Color(0xFF5E62B6))),
-                            RoundedCornerShape(18.dp)
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(18.dp)),
+                    Modifier.size(40.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("N", color = Color(0xFF081B2C), fontSize = 28.sp,
+                    Text("N", color = MaterialTheme.colorScheme.onPrimary, fontSize = 22.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -538,10 +530,10 @@ private fun NovaBottomBar(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            color = Color(0xE6111F34),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.17f)),
-            shadowElevation = 20.dp
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 4.dp
         ) {
             NavigationBar(
                 containerColor = Color.Transparent,
@@ -561,11 +553,11 @@ private fun NovaBottomBar(
                                     NovaPage.TOOLS -> "▦"
                                     else -> "◈"
                                 },
-                                fontSize = if (selected) 21.sp else 19.sp,
+                                fontSize = if (selected) 17.sp else 15.sp,
                                 color = if (selected) Color(0xFF9AF0FF) else Color(0xFF93A7BD)
                             )
                         },
-                        label = { Text(item.label, fontSize = 11.sp) },
+                        label = { Text(item.label, fontSize = 12.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color(0xFF9AF0FF),
                             selectedTextColor = Color(0xFFBCEFFF),
@@ -600,56 +592,30 @@ private fun HomePage(
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
 
-    val heroShape = RoundedCornerShape(30.dp)
+    val heroShape = RoundedCornerShape(20.dp)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = heroShape,
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC13283F)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.19f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Box {
-            Canvas(Modifier.matchParentSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x6657D9F4), Color(0x1457D9F4), Color.Transparent),
-                        center = Offset(size.width * 0.10f, size.height * 0.02f),
-                        radius = size.maxDimension * 0.90f
-                    ),
-                    radius = size.maxDimension * 0.90f,
-                    center = Offset(size.width * 0.10f, size.height * 0.02f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x365B74D9), Color.Transparent),
-                        center = Offset(size.width * 0.95f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.75f
-                    ),
-                    radius = size.maxDimension * 0.75f,
-                    center = Offset(size.width * 0.95f, size.height * 0.88f)
-                )
-            }
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)),
-                        heroShape
-                    )
-                    .padding(21.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp)
-            ) {
-                Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9BEFFF), letterSpacing = 1.1.sp)
-                Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                Text(
-                    "دادهٔ بازار، خبرها، عمق سفارش و شواهد وب در یک مسیر پژوهشی یکپارچه",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFD0DDEC)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassTag("ON-DEVICE ENGINE", Color(0xFF9DEFE3))
-                    GlassTag("READ ONLY", Color(0xFFC6D6FF))
-                }
+        Column(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary, letterSpacing = 0.8.sp)
+            Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(
+                "دادهٔ بازار، خبرها و شواهد پژوهشی در یک گزارش قابل‌پیگیری",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassTag("هستهٔ محلی", MaterialTheme.colorScheme.primary)
+                GlassTag("فقط‌خواندنی", MaterialTheme.colorScheme.secondary)
             }
         }
     }
@@ -666,14 +632,13 @@ private fun HomePage(
             pair.forEach { item ->
                 Card(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(21.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.065f), Color.Transparent)))
-                            .padding(15.dp),
+                            .padding(13.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
@@ -689,8 +654,8 @@ private fun HomePage(
     Button(
         onClick = onAnalyze,
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth().height(54.dp),
-        shape = RoundedCornerShape(16.dp)
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(14.dp)
     ) {
         Text(if (analysisJson.isBlank()) "اجرای تحلیل یکپارچه" else "به‌روزرسانی تحلیل چهار دارایی")
     }
@@ -770,14 +735,13 @@ private fun FeatureShortcut(
 ) {
     Card(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)))
-                .padding(15.dp),
+                .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(

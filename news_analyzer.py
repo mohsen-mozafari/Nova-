@@ -609,26 +609,114 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
     return combined.head(int(limit)).reset_index(drop=True)
 
-def news_event_score(df,target="",as_of=None):
-    if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}
-    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]
-    for _,row in df.iterrows():
-        text=f"{row.get('title','')} {row.get('description','')}"; weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55); ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
+def _economic_news_relevance(text: str, target: str = "") -> float:
+    """Asset-specific economic relevance; entertainment/general politics are excluded."""
+    low = str(text or "").lower()
+    economic = [
+        "price", "prices", "market", "markets", "trading", "trade", "commodity",
+        "bullion", "metal", "metals", "dollar", "usd", "dxy", "inflation", "cpi",
+        "pce", "interest rate", "rate cut", "rate hike", "central bank", "federal reserve",
+        "fed", "treasury", "yield", "bond", "etf", "futures", "spot", "currency",
+        "forex", "oil", "energy", "demand", "supply", "industrial", "manufacturing",
+        "solar", "electronics", "exchange", "liquidity", "volume", "flows", "regulation",
+        "قیمت", "بازار", "معاملات", "دلار", "ارز", "تورم", "شاخص", "نرخ بهره",
+        "بانک مرکزی", "فدرال رزرو", "اونس", "سکه", "صندوق", "عرضه", "تقاضا",
+        "ذخایر", "نقدینگی", "ریال", "صنعتی", "تولید", "پنل خورشیدی", "صرافی",
+    ]
+    specific = {
+        "gold": ["gold", "bullion", "gold etf", "gold reserve", "طلای", "طلا", "سکه", "صندوق طلا"],
+        "silver": ["silver", "silver etf", "silver futures", "نقره", "سیلور", "صندوق نقره"],
+        "btc": ["bitcoin", "btc", "بیت کوین", "بیت‌کوین"],
+        "eth": ["ethereum", "eth", "اتریوم"],
+        "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency",
+                   "digital asset", "رمزارز", "ارز دیجیتال", "بیت کوین", "اتریوم"],
+    }
+    macro = {
+        "gold": ["federal reserve", "fed", "interest rate", "rate cut", "rate hike",
+                 "real yield", "treasury yield", "dxy", "us dollar", "inflation", "cpi",
+                 "pce", "central bank", "gold reserve", "بانک مرکزی", "فدرال رزرو",
+                 "نرخ بهره", "تورم", "شاخص قیمت مصرف‌کننده", "دلار"],
+        "silver": ["federal reserve", "fed", "interest rate", "real yield", "treasury yield",
+                   "dxy", "us dollar", "inflation", "industrial demand", "solar",
+                   "electronics", "manufacturing", "china pmi", "تقاضای صنعتی",
+                   "پنل خورشیدی", "تولید صنعتی", "نرخ بهره", "دلار", "تورم"],
+        "btc": ["bitcoin etf", "spot etf", "crypto regulation", "sec", "stablecoin",
+                "exchange", "liquidation", "halving", "on-chain", "network upgrade",
+                "federal reserve", "interest rate", "dollar", "etf flows", "تتر", "صرافی"],
+        "eth": ["ethereum etf", "spot etf", "crypto regulation", "sec", "stablecoin",
+                "exchange", "liquidation", "staking", "network upgrade", "on-chain",
+                "federal reserve", "interest rate", "dollar", "etf flows", "تتر", "صرافی"],
+        "crypto": ["crypto regulation", "sec", "stablecoin", "exchange", "liquidation",
+                   "halving", "staking", "network upgrade", "on-chain", "etf flows",
+                   "federal reserve", "interest rate", "دلار", "نرخ بهره", "صرافی", "تتر"],
+    }
+    hits = sum(1 for term in economic if term in low)
+    key = str(target or "").lower()
+    target_hits = sum(1 for term in specific.get(key, []) if term in low)
+    macro_hits = sum(1 for term in macro.get(key, []) if term in low)
+    if key not in specific:
+        return min(1.0, 0.30 + 0.12 * min(hits, 4)) if hits else 0.0
+    if not hits or (not target_hits and not macro_hits):
+        return 0.0
+    return min(1.0, 0.30 + 0.10 * min(hits, 4) + 0.18 * bool(target_hits) + 0.12 * bool(macro_hits))
+
+
+def news_event_score(df, target="", as_of=None):
+    empty = {"score": None, "label": "بدون خبر مرتبط", "article_count": 0,
+             "coverage": 0.0, "event_summary": "خبر اقتصادی مرتبط پیدا نشد",
+             "articles": [], "filtered_out": 0, "publisher_groups": []}
+    if df is None or df.empty:
+        return empty
+    df = deduplicate_news(df)
+    now = _decay_reference_time(as_of)
+    values, total_weight, events, rows = [], 0.0, [], []
+    filtered_out = 0
+    for _, row in df.iterrows():
+        text = f"{row.get('title','')} {row.get('description','')}"
+        relevance = _economic_news_relevance(text, target)
+        if relevance <= 0:
+            filtered_out += 1
+            continue
         available_ts = pd.to_datetime(row.get("available_at"), utc=True, errors="coerce") if row.get("available_at") is not None else pd.NaT
         if pd.notna(available_ts) and available_ts > now:
             continue
+        ts = pd.to_datetime(row.get("published_at"), utc=True, errors="coerce")
+        if pd.notna(ts) and ts > now:
+            continue
+        weight = SOURCE_WEIGHTS.get(str(row.get("source", "")), 0.55) * relevance
         if pd.notna(ts):
-            if ts > now:
-                continue
-            weight*=0.5**((now-ts).total_seconds()/3600/36)
-        sentiment=score_text_sentiment(text); ev="generic"; evscore=0
-        low=text.lower()
-        for name,(dirs,needles) in EVENT_RULES.items():
-            if any(n.lower() in low for n in needles): ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
-        vals.append((.6*sentiment+.4*np.tanh(evscore/2))*weight); total+=weight; events.append(ev)
-    final=float(sum(vals)/total) if total else 0; label="مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
-    from collections import Counter; summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3))
-    return {"score":round(float(np.clip(final,-1,1)),3),"label":label,"article_count":len(df),"coverage":min(1.0,len(df)/20),"event_summary":summary,"articles":df.head(100).to_dict("records")}
+            weight *= 0.5 ** ((now - ts).total_seconds() / 3600 / 36)
+        sentiment = score_text_sentiment(text)
+        event, event_score = "economic_context", 0.0
+        low = text.lower()
+        for name, (directions, needles) in EVENT_RULES.items():
+            if any(needle.lower() in low for needle in needles):
+                event = name
+                event_score = directions[0] if sentiment >= 0 else directions[1]
+                break
+        values.append((0.6 * sentiment + 0.4 * np.tanh(event_score / 2) * relevance) * weight)
+        total_weight += weight
+        events.append(event)
+        enriched = row.to_dict()
+        enriched["relevance"] = round(float(relevance), 3)
+        enriched["event"] = event
+        rows.append(enriched)
+    final = float(sum(values) / total_weight) if total_weight else None
+    label = "بدون خبر مرتبط" if final is None else "مثبت" if final > 0.15 else "منفی" if final < -0.15 else "خنثی"
+    from collections import Counter
+    summary = ", ".join(f"{key}:{count}" for key, count in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
+    publishers = sorted({
+        str(item.get("publisher_group") or item.get("source") or "").strip()
+        for item in rows if str(item.get("publisher_group") or item.get("source") or "").strip()
+    })
+    return {
+        "score": None if final is None else round(float(np.clip(final, -1, 1)), 3),
+        "label": label, "article_count": len(rows),
+        "coverage": min(1.0, len(rows) / 12), "event_summary": summary,
+        "articles": rows[:100], "filtered_out": filtered_out, "publisher_groups": publishers,
+        "relevance_method": "asset-specific economic context and macro drivers; unrelated headlines excluded",
+    }
+
 
 def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
     """

@@ -158,36 +158,48 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
 
 def _tsetmc_price_quote(frame, symbol=None):
     import pandas as pd
-    last=frame.iloc[-1]
-    fallback_price=float(pd.to_numeric(last.get("close"),errors="coerce") or 0.0)
-    updated=pd.to_datetime(last.get("last_trade_at"),utc=True,errors="coerce")
+    last = frame.iloc[-1]
+    fallback_price = float(pd.to_numeric(last.get("close"), errors="coerce") or 0.0)
+    trade_at = pd.to_datetime(last.get("last_trade_at"), utc=True, errors="coerce")
+    updated = trade_at
     if pd.isna(updated):
-        day=pd.to_datetime(last.get("date"),utc=True,errors="coerce")
-        updated=day if pd.notna(day) else pd.NaT
-    age=max(0.0,(pd.Timestamp.now(tz="UTC")-updated).total_seconds()) if pd.notna(updated) else None
-    fallback={
-        "provider":"TSETMC · آخرین تاریخچه",
-        "unit":"ریال",
-        "updated_at":updated.isoformat() if pd.notna(updated) else None,
-        "last_trade_time":str(last.get("last_trade_time") or ""),
-        "age_seconds":age,
-        "is_live_quote":bool(age is not None and age<=6*3600),
-        "day_change_pct":None,
-        "fallback_reason":None,
+        day = pd.to_datetime(last.get("date"), utc=True, errors="coerce")
+        updated = day if pd.notna(day) else pd.NaT
+    age = max(0.0, (pd.Timestamp.now(tz="UTC") - updated).total_seconds()) if pd.notna(updated) else None
+    fallback = {
+        "provider": "TSETMC · آخرین تاریخچه",
+        "unit": "ریال",
+        "updated_at": updated.isoformat() if pd.notna(updated) else None,
+        "last_trade_at": trade_at.isoformat() if pd.notna(trade_at) else None,
+        "last_trade_time": str(last.get("last_trade_time") or ""),
+        "age_seconds": age,
+        "timestamp_status": "verified" if pd.notna(trade_at) else ("historical" if pd.notna(updated) else "unverified"),
+        "timestamp_source": "TSETMC daily trade timestamp" if pd.notna(trade_at) else "historical candle date",
+        "is_live_quote": bool(age is not None and age <= 6 * 3600 and pd.notna(trade_at)),
+        "day_change_pct": None,
+        "fallback_reason": None,
     }
     if symbol:
         try:
-            quote=fetch_tse_latest_quote(symbol)
-            price=float(quote.get("price") or 0.0)
-            if price>0:
-                return price,{
+            quote = fetch_tse_latest_quote(symbol)
+            price = float(quote.get("price") or 0.0)
+            if price > 0:
+                quote_trade_at = pd.to_datetime(quote.get("last_trade_at"), utc=True, errors="coerce")
+                quote_age = quote.get("age_seconds")
+                verified = pd.notna(quote_trade_at)
+                return price, {
                     **quote,
-                    "provider":quote.get("provider","TSETMC /ClosingPrice/GetClosingPriceInfo"),
-                    "unit":"ریال",
+                    "provider": quote.get("provider", "TSETMC /ClosingPrice/GetClosingPriceInfo"),
+                    "unit": "ریال",
+                    "last_trade_at": quote_trade_at.isoformat() if verified else None,
+                    "timestamp_status": "verified" if verified else "unverified",
+                    "timestamp_source": "TSETMC /ClosingPrice/GetClosingPriceInfo",
+                    "is_live_quote": bool(verified and quote_age is not None and float(quote_age) <= 6 * 3600),
                 }
         except Exception as exc:
-            fallback["fallback_reason"]=f"{type(exc).__name__}: {exc}"[:360]
-    return fallback_price,fallback
+            fallback["fallback_reason"] = f"{type(exc).__name__}: {exc}"[:360]
+    return fallback_price, fallback
+
 
 def _web_result_sentiment(item):
     from news_analyzer import score_text_sentiment
@@ -293,7 +305,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     recommendation = "WAIT" if blocked else (
         "BUY" if combined >= 0.18 else "SELL" if combined <= -0.18 else "WAIT"
     )
-    labels = {"BUY": "پیشنهاد خرید مشروط", "SELL": "پیشنهاد فروش مشروط", "WAIT": "فعلاً صبر / بدون ورود"}
+    labels = {"BUY": "تمایل صعودی مشروط · شواهد پژوهشی", "SELL": "تمایل نزولی مشروط · شواهد پژوهشی", "WAIT": "شواهد کافی برای جهت‌گیری وجود ندارد"}
     return {
         "recommendation": recommendation, "label": labels[recommendation],
         "score": round(float(combined), 4),
@@ -762,7 +774,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             r,r.metadata.get("web_research") or {},
             data_quality=getattr(r,"data_quality",0.0),
             price_age_seconds=price_quote.get("age_seconds"),
-            price_timestamp_status=price_quote.get("timestamp_status"),
+            price_timestamp_status=price_quote.get("timestamp_status") if price_quote.get("timestamp_status") == "unverified" else None,
         )
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
         print(f"{r.symbol}: research={r.metadata['internal_research_signal']['recommendation']}, decision={d.label}, risk_gate={d.risk_gate}")

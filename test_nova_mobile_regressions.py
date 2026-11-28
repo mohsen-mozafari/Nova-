@@ -673,6 +673,8 @@ def test_tsetmc_watchlist_quote_prefers_current_quote_over_history(monkeypatch):
     assert quote["is_live_quote"] is True
     assert quote["provider"] == "TSETMC /ClosingPrice/GetClosingPriceInfo"
     assert quote["last_trade_time"] == "12:05:30"
+    assert quote["timestamp_status"] == "verified"
+    assert quote["timestamp_source"] == "TSETMC /ClosingPrice/GetClosingPriceInfo"
 
 
 def test_tsetmc_old_trade_timestamp_blocks_research_buy_recommendation(monkeypatch):

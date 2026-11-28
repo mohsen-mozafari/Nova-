@@ -930,7 +930,7 @@ private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) 
         border = BorderStroke(1.dp, tint.copy(alpha = 0.36f))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("نظر پژوهشی موتور داخلی", style = MaterialTheme.typography.labelLarge, color = tint)
+            Text("جهت‌گیری پژوهشی موتور داخلی · نه دستور معامله", style = MaterialTheme.typography.labelLarge, color = tint)
             Text(signal.optString("label", "فعلاً صبر / بدون ورود"), style = MaterialTheme.typography.titleLarge, color = tint)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
@@ -1041,6 +1041,25 @@ private fun AssetResearchCard(asset: JSONObject) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            ) {
+                Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("تصمیم نهایی موتور و گیت ریسک", style = MaterialTheme.typography.labelLarge)
+                    Text(decision.optString("label", "تصمیم نهایی نامشخص"), style = MaterialTheme.typography.titleMedium)
+                    if (decision.optString("reasoning").isNotBlank()) {
+                        Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text(
+                        "وضعیت کنترل: " + decision.optString("risk_gate", gate.optString("status", "نامشخص")),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             TextButton(

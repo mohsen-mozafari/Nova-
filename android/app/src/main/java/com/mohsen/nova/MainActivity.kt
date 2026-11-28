@@ -1563,10 +1563,13 @@ private fun SourceQualitySummary(asset: JSONObject) {
     val quotes = asset.optJSONObject("quotes") ?: JSONObject()
     val web = asset.optJSONObject("web_research") ?: JSONObject()
     val cross = asset.optJSONObject("cross_market_latest") ?: JSONObject()
+    val dataSource = asset.optJSONObject("data_source") ?: JSONObject()
+    val dataSources = asset.optJSONObject("data_sources") ?: JSONObject()
     val keys = mutableListOf<String>()
     val iterator = sourceQuality.keys()
     while (iterator.hasNext()) keys.add(iterator.next())
-    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0 && cross.length() == 0) return
+    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0 && cross.length() == 0 &&
+        dataSource.length() == 0 && dataSources.length() == 0) return
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1575,6 +1578,40 @@ private fun SourceQualitySummary(asset: JSONObject) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("کیفیت داده و شواهد", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            if (dataSources.length() > 0 || dataSource.length() > 0) {
+                Text("منشأ تاریخچه و داده‌های پژوهش", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.secondary)
+                val sourceLabels = mapOf(
+                    "fund" to "تاریخچهٔ صندوق",
+                    "global_metal" to "فلز جهانی",
+                    "usd_index" to "شاخص دلار",
+                    "usdt_irt" to "تتر/ریال"
+                )
+                val sourceIterator = dataSources.keys()
+                while (sourceIterator.hasNext()) {
+                    val key = sourceIterator.next()
+                    val value = dataSources.optString(key, "")
+                    if (value.isNotBlank() && value != "null") {
+                        Text((sourceLabels[key] ?: key.replace("_", " ")) + ": " + value,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val primaryProvider = dataSource.optString("primary_provider", "")
+                if (primaryProvider.isNotBlank() && primaryProvider != "null") {
+                    val fallbackUsed = dataSource.optBoolean("fallback_used", false)
+                    Text("منبع اصلی تاریخچه: " + primaryProvider +
+                        if (fallbackUsed) " · منبع جایگزین فعال شد" else " · منبع اصلی",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val fallbackReason = dataSource.optString("fallback_reason", "")
+                    if (fallbackUsed && fallbackReason.isNotBlank() && fallbackReason != "null") {
+                        Text("علت جایگزینی: " + fallbackReason.take(220),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             if (quotes.length() > 0) {
                 val usdt = quotes.optString("USDT", "")
                 val toman = quotes.optString("IRT_toman", "")

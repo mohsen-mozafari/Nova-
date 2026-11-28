@@ -27,6 +27,34 @@ def _load_android_module(module_name: str, relative_path: str):
     return module
 
 
+def test_report_serializer_preserves_asset_source_provenance():
+    """Provider lineage must survive the Android bridge's JSON serialization."""
+    from types import SimpleNamespace
+
+    services = _load_android_module("_nova_provenance_serializer_test", "nova_services.py")
+    data_source = {
+        "primary_provider": "Nobitex",
+        "fallback_used": True,
+        "fallback_reason": "Nobitex timeout; Binance fallback",
+    }
+    data_sources = {
+        "fund": "TSETMC",
+        "global_metal": "Yahoo Finance",
+        "usd_index": None,
+        "usdt_irt": None,
+    }
+    report = SimpleNamespace(
+        symbol="BTC/Nobitex",
+        factors=[],
+        metadata={"data_source": data_source, "data_sources": data_sources},
+    )
+
+    serialized = services._serialize_report(report, 123.0, {})
+
+    assert serialized["data_source"] == data_source
+    assert serialized["data_sources"] == data_sources
+
+
 def test_nobitex_history_chunking_respects_provider_bar_limit():
     android_data_fetcher = _load_android_module("_nova_android_data_fetcher_test", "data_fetcher.py")
     _nobitex_chunk_days = android_data_fetcher._nobitex_chunk_days

@@ -160,6 +160,11 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "price_provider": str((metadata.get("price_quote") or {}).get("provider", "historical candle")),
         "price_unit": str((metadata.get("price_quote") or {}).get("unit", "نامشخص")),
         "price_is_live": bool((metadata.get("price_quote") or {}).get("is_live_quote", False)),
+        # Preserve the provider lineage created by watchlist_analysis. Without
+        # these fields the UI can show scores but cannot audit where each asset
+        # history and its supporting market context actually came from.
+        "data_source": _safe_json(metadata.get("data_source") or {}),
+        "data_sources": _safe_json(metadata.get("data_sources") or {}),
         "internal_research_signal": _safe_json(metadata.get("internal_research_signal", {})),
         "score": _safe_json(getattr(report, "final_score", None)),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),

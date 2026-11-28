@@ -129,7 +129,26 @@ def main() -> int:
         bool(item.get("price_is_live"))
         for item in assets if str(item.get("symbol", "")).upper().startswith(("BTC/", "ETH/"))
     )
-    return 0 if result.get("complete_watchlist") is True and len(assets) == 4 and signals_present and crypto_quotes_live else 2
+    def has_nonempty_provenance(item):
+        direct = item.get("data_source")
+        grouped = item.get("data_sources")
+        if isinstance(direct, dict) and any(v not in (None, "", "unknown") for v in direct.values()):
+            return True
+        return isinstance(grouped, dict) and any(v not in (None, "", "unknown") for v in grouped.values())
+
+    provenance_missing = [str(item.get("symbol", "unknown")) for item in assets if not has_nonempty_provenance(item)]
+    print(json.dumps({
+        "stage": "provenance_validation",
+        "ok": len(assets) == 4 and not provenance_missing,
+        "missing_assets": provenance_missing,
+    }, ensure_ascii=False))
+    return 0 if (
+        result.get("complete_watchlist") is True
+        and len(assets) == 4
+        and signals_present
+        and crypto_quotes_live
+        and not provenance_missing
+    ) else 2
 
 
 if __name__ == "__main__":

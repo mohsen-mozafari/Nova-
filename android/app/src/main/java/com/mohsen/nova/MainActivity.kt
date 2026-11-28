@@ -591,69 +591,325 @@ private fun AnalysisResults(raw: String) {
     val payload = root.optJSONObject("result")
     if (payload == null) { JsonPanel("نتیجهٔ تحلیل", raw); return }
     val assets = payload.optJSONArray("assets") ?: JSONArray()
-    Text("گزارش تحلیل · ${payload.optInt("asset_count", assets.length())} از ۴ دارایی", style = MaterialTheme.typography.titleMedium)
+    val summary = payload.optJSONObject("analysis_summary") ?: JSONObject()
+    val completed = payload.optInt("asset_count", assets.length())
+    val complete = payload.optBoolean("complete_watchlist", completed == 4)
+
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("گزارش جامع NOVA", style = MaterialTheme.typography.titleLarge)
+            Text(
+                if (payload.optBoolean("is_synthetic")) "دادهٔ آزمایشی" else "داده از providerهای واقعی",
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge
+            )
+            Text(
+                completed.toString() + " از ۴ دارایی · " + if (complete) "فهرست کامل" else "فهرست ناقص",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("کیفیت میانگین", percentText(summary.opt("average_data_quality_pct")), Modifier.weight(1f))
+                MetricCard("مدل کالیبره", summary.optString("calibrated_probability_models", "۰"), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("عوامل فعال", summary.optString("factors_active", "۰"), Modifier.weight(1f))
+                MetricCard("گیت‌های عبورکرده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
+            }
+            Text(
+                "زمان تولید: " + payload.optString("generated_at", "نامشخص"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+
     if (payload.optBoolean("is_synthetic")) {
-        InfoCard(payload.optString("note", "دادهٔ مصنوعی؛ صرفاً برای آزمایش."))
-    } else if (!payload.optBoolean("complete_watchlist", assets.length() == 4)) {
+        InfoCard(payload.optString("note", "این گزارش با دادهٔ مصنوعی تولید شده است و فقط برای تست رابط است."))
+    } else if (!complete) {
         val missing = payload.optJSONArray("missing_assets") ?: JSONArray()
         val missingText = (0 until missing.length()).joinToString("، ") { missing.optString(it) }
-        InfoCard("تحلیل کامل نیست؛ دارایی‌های ناموجود: " + (missingText.ifBlank { "نامشخص" }) + ". هیچ جمع‌بندی چهار‌دارایی صادر نمی‌شود.")
+        InfoCard("تحلیل چهار‌دارایی کامل نیست. دارایی‌های غایب: " + (missingText.ifBlank { "نامشخص" }) + ". این گزارش فقط برای عیب‌یابی داده است.")
+    } else if (!payload.optBoolean("decision_evidence_ready")) {
+        InfoCard("چهار دارایی دریافت شده‌اند، اما همهٔ شواهد اجباری حاضر نیستند. وضعیت هر گیت را در کارت هر دارایی ببین؛ هیچ تصمیم ناقصی نباید سیگنال کامل تلقی شود.")
+    }
+    if (payload.optString("note").isNotBlank()) {
+        Text(payload.optString("note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
-        val gate = asset.optJSONObject("decision_gate") ?: JSONObject()
-        val decision = asset.optJSONObject("final_decision") ?: JSONObject()
-        val factors = asset.optJSONArray("factors") ?: JSONArray()
-        val history = asset.optJSONArray("history") ?: JSONArray()
-        Card(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                Text(asset.optString("symbol", "دارایی"), style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricCard("قیمت", asset.optString("price", "—"), Modifier.weight(1f))
-                    MetricCard("امتیاز", asset.optString("score", "—"), Modifier.weight(1f))
+        AssetResearchCard(asset)
+    }
+    if (payload.optBoolean("recorded")) {
+        InfoCard("تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.")
+    }
+}
+
+@Composable
+private fun AssetResearchCard(asset: JSONObject) {
+    val symbol = asset.optString("symbol", "دارایی")
+    val factors = asset.optJSONArray("factors") ?: JSONArray()
+    val history = asset.optJSONArray("history") ?: JSONArray()
+    val decision = asset.optJSONObject("final_decision") ?: JSONObject()
+    val gate = asset.optJSONObject("decision_gate") ?: JSONObject()
+    val model = asset.optJSONObject("probability_model") ?: JSONObject()
+    val risk = asset.optJSONObject("risk_context") ?: JSONObject()
+    val event = asset.optJSONObject("event_risk") ?: JSONObject()
+    val ai = asset.optJSONObject("ai_second_opinion") ?: JSONObject()
+    val calibratedProbability = if (model.optBoolean("calibrated")) {
+        percentText(asset.opt("probability_up"))
+    } else {
+        "مدل کالیبره در دسترس نیست"
+    }
+
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text(symbol, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "زمان داده: " + asset.optString("as_of", "نامشخص"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricCard("کیفیت داده", percentText(asset.opt("data_quality")), Modifier.weight(1f))
-                    MetricCard("احتمال صعود", percentText(asset.opt("probability_up")), Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (gate.optString("status") == "NO_TRADE")
+                        MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        if (gate.optString("status") == "NO_TRADE") "NO TRADE" else "RESEARCH",
+                        Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (gate.optString("status") == "NO_TRADE")
+                            MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 }
-                Text("جهت عوامل: ${asset.optString("factor_recommendation", "نامشخص")}")
-                if (decision.length() > 0) {
-                    Text("تصمیم نهایی: ${decision.optString("label", "نامشخص")} · Risk gate: ${decision.optString("risk_gate", "نامشخص")}", style = MaterialTheme.typography.bodyMedium)
-                    if (decision.optString("reasoning").isNotBlank()) Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("آخرین قیمت", asset.optString("price", "—"), Modifier.weight(1f))
+                MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("کیفیت داده", percentText(asset.opt("data_quality")), Modifier.weight(1f))
+                MetricCard("P(up) کالیبره", calibratedProbability, Modifier.weight(1f))
+            }
+            Text(
+                "جمع‌بندی عوامل: " + asset.optString("factor_recommendation", "نامشخص"),
+                style = MaterialTheme.typography.bodyMedium
+            )
+            DecisionReportCard(decision, gate)
+
+            if (risk.length() > 0) {
+                val riskStatus = risk.optString("risk_status", "unknown")
+                InfoCard(
+                    "زمینهٔ نوسان: " + riskStatus +
+                        " · نسبت نوسان " + risk.optString("volatility_ratio", "نامشخص") + "x" +
+                        " · افت از سقف اخیر " + risk.optString("drawdown_60_pct", "نامشخص") + "%"
+                )
+            }
+            if (history.length() >= 2) {
+                Text("تاریخچهٔ قیمت · " + history.length() + " نقطه", style = MaterialTheme.typography.titleSmall)
+                HistoryChart(history)
+            }
+
+            HorizonModelsPanel(model)
+            if (factors.length() > 0) {
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                Text("تجزیهٔ عوامل و سهم هرکدام", style = MaterialTheme.typography.titleMedium)
+                for (i in 0 until factors.length()) {
+                    val factor = factors.optJSONObject(i) ?: continue
+                    FactorDetailCard(factor)
                 }
-                if (gate.optString("status") == "NO_TRADE") {
-                    Text("NO_TRADE: ${gate.optJSONArray("reasons")?.let { arr -> (0 until arr.length()).joinToString("، ") { arr.optString(it) } } ?: "شواهد کافی نیست"}", color = MaterialTheme.colorScheme.error)
+            }
+            if (event.length() > 0) {
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                JsonPanel("ریسک رویداد و خبر", event.toString())
+            }
+            if (ai.length() > 0) {
+                Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                JsonPanel("نظر دوم مستقل هوش مصنوعی", ai.toString())
+            }
+            SourceQualitySummary(asset)
+        }
+    }
+}
+
+@Composable
+private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
+    val gateBlocked = gate.optString("status") == "NO_TRADE"
+    val riskGate = decision.optString("risk_gate", "نامشخص")
+    val label = if (gateBlocked) "فعلاً تصمیمی صادر نشد" else decision.optString("label", "نامشخص")
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (gateBlocked || riskGate.startsWith("blocked"))
+                MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
+        )
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("تصمیم موتور و کنترل ریسک", style = MaterialTheme.typography.titleSmall)
+            Text(label, style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("اطمینان شواهد", percentText(decision.opt("confidence_pct")), Modifier.weight(1f))
+                MetricCard("قدرت سیگنال", percentText(decision.opt("signal_strength_pct")), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("کیفیت مدل", percentText(decision.opt("model_confidence_pct")), Modifier.weight(1f))
+                MetricCard("کیفیت تصمیم", percentText(decision.opt("trade_quality_score")), Modifier.weight(1f))
+            }
+            Text("وضعیت گیت: " + riskGate, style = MaterialTheme.typography.labelMedium)
+            if (decision.optString("reasoning").isNotBlank()) {
+                Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
+            }
+            val reasons = gate.optJSONArray("reasons")
+            if (reasons != null && reasons.length() > 0) {
+                Text(
+                    "شواهد لازم: " + (0 until reasons.length()).joinToString("، ") { reasons.optString(it) },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            val expected = decision.opt("expected_net_return_pct")
+            if (expected != null && expected != JSONObject.NULL) {
+                Text("بازده خالص برآوردی مدل: " + decision.optString("expected_net_return_pct") + "% · تضمین‌شده نیست",
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            Text(
+                "اجماع منابع: " + decision.optString("agreement", "نامشخص") +
+                    " · نظر AI حاضر: " + decision.optString("ai_available", "خیر") +
+                    " · زمینهٔ نوسان: " + decision.optString("volatility_context", "نامشخص"),
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizonModelsPanel(model: JSONObject) {
+    val horizons = model.optJSONObject("horizon_models") ?: JSONObject()
+    Text("مقایسهٔ افق‌های زمانی", style = MaterialTheme.typography.titleMedium)
+    val codes = listOf("SHORT", "MEDIUM", "LONG").filter { horizons.has(it) }
+    if (codes.isEmpty()) {
+        InfoCard("مدل احتمالاتی کالیبره یا Champion آماده‌ای برای نمایش وجود ندارد. امتیاز عوامل، احتمال موفقیت نیست.")
+        val errors = model.optJSONObject("horizon_errors")
+        if (errors != null && errors.length() > 0) JsonPanel("علت آماده‌نبودن مدل‌ها", errors.toString())
+        return
+    }
+    codes.forEach { code ->
+        val horizon = horizons.optJSONObject(code) ?: return@forEach
+        val calibrated = horizon.optBoolean("calibrated")
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when (code) {
+                            "SHORT" -> "کوتاه‌مدت"
+                            "MEDIUM" -> "میان‌مدت"
+                            else -> "بلندمدت"
+                        },
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        if (calibrated) "کالیبره‌شده" else "غیرکالیبره",
+                        color = if (calibrated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
-                Text("افق: ${asset.optString("horizon", "—")} · رژیم: ${asset.optString("regime", "—")} · وضعیت احتمال: ${asset.optString("probability_status", "unavailable")}", style = MaterialTheme.typography.labelSmall)
-                if (history.length() >= 2) {
-                    Text("روند قیمت · ${history.length()} نقطه", style = MaterialTheme.typography.labelLarge)
-                    HistoryChart(history)
+                val probability = if (horizon.has("probability_up") && horizon.opt("probability_up") != JSONObject.NULL)
+                    percentText(horizon.opt("probability_up")) else "در دسترس نیست"
+                Text((if (calibrated) "احتمال صعود: " else "برآورد خام جهت: ") + probability,
+                    style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "نمونه‌های OOS: " + horizon.optInt("oos_samples", 0) +
+                        " · AUC انتخاب: " + horizon.optString("selection_auc", "—") +
+                        " · Brier: " + horizon.optString("selection_brier", "—"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "مدل سودآوری خرید: " + percentText(horizon.opt("probability_long_profitable")) +
+                        " · سودآوری خروج: " + percentText(horizon.opt("probability_exit_profitable")),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (horizon.optString("champion_version").isNotBlank()) {
+                    Text("Champion: " + horizon.optString("champion_version"), style = MaterialTheme.typography.labelSmall)
                 }
-                if (factors.length() > 0) {
-                    Text("عوامل تحلیل", style = MaterialTheme.typography.titleSmall)
-                    for (i in 0 until factors.length()) {
-                        val factor = factors.optJSONObject(i) ?: continue
-                        Text("• ${factor.optString("name", "عامل")}: ${factor.optString("score", "—")} · وزن ${factor.optString("weight", "—")}", style = MaterialTheme.typography.bodySmall)
-                        if (factor.optString("detail").isNotBlank()) Text(factor.optString("detail"), style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-                SourceQualitySummary(asset)
             }
         }
     }
-    if (payload.optBoolean("recorded")) InfoCard("ثبت تحلیل در دفتر انجام شد.")
 }
 
+@Composable
+private fun FactorDetailCard(factor: JSONObject) {
+    val name = factor.optString("name", "عامل")
+    val metadata = factor.optJSONObject("metadata") ?: JSONObject()
+    var expanded by remember(name) { mutableStateOf(false) }
+    val score = factor.optDouble("score", 0.0)
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        score > 0.12 -> "مثبت"
+                        score < -0.12 -> "منفی"
+                        else -> "خنثی"
+                    },
+                    color = if (score > 0.12) MaterialTheme.colorScheme.primary
+                            else if (score < -0.12) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+            Text(factor.optString("detail", "توضیحی ثبت نشده است."), style = MaterialTheme.typography.bodySmall)
+            Text(
+                "امتیاز: " + String.format(java.util.Locale.US, "%.3f", score) +
+                    " · وزن: " + factor.optString("weight", "0") +
+                    " · سهم از امتیاز نهایی: " + factor.optString("weighted_contribution_pct", "0") + "%",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (metadata.length() > 0) {
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(if (expanded) "بستن جزئیات فنی" else "مشاهدهٔ جزئیات فنی")
+                }
+                if (expanded) JsonPanel("فرادادهٔ عامل", metadata.toString())
+            }
+        }
+    }
+}
 
 @Composable
 private fun SourceQualitySummary(asset: JSONObject) {
     val sourceQuality = asset.optJSONObject("source_quality") ?: JSONObject()
     val quotes = asset.optJSONObject("quotes") ?: JSONObject()
     val web = asset.optJSONObject("web_research") ?: JSONObject()
+    val cross = asset.optJSONObject("cross_market_latest") ?: JSONObject()
     val keys = mutableListOf<String>()
     val iterator = sourceQuality.keys()
     while (iterator.hasNext()) keys.add(iterator.next())
-    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0) return
+    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0 && cross.length() == 0) return
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -697,6 +953,9 @@ private fun SourceQualitySummary(asset: JSONObject) {
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if (cross.length() > 0) JsonPanel("همبستگی و زمینهٔ بین‌بازاری", cross.toString())
+            Text("نسخهٔ موتور عوامل: " + asset.optString("factor_engine_version", "نسخهٔ قبلی"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -1006,7 +1265,7 @@ private fun InfoCard(text: String) {
 private val FRIENDLY_FIELDS = mapOf(
     "symbol" to "دارایی", "price" to "آخرین قیمت", "score" to "امتیاز جهت بازار",
     "recommendation" to "جهت پژوهشی", "factor_recommendation" to "جمع‌بندی عوامل",
-    "probability_up" to "احتمال برآوردی صعود", "probability_status" to "وضعیت مدل احتمال",
+    "probability_up" to "احتمال برآوردی صعود", "volatility_context" to "وضعیت نوسان", "volatility_ratio" to "نسبت نوسان", "risk_status" to "سطح ریسک نوسان", "weighted_contribution_pct" to "سهم از امتیاز نهایی", "selection_auc" to "AUC انتخاب", "selection_brier" to "امتیاز Brier", "oos_samples" to "نمونه‌های خارج‌از‌نمونه", "calibrated" to "کالیبره‌شده", "expected_net_return_pct" to "بازده خالص مورد انتظار", "probability_status" to "وضعیت مدل احتمال",
     "confidence_pct" to "میزان اطمینان تحلیل‌گر", "horizon" to "افق زمانی",
     "data_quality" to "کیفیت داده", "regime" to "وضعیت بازار", "as_of" to "زمان تحلیل",
     "generated_at" to "زمان تولید گزارش", "source" to "منبع", "summary" to "خلاصه",
@@ -1056,29 +1315,29 @@ private fun humanValue(value: Any?): String {
 }
 
 private fun flattenFriendly(value: Any?, prefix: String, depth: Int, rows: MutableList<Pair<String, String>>) {
-    if (rows.size >= 36) return
+    if (rows.size >= 100) return
     when (value) {
         is JSONObject -> {
             val keys = value.keys()
-            while (keys.hasNext() && rows.size < 36) {
+            while (keys.hasNext() && rows.size < 100) {
                 val key = keys.next()
                 if (key.startsWith("_") || key in setOf("state_dir", "traceback", "raw", "debug")) continue
                 val child = value.opt(key)
                 val path = if (prefix.isBlank()) key else "$prefix.$key"
                 if (child is JSONObject || child is JSONArray) {
-                    if (depth < 2) flattenFriendly(child, path, depth + 1, rows)
+                    if (depth < 3) flattenFriendly(child, path, depth + 1, rows)
                     else rows.add(humanLabel(path) to if (child is JSONArray) "تعداد: ${child.length()}" else "جزئیات بیشتر")
                 } else rows.add(humanLabel(path) to humanValue(child))
             }
         }
         is JSONArray -> {
-            for (index in 0 until minOf(value.length(), 5)) {
+            for (index in 0 until minOf(value.length(), 10)) {
                 val child = value.opt(index)
                 val label = "${humanLabel(prefix)} · ${index + 1}"
                 if (child is JSONObject || child is JSONArray) flattenFriendly(child, label, depth + 1, rows)
                 else rows.add(label to humanValue(child))
             }
-            if (value.length() > 5 && rows.size < 36) rows.add(humanLabel(prefix) to "${value.length() - 5} مورد دیگر")
+            if (value.length() > 10 && rows.size < 36) rows.add(humanLabel(prefix) to "${value.length() - 10} مورد دیگر")
         }
         else -> rows.add(humanLabel(prefix) to humanValue(value))
     }

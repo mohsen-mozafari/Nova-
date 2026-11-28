@@ -1536,6 +1536,7 @@ private fun factorAvailabilityLabel(factor: JSONObject): String? {
     val alignment = metadata.optString("alignment", "").lowercase()
     return when {
         status == "calculation_error" || alignment == "failed" -> "محاسبهٔ این عامل ناموفق بود"
+        status == "insufficient_relevant_news" -> "خبر اقتصادیِ مرتبط و قابل استناد از چند ناشر کافی پیدا نشد"
         status == "unavailable" || status == "optional_provider_unavailable" -> "ورودی یا منبع این عامل در دسترس نیست"
         status == "zero_volume" -> "حجم معتبر برای این عامل موجود نیست"
         status == "insufficient_data" || alignment.startsWith("insufficient") -> "تاریخچهٔ کافی برای این عامل وجود ندارد"

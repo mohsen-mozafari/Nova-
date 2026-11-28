@@ -417,7 +417,7 @@ def volatility_context_factor(df: pd.DataFrame, lookback: int = 20) -> FactorRes
             f"نوسان تحقق‌یافتهٔ {lookback} کندل: {volatility_pct:.2f}% · "
             f"نسبت به خط پایه: {volatility_ratio:.2f}x · افت از سقف اخیر: {drawdown_pct:.2f}% · وضعیت: {risk_status}"
         )
-        meta = {"quality": 1.0, "risk_status": risk_status,
+        meta = {"quality": 1.0, "risk_status": risk_status, "directional": False,
                 "realized_volatility_pct": round(volatility_pct, 5),
                 "baseline_volatility_pct": round(baseline_vol * 100.0, 5),
                 "volatility_ratio": round(volatility_ratio, 5),
@@ -576,19 +576,32 @@ def trade_flow_factor(nobitex_symbol: str, label: str = "جریان معاملا
 
 
 def rial_devaluation_factor(usdt_irt_df: pd.DataFrame, lookback: int = 20) -> FactorResult:
-    """
-    عامل افت ارزش ریال، از قیمت تتر به تومان نوبیتکس (چون تو ایران تتر و دلار
-    آزاد عملاً یکی‌ان یا خیلی جزئی فرق دارن - طبق خواسته خودت). رشد قیمت تتر
-    یعنی ریال ضعیف‌تر شده، که برای دارایی‌های ریالی مبتنی بر کالای دلاری
-    (مثل صندوق طلا/نقره) به‌خودی‌خود یه فشار صعودی اسمی ایجاد می‌کنه.
-    """
-    if len(usdt_irt_df) < lookback + 1:
-        return FactorResult("افت ارزش ریال (تتر)", 0.0, weight=1.0, detail="داده کافی نیست")
-
-    change_pct = (usdt_irt_df["close"].iloc[-1] / usdt_irt_df["close"].iloc[-lookback] - 1) * 100
-    score = float(np.clip(change_pct / 8, -1, 1))  # هر ۸٪ تغییر قیمت تتر = یک واحد امتیاز کامل
+    """Estimate rial depreciation only when the USDT/IRT history covers the lookback."""
+    label = "افت ارزش ریال (تتر)"
+    if usdt_irt_df is None or "close" not in getattr(usdt_irt_df, "columns", []):
+        return FactorResult(
+            label, 0.0, weight=0.0, detail="تاریخچهٔ قیمت تتر/تومان در دسترس نیست",
+            metadata={"quality": 0.0, "status": "unavailable"},
+        )
+    close = pd.to_numeric(usdt_irt_df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    close = close[close > 0]
+    required = max(1, int(lookback)) + 1
+    if len(close) < required:
+        available = int(len(close))
+        return FactorResult(
+            label, 0.0, weight=0.0,
+            detail=f"برای سنجش تغییر {lookback} کندلی تتر/تومان، {required} مشاهده لازم است؛ {available} مشاهده معتبر موجود است",
+            metadata={"quality": 0.0, "status": "insufficient_data",
+                      "available_samples": available, "required_samples": required},
+        )
+    change_pct = (float(close.iloc[-1]) / float(close.iloc[-int(lookback)-1]) - 1.0) * 100.0
+    score = float(np.clip(change_pct / 8.0, -1.0, 1.0))
     detail = f"تغییر قیمت تتر/تومان در {lookback} کندل اخیر: {change_pct:+.2f}% (ریال {'ضعیف‌تر' if change_pct > 0 else 'قوی‌تر'} شده)"
-    return FactorResult("افت ارزش ریال (تتر)", score, weight=1.2, detail=detail)
+    return FactorResult(
+        label, score, weight=1.2, detail=detail,
+        metadata={"quality": 1.0, "sample_size": int(len(close)),
+                  "lookback": int(lookback), "change_pct": round(change_pct, 5)},
+    )
 
 
 def nav_premium_factor(fund_df: pd.DataFrame, label: str = "صرف/کسر NAV") -> FactorResult:
@@ -617,15 +630,35 @@ def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طل�
         return FactorResult(label, 0, 0, f"اخبار در دسترس نبود: {exc}", {"quality": 0.0})
 
 def cross_market_premium_factor(series: pd.Series, label="واگرایی قیمت ریالی/تتری") -> FactorResult:
-    s=pd.to_numeric(series,errors="coerce").dropna()
-    if s.empty: return FactorResult(label,0,0,"داده cross-market ندارد",{"quality":0.0})
-    current=float(s.iloc[-1])
-    recent_change=float(s.iloc[-1]-s.iloc[-4]) if len(s)>4 else 0.0
-    mean=float(s.rolling(min(60, len(s)), min_periods=max(5, min(20, len(s))).mean().iloc[-1]) if len(s) >= 5 else s.mean())
-    std=float(s.rolling(min(60, len(s)), min_periods=max(5, min(20, len(s))).std().iloc[-1]) if len(s) >= 5 else 0.0)
-    z=(current-mean)/std if std and np.isfinite(std) else 0.0
-    score=float(np.clip(-0.55*z - 0.15*np.sign(recent_change)*min(abs(recent_change), 5)/5, -1, 1))
-    return FactorResult(label,score,.8,f"پرمیوم محلی {current:+.2f}% | z-score={z:+.2f} | تغییر ۳ گام: {recent_change:+.2f} واحد درصد",{"quality":.85,"premium_pct":current,"zscore":z,"velocity":recent_change})
+    """Score local-vs-USDT premium only with enough valid aligned observations."""
+    values = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    if len(values) < 5:
+        available = int(len(values))
+        return FactorResult(
+            label, 0.0, 0.0,
+            f"برای محاسبهٔ واگرایی حداقل ۵ مشاهدهٔ هم‌تراز لازم است؛ {available} مشاهده موجود است",
+            {"quality": 0.0, "status": "insufficient_data",
+             "available_samples": available, "required_samples": 5},
+        )
+    recent = values.tail(min(60, len(values)))
+    current = float(recent.iloc[-1])
+    recent_change = float(recent.iloc[-1] - recent.iloc[-4])
+    mean = float(recent.mean())
+    std = float(recent.std(ddof=0))
+    z = (current - mean) / std if std > 1e-9 and np.isfinite(std) else 0.0
+    score = float(np.clip(
+        -0.55 * z - 0.15 * np.sign(recent_change) * min(abs(recent_change), 5.0) / 5.0,
+        -1.0, 1.0,
+    ))
+    detail = (
+        f"پرمیوم محلی {current:+.2f}% | z-score={z:+.2f} | "
+        f"تغییر سه‌گام اخیر: {recent_change:+.2f} واحد درصد"
+    )
+    return FactorResult(
+        label, score, 0.8, detail,
+        {"quality": 0.85, "sample_size": int(len(values)),
+         "premium_pct": current, "zscore": z, "velocity": recent_change},
+    )
 
 def analyze_gold_silver_fund(
     fund_symbol: str,

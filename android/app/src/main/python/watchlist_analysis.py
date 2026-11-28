@@ -899,29 +899,36 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 if item in {"market_price_older_than_24_hours", "quote_timestamp_unverified"}
             )
 
-        if reasons:
+        decision_engine_blocked = str(getattr(d, "risk_gate", "")).startswith("blocked")
+        if decision_engine_blocked and not reasons:
+            reasons.append(str(getattr(d, "risk_gate", "blocked:decision_engine")))
+        if reasons or decision_engine_blocked:
+            unique_reasons = list(dict.fromkeys(reasons))
             r.metadata["decision_gate"] = {
                 "status": "NO_TRADE",
-                "reasons": list(dict.fromkeys(reasons)),
+                "reasons": unique_reasons,
                 "optional_missing": list(gate.get("optional_missing") or []),
                 "research_status": research_signal.get("research_status"),
-                "trade_eligible": False,
+                "trade_eligible": bool(research_signal.get("trade_eligible")),
             }
-            d.label = "نظر پژوهشی موجود است؛ ورود معاملاتی مجاز نیست"
-            d.reasoning = (
-                str(d.reasoning or "") + " | کنترل NOVA: "
-                + "، ".join(dict.fromkeys(reasons))
-                + ". نظر پژوهشی مقدماتی جداگانه نمایش داده می‌شود؛ تا تکمیل شواهد، معامله‌ای مجاز نیست."
-            ).strip(" |")
-            d.risk_gate = "blocked:research_evidence" if gate["ok"] else "blocked:evidence_gate"
-            d.action_type = "NO_ACTION"
-            d.confidence_pct = min(float(getattr(d, "confidence_pct", 0.0) or 0.0), 49.0)
-            d.success_probability_pct = None
-            d.probability_profitable_pct = None
-            d.expected_net_return_pct = None
-            d.expected_long_net_return_pct = None
-            d.expected_exit_net_return_pct = None
-            r.metadata["no_trade_reason_codes"] = list(dict.fromkeys(reasons))
+            # Preserve the decision engine's specific risk reason when the research
+            # coverage itself is sufficient; otherwise explain the research block.
+            if not research_signal.get("trade_eligible") or not gate["ok"]:
+                d.label = "نظر پژوهشی موجود است؛ ورود معاملاتی مجاز نیست"
+                d.reasoning = (
+                    str(d.reasoning or "") + " | کنترل NOVA: "
+                    + "، ".join(unique_reasons)
+                    + ". نظر پژوهشی مقدماتی جداگانه نمایش داده می‌شود؛ تا تکمیل شواهد، معامله‌ای مجاز نیست."
+                ).strip(" |")
+                d.risk_gate = "blocked:research_evidence" if gate["ok"] else "blocked:evidence_gate"
+                d.action_type = "NO_ACTION"
+                d.confidence_pct = min(float(getattr(d, "confidence_pct", 0.0) or 0.0), 49.0)
+                d.success_probability_pct = None
+                d.probability_profitable_pct = None
+                d.expected_net_return_pct = None
+                d.expected_long_net_return_pct = None
+                d.expected_exit_net_return_pct = None
+            r.metadata["no_trade_reason_codes"] = unique_reasons
         else:
             r.metadata["decision_gate"] = {
                 "status": "READY",

@@ -1,4 +1,4 @@
-# NOVA V15.9.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
+# NOVA V15.11.2 — Research Engine + Android Liquid Glass UI
 
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)
@@ -9,7 +9,7 @@ NOVA علاوه بر ابزارهای CLI، دارای داشبورد محلی �
 
 **ایمنی:** این patch فقط رابط کاربری و راه‌اندازی را اضافه می‌کند. NOVA همچنان research/shadow/paper-only است و مسیر ثبت سفارش واقعی ندارد. داده مصنوعی صرفاً برای smoke/demo است و نباید به‌عنوان اطلاعات بازار یا مبنای تصمیم مالی استفاده شود.
 
-## اجرای نسخه اندروید (On-device APK)
+## اجرای نسخه اندروید 15.11.2 (On-device APK)
 
 برای نسخه‌ای که هستهٔ Python را داخل خود APK و روی گوشی اجرا می‌کند، پوشهٔ `android/` و گردش‌کار `.github/workflows/bootstrap-android.yml` را ببین. این نسخه به سرور NOVA نیاز ندارد؛ قیمت و خبر عمومی، پژوهش Firecrawl و سرویس‌های دوم هوش مصنوعی در صورت فعال‌شدن، مستقیماً از APIهای بیرونی و از اینترنت گوشی دریافت می‌شوند. گزارش تبدیل در `NOVA_ANDROID_PORT_REPORT.md` است.
 

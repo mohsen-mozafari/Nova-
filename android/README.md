@@ -1,8 +1,15 @@
-# NOVA Android 15.10.1 — runtime and news hotfix
+# NOVA Android 15.11.2 — Liquid Glass research UI and data reliability
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
 
+## 15.11.2 — Liquid Glass research UI and data reliability
+
+- The four main asset recommendations now appear as compact, consecutive cards. Full risk, model, factor, chart and source diagnostics are available through a per-asset disclosure control.
+- Primary cards use a darker translucent surface with restrained gradient edges, while preserving the native Jetpack Compose implementation and Persian RTL layout.
+- Nobitex recent-trade data now exposes the actual latest exchange timestamp in UTC and epoch milliseconds; the client does not substitute HTTP receipt time.
+- News image fallbacks use bounded parallel Open Graph lookups, reducing the sequential wait when RSS items omit thumbnails. Publisher-provided thumbnails remain preferred.
+- Android version metadata, the Python runtime version and the CI APK package assertion are synchronized at versionCode 167 / versionName 15.11.2.
 
 ## 15.10.1 — Android runtime and Iranian news hotfix
 

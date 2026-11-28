@@ -927,6 +927,88 @@ def test_nobitex_quote_does_not_claim_live_when_exchange_trade_time_is_missing(m
     assert quote["timestamp_status"] == "unverified"
 
 
+def test_nobitex_quote_uses_fresh_binance_when_trade_timestamp_is_missing(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_nobitex_binance_fallback_missing_time_test", "watchlist_analysis.py"
+    )
+    now = pd.Timestamp.now(tz="UTC")
+    monkeypatch.setattr(watchlist, "fetch_nobitex_stats", lambda *a, **k: {
+        "latest_price": 100000000, "day_change_pct": 1.0,
+        "day_low": 99000000, "day_high": 101000000,
+    })
+    monkeypatch.setattr(
+        watchlist, "fetch_nobitex_trades",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("trades endpoint unavailable")),
+    )
+    monkeypatch.setattr(watchlist, "fetch_crypto_ticker", lambda *a, **k: {
+        "price": 90000.0, "last_trade_at": (now - pd.Timedelta(seconds=20)).isoformat(),
+        "timestamp_source": "exchange_last_trade", "provider": "Binance public ticker",
+    })
+
+    price, quote = watchlist._latest_crypto_quote("BTC", 9000000)
+
+    assert price == 90000.0
+    assert quote["unit"] == "USDT"
+    assert quote["provider"] == "Binance public ticker"
+    assert quote["timestamp_status"] == "verified"
+    assert quote["is_live_quote"] is True
+    assert "Nobitex trade timestamp" in quote["fallback_reason"]
+
+
+def test_stale_binance_does_not_replace_unverified_but_available_nobitex_quote(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_nobitex_binance_fallback_stale_test", "watchlist_analysis.py"
+    )
+    stale = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=48)
+    monkeypatch.setattr(watchlist, "fetch_nobitex_stats", lambda *a, **k: {
+        "latest_price": 100000000, "day_change_pct": 1.0,
+        "day_low": 99000000, "day_high": 101000000,
+    })
+    monkeypatch.setattr(
+        watchlist, "fetch_nobitex_trades",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("trades endpoint unavailable")),
+    )
+    monkeypatch.setattr(watchlist, "fetch_crypto_ticker", lambda *a, **k: {
+        "price": 90000.0, "last_trade_at": stale.isoformat(),
+        "timestamp_source": "exchange_last_trade", "provider": "Binance public ticker",
+    })
+
+    price, quote = watchlist._latest_crypto_quote("BTC", 9000000)
+
+    assert price == 10000000.0
+    assert quote["unit"] == "تومان"
+    assert quote["timestamp_status"] == "unverified"
+    assert quote["is_live_quote"] is False
+    assert "Binance ticker timestamp is stale" in quote["fallback_reason"]
+
+
+def test_stale_nobitex_quote_prefers_fresh_binance_timestamped_ticker(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_stale_nobitex_fresh_binance_fallback_test", "watchlist_analysis.py"
+    )
+    stale = pd.Timestamp.now(tz="UTC") - pd.Timedelta(hours=36)
+    now = pd.Timestamp.now(tz="UTC")
+    monkeypatch.setattr(watchlist, "fetch_nobitex_stats", lambda *a, **k: {
+        "latest_price": 100000000, "day_change_pct": 1.0,
+        "day_low": 99000000, "day_high": 101000000,
+    })
+    monkeypatch.setattr(watchlist, "fetch_nobitex_trades", lambda *a, **k: {
+        "last_trade_at": stale.isoformat()
+    })
+    monkeypatch.setattr(watchlist, "fetch_crypto_ticker", lambda *a, **k: {
+        "price": 91000.0, "last_trade_at": (now - pd.Timedelta(seconds=10)).isoformat(),
+        "timestamp_source": "exchange_last_trade", "provider": "Binance public ticker",
+    })
+
+    price, quote = watchlist._latest_crypto_quote("ETH", 4000.0)
+
+    assert price == 91000.0
+    assert quote["unit"] == "USDT"
+    assert quote["timestamp_status"] == "verified"
+    assert quote["is_live_quote"] is True
+    assert "Nobitex trade timestamp is stale" in quote["fallback_reason"]
+
+
 def test_nobitex_trade_timestamp_survives_payload_without_amount_field(monkeypatch):
     """Timestamp extraction must not depend on a provider-specific trade-size key."""
     data_fetcher = _load_android_module(

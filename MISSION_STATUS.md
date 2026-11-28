@@ -4,61 +4,67 @@ Updated: 2026-11-29 (Asia/Baku)
 
 ## Current checkpoint
 
-- Mission state: active; execution occurs only during an active ChatGPT session.
-- Current cycle: 2 — provenance serialization, UI visibility and live diagnostic assertions; commit and CI pending.
-- Last baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
-- Last completed mission source commit: `c4949ae5f41f12989c5afdd93e8e678f4717824e`.
-- Qualified successful cycles: 1 of the requested 20.
-- Failed workflow attempts during this mission: 0.
-- Baseline history: bootstrap run #127 failed 3 regressions (410 passed); live diagnostic #17 succeeded. These are pre-mission historical runs.
-- Latest APK run: bootstrap #128, run ID `46194648571`, conclusion success.
-- Latest live diagnostic: #18, run ID `46194648632`, conclusion success.
+- Mission state: active; execution occurs only during an active ChatGPT session (no background work is claimed).
+- Current cycle: 3 — timestamp-validated crypto quote fallback and APK version bump; source changes committed, CI pending.
+- Source baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
+- Last completed mission commit: `e056709921cdf3cffdff60555e81de1e9fca7df1`.
+- Qualified successful engineering cycles: 2 of the requested 20.
+- Failed mission workflow attempts: 0.
+- Pre-mission baseline: Bootstrap #127 had 410 passed / 3 failed; live diagnostic #17 passed.
 
 ## Cycle 1 — partial-evidence research and point-in-time news diagnostics
 
-Source commit: `c4949ae5f41f12989c5afdd93e8e678f4717824e`.
+Commit: `c4949ae5f41f12989c5afdd93e8e678f4717824e`.
 
-- Kept chart-led research direction available when optional news/web is unavailable, with explicit partial-context labels and confidence distinct from success probability.
-- Separated directional strength from evidence-strength/coverage and exposed full-context target.
-- Added supplied/deduplicated article counts and excluded future-news diagnostics.
-- Updated regression fixtures and expectations.
-- Bootstrap #128 passed full regression suite, Android factor smoke, Android bridge smoke, Gradle build and package/signature checks.
-- Live diagnostic #18 passed with all four real instruments and research signals, without synthetic data or external AI keys.
-- Artifact: `NOVA-Android-debug-APK`, artifact ID `15283576270`, 78,110,543-byte ZIP; downloadable until 2026-12-12T22:07:49Z.
-- Extracted APK: `app-debug.apk`, 99,404,745 bytes; SHA-256 `9c2b94507ca64992e5df3fb21905b528540b38a50084c90836cce9d23bda1fcd`.
-- APK identity: `com.mohsen.nova.debug`, versionCode 175, versionName `15.12.0-debug`, compile SDK 36, arm64-v8a and x86_64. GitHub apksigner verified v2 signature and one debug signer.
-- Installation caveat: signer differs from prior installed debug artifact; uninstall previous debug build before installing this artifact. This is not a stable release-signing setup.
-- Live data findings: the four assets returned actual data and research signals; metal quotes were verified but stale/market-closed, BTC and ETH quotes were fresh/live. All four final trade gates correctly remained blocked because calibrated probability models were unavailable. Optional USDT/IRT historical requests returned HTTP 403.
+- Chart-led research direction remains available when optional news/web context is unavailable, with explicit partial-context labels.
+- Directional strength is separated from evidence strength/confidence; 75% is a full-context coverage target, not a hard directional gate.
+- News scorer reports supplied/deduplicated/relevant article counts and future-filtered articles.
+- Bootstrap #128 (`46194648571`) succeeded: 413 passed, 2 warnings; factor/bridge smoke tests passed; Gradle build and APK signature/package verification passed.
+- Live #18 (`46194648632`) succeeded against all four real assets without synthetic data.
+- Artifact `15283576270`, `NOVA-Android-debug-APK`, 78,110,543-byte ZIP. APK `com.mohsen.nova.debug`, versionCode 175, versionName `15.12.0-debug`, 99,404,745 bytes, SHA-256 `9c2b94507ca64992e5df3fb21905b528540b38a50084c90836cce9d23bda1fcd`; v2 signature valid; arm64-v8a and x86_64.
+- Debug signing certificate differs from previously installed debug artifact; uninstall/reinstall required.
+- Live observations: BTC/ETH quotes had fresh verified Nobitex event timestamps; gold/silver timestamps were verified but market-closed/stale. No asset had a calibrated champion probability; risk gate correctly blocked trade actions. Optional USDT/IRT history returned Nobitex HTTP 403.
 
-## Cycle 2 — provider provenance through serialization and UI
+## Cycle 2 — preserve provider provenance through Android serialization/UI
 
-Confirmed issue from the actual live diagnostic #18:
-- `watchlist_analysis.py` sets `metadata.data_source` for BTC/ETH and `metadata.data_sources` for the local metal/fund analyses.
-- `nova_services._serialize_report` omitted both fields, so the JSON exposed null provenance for every asset.
-- `MainActivity.kt` rendered source quality but not the active history-provider lineage.
-- The live smoke printed provenance but did not fail when it was absent.
+Commit: `e056709921cdf3cffdff60555e81de1e9fca7df1`.
 
-Changes prepared in the current working commit (pending):
-- Add a serializer regression test.
-- Retain both provenance maps in the JSON bridge.
-- Display TSETMC/Yahoo Finance/Nobitex and crypto primary/fallback provider metadata in the expandable UI evidence section.
-- Make the live four-asset diagnostic require nonempty provenance for all four assets.
+- Preserved `data_source` and `data_sources` metadata in the Android JSON serializer.
+- Rendered asset history/provider/fallback provenance in the expandable evidence section.
+- Added a serializer regression test and made the live diagnostic fail if any asset lacks provider provenance.
+- Bootstrap #129 (`46195286347`) succeeded: 414 passed, 2 warnings in 193.74s; Python compile, Android factor smoke, bridge smoke and Gradle build all passed.
+- Gradle build succeeded in 1m 8s; APK package/signature check passed.
+- Live #19 (`46195286316`) succeeded with `provenance_validation.ok=true` and no missing assets.
+- Artifact `15283491829`, `NOVA-Android-debug-APK`, ZIP 78,109,451 bytes. APK versionCode 175, versionName `15.12.0-debug`, 99,403,537 bytes, SHA-256 `50606e20e49b842a59e722400eb544497a53618539c9728956fe35ff7092eb8a`; v2 signature valid; arm64-v8a and x86_64.
+- Debug certificate changed again; previous Debug app needs uninstall/reinstall. Stable release signing still requires configured keystore secrets.
+- Live issue remains: optional USDT/IRT macro history from Nobitex returned HTTP 403; no calibrated probability models were available.
+
+## Cycle 3 — timestamp-aware BTC/ETH spot quote fallback
+
+Changes committed; validation pending:
+- If Nobitex spot stats return a nominal price but its trade timestamp is missing, invalid, future-skewed or older than 24 hours, try a public Binance ticker.
+- Accept Binance only with a positive quote and a credible exchange event timestamp no more than 5 minutes in the future and no older than 24 hours.
+- If Binance is unavailable/stale, retain the Nobitex RLS-to-Toman quote but mark it non-live and expose the fallback reason.
+- Preserve currency units explicitly (Toman for Nobitex, USDT for Binance); do not combine or convert an unverified FX rate.
+- Added three regression tests for missing timestamp + fresh fallback, stale Binance rejection, and stale Nobitex + fresh Binance.
+- Bumped Android versionCode to 176 and versionName to 15.12.1 so subsequent APK artifacts are distinct.
 
 Validation pending:
-- Full pytest suite, Android smoke tests, APK build, apksigner/package checks, and live diagnostic with the new strict provenance assertion.
+- Full pytest suite, Android factor/bridge smoke tests, Gradle build, APK package/signature checks and live diagnostic #20.
 
-## Known remaining engineering work
+## Remaining engineering work
 
-1. Audit all four assets' data freshness, source quality, currency/unit correctness and point-in-time consistency.
-2. Improve USDT/IRT macro history fallback only after vetting provenance, timestamps, coverage and licensing.
-3. Audit Nobitex/Binance quote fallback when exchange trade timestamps are missing.
-4. Validate news source credibility, recency, duplicates and asset attribution.
-5. Audit technical indicators, multi-horizon agreement, cross-asset context and calibrated probabilities.
-6. Strengthen AI input sanitization, output schema validation, source citations and contradiction handling.
-7. Verify production-vs-demo isolation and ensure no synthetic data reaches live decision paths.
-8. Review four-asset ordering, source links and compact mobile UI.
-9. Keep running distinct test/build/review cycles with real artifacts.
+1. Audit all four assets for data freshness, unit correctness, stale/future timestamp handling and point-in-time alignment.
+2. Add a vetted optional USDT/IRT historical fallback; retain HTTP 403 diagnostics and do not silently substitute low-quality estimates.
+3. Audit provider outage handling and cross-market feature completeness.
+4. Verify news source credibility, recency, duplication and per-asset relevance.
+5. Audit technical indicators, multi-horizon agreement and cross-asset context.
+6. Investigate champion model coverage and out-of-sample calibration for each asset without training on live request data or weakening the trade gate.
+7. Harden AI evidence sanitization and schema/source validation across every provider route.
+8. Verify that synthetic/demo data cannot enter any live decision path.
+9. Review four-asset ordering and compact source-attributed evidence presentation in the mobile UI.
+10. Continue with distinct engineering changes; each cycle requires relevant tests, a successful APK build/signature check, a downloadable Artifact and live checks where applicable.
 
 ## Accounting rules
 
-A cycle counts only when a distinct meaningful code change is committed, relevant tests pass, an Android APK is built and signature/package checks pass, and a downloadable artifact exists. Re-runs without new engineering changes do not count as new cycles. Failed attempts are recorded, not counted as successes. No working hours are inferred from elapsed wall time.
+A cycle counts only when a distinct meaningful code change is committed, relevant tests pass, an Android APK is built and package/signature checks pass, and a downloadable Artifact exists. Re-runs without a new engineering change do not count as new cycles. Failed attempts are recorded separately. No working hours are inferred from elapsed wall time.

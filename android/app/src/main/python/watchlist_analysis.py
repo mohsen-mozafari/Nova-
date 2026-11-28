@@ -81,67 +81,118 @@ def _cross_features_for_price(price_df,cross,asset):
 
 
 def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=False, fallback_timestamp=None):
-    """Fresh spot quote with exchange event time where the provider exposes one."""
+    """Prefer a fresh exchange-timestamped quote; never promote fetch time to trade time."""
     import pandas as pd
+
     now = pd.Timestamp.now(tz="UTC")
+    max_age_seconds = 24 * 3600
+    max_future_skew_seconds = 5 * 60
     if synthetic:
         return float(fallback_price), {
             "provider": "Synthetic demo", "unit": "قیمت مصنوعی",
             "updated_at": now.isoformat(), "fetched_at": now.isoformat(),
             "is_live_quote": False, "day_change_pct": None, "timestamp_status": "synthetic",
         }
+
     errors = []
+    nobitex_stats = None
+    nobitex_raw_price = None
+    nobitex_trade_at = None
+    nobitex_age_seconds = None
+    nobitex_timestamp_status = "unverified"
+
+    # Retain the local-currency quote, but only call it live when its exchange
+    # event timestamp is credible and within the accepted freshness window.
     try:
-        stats = fetch_nobitex_stats(str(asset).lower(), "rls")
-        raw = float(stats.get("latest_price") or 0.0)
-        if raw > 0:
-            last_trade_at, age_seconds = None, None
+        nobitex_stats = fetch_nobitex_stats(str(asset).lower(), "rls")
+        nobitex_raw_price = float(nobitex_stats.get("latest_price") or 0.0)
+        if nobitex_raw_price <= 0:
+            errors.append("Nobitex returned no positive quote")
+            nobitex_raw_price = None
+        else:
             try:
                 trades = fetch_nobitex_trades(str(asset).upper() + "IRT")
-                last_trade_at = trades.get("last_trade_at")
-                if last_trade_at:
-                    stamp = pd.to_datetime(last_trade_at, utc=True, errors="coerce")
-                    if pd.notna(stamp):
-                        last_trade_at = stamp.isoformat()
-                        age_seconds = max(0.0, (now - stamp).total_seconds())
+                raw_trade_at = trades.get("last_trade_at")
+                stamp = pd.to_datetime(raw_trade_at, utc=True, errors="coerce") if raw_trade_at else pd.NaT
+                if pd.notna(stamp):
+                    age = (now - stamp).total_seconds()
+                    if age < -max_future_skew_seconds:
+                        errors.append(f"Nobitex trade timestamp is in the future by {abs(age):.0f}s")
                     else:
-                        last_trade_at = None
+                        nobitex_trade_at = stamp.isoformat()
+                        nobitex_age_seconds = max(0.0, age)
+                        nobitex_timestamp_status = "verified" if age <= max_age_seconds else "stale"
+                        if age > max_age_seconds:
+                            errors.append(f"Nobitex trade timestamp is stale ({age:.0f}s)")
+                else:
+                    errors.append("Nobitex trade timestamp is missing or invalid")
             except Exception as exc:
                 errors.append(f"Nobitex trade timestamp: {type(exc).__name__}: {exc}")
-            verified = last_trade_at is not None and age_seconds is not None
-            return raw / 10.0, {
-                "provider": "Nobitex /market/stats", "unit": "تومان",
-                "updated_at": last_trade_at, "last_trade_at": last_trade_at,
-                "fetched_at": now.isoformat(), "age_seconds": age_seconds,
-                "timestamp_source": "Nobitex /v2/trades",
-                "timestamp_status": "verified" if verified else "unverified",
-                "is_live_quote": bool(verified and age_seconds <= 24 * 3600),
-                "day_change_pct": float(stats.get("day_change_pct") or 0.0),
-                "day_low": float(stats.get("day_low") or 0.0) / 10.0,
-                "day_high": float(stats.get("day_high") or 0.0) / 10.0,
-                "fallback_reason": " | ".join(errors)[:300] or None,
-                "conversion_note": "Nobitex quote currency RLS (rial) divided by 10 to display toman",
-            }
-        errors.append("Nobitex returned no positive quote")
+
+            if nobitex_timestamp_status == "verified":
+                return nobitex_raw_price / 10.0, {
+                    "provider": "Nobitex /market/stats", "unit": "تومان",
+                    "updated_at": nobitex_trade_at, "last_trade_at": nobitex_trade_at,
+                    "fetched_at": now.isoformat(), "age_seconds": nobitex_age_seconds,
+                    "timestamp_source": "Nobitex /v2/trades",
+                    "timestamp_status": "verified", "is_live_quote": True,
+                    "day_change_pct": float(nobitex_stats.get("day_change_pct") or 0.0),
+                    "day_low": float(nobitex_stats.get("day_low") or 0.0) / 10.0,
+                    "day_high": float(nobitex_stats.get("day_high") or 0.0) / 10.0,
+                    "fallback_reason": None,
+                    "conversion_note": "Nobitex quote currency RLS (rial) divided by 10 to display toman",
+                }
     except Exception as exc:
         errors.append(f"Nobitex: {type(exc).__name__}: {exc}")
+
+    # Binance is a fallback only when both price and exchange event time are
+    # valid. A request/response timestamp is not a substitute for last trade time.
     try:
         ticker = fetch_crypto_ticker(f"{asset}/USDT", "binance")
+        binance_price = float(ticker.get("price") or 0.0)
         stamp = pd.to_datetime(ticker.get("last_trade_at"), utc=True, errors="coerce")
-        age_seconds = max(0.0, (now - stamp).total_seconds()) if pd.notna(stamp) else None
-        verified = age_seconds is not None
-        return float(ticker["price"]), {
-            "provider": ticker.get("provider", "Binance public ticker"), "unit": "USDT",
-            "updated_at": stamp.isoformat() if verified else None,
-            "last_trade_at": stamp.isoformat() if verified else None,
-            "fetched_at": now.isoformat(), "age_seconds": age_seconds,
-            "timestamp_source": ticker.get("timestamp_source", "unknown"),
-            "timestamp_status": "verified" if verified else "unverified",
-            "is_live_quote": bool(verified and age_seconds <= 24 * 3600),
-            "day_change_pct": None, "fallback_reason": " | ".join(errors)[:300] or None,
-        }
+        if binance_price <= 0:
+            errors.append("Binance returned no positive ticker price")
+        elif pd.isna(stamp):
+            errors.append("Binance ticker has no valid exchange trade timestamp")
+        else:
+            age = (now - stamp).total_seconds()
+            if age < -max_future_skew_seconds:
+                errors.append(f"Binance trade timestamp is in the future by {abs(age):.0f}s")
+            elif age > max_age_seconds:
+                errors.append(f"Binance ticker timestamp is stale ({age:.0f}s)")
+            else:
+                age_seconds = max(0.0, age)
+                return binance_price, {
+                    "provider": ticker.get("provider", "Binance public ticker"),
+                    "unit": "USDT", "updated_at": stamp.isoformat(),
+                    "last_trade_at": stamp.isoformat(), "fetched_at": now.isoformat(),
+                    "age_seconds": age_seconds,
+                    "timestamp_source": ticker.get("timestamp_source", "exchange trade timestamp"),
+                    "timestamp_status": "verified", "is_live_quote": True,
+                    "day_change_pct": None,
+                    "fallback_reason": " | ".join(errors)[:420] or None,
+                }
     except Exception as exc:
         errors.append(f"Binance: {type(exc).__name__}: {exc}")
+
+    # If both live sources are absent/stale, preserve the usable Nobitex
+    # nominal quote in Toman, but expose that it is not live.
+    if nobitex_raw_price is not None:
+        return nobitex_raw_price / 10.0, {
+            "provider": "Nobitex /market/stats", "unit": "تومان",
+            "updated_at": nobitex_trade_at, "last_trade_at": nobitex_trade_at,
+            "fetched_at": now.isoformat(), "age_seconds": nobitex_age_seconds,
+            "timestamp_source": "Nobitex /v2/trades",
+            "timestamp_status": nobitex_timestamp_status,
+            "is_live_quote": False,
+            "day_change_pct": float(nobitex_stats.get("day_change_pct") or 0.0),
+            "day_low": float(nobitex_stats.get("day_low") or 0.0) / 10.0,
+            "day_high": float(nobitex_stats.get("day_high") or 0.0) / 10.0,
+            "fallback_reason": " | ".join(errors)[:420],
+            "conversion_note": "Nobitex quote currency RLS (rial) divided by 10 to display toman",
+        }
+
     stamp = pd.to_datetime(fallback_timestamp, utc=True, errors="coerce")
     age_seconds = max(0.0, (now - stamp).total_seconds()) if pd.notna(stamp) else None
     return float(fallback_price), {

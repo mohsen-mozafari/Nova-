@@ -481,7 +481,7 @@ def test_latest_crypto_quote_uses_live_nobitex_stats_not_last_historical_candle(
         "_nova_live_spot_quote_fetcher_test", "data_fetcher.py"
     )
     monkeypatch.setattr(
-        data_fetcher, "fetch_nobitex_stats",
+        watchlist, "fetch_nobitex_stats",
         lambda src_currency, dst_currency: {
             "pair": f"{src_currency}-{dst_currency}",
             "latest_price": 177_750_001_060.0,

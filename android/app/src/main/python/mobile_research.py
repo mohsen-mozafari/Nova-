@@ -343,7 +343,10 @@ def market_sources_snapshot() -> dict:
                 "unit": "ریال",
                 "day_change_pct": None,
                 "volume": float(pd.to_numeric(last.get("volume"), errors="coerce") or 0.0),
-                "as_of": str(last.get("date") or generated_at),
+                "as_of": str(last.get("last_trade_at") or last.get("date") or generated_at),
+                "last_trade_at": str(last.get("last_trade_at") or ""),
+                "last_trade_time": str(last.get("last_trade_time") or ""),
+                "price_timestamp_type": "last_exchange_trade",
             })
         except Exception as exc:
             tse_errors.append(f"{symbol}: {type(exc).__name__}: {exc}"[:260])

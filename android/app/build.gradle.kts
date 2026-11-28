@@ -18,8 +18,8 @@ android {
         applicationId = "com.mohsen.nova"
         minSdk = 24
         targetSdk = 36
-        versionCode = 164
-        versionName = "15.10.4"
+        versionCode = 165
+        versionName = "15.11.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -96,5 +96,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

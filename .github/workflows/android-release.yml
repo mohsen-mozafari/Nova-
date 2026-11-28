@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag, e.g. v15.8.0"
+        description: "Release tag, e.g. v15.9.0"
         required: true
-        default: "v15.8.0"
+        default: "v15.9.0"
 
 permissions:
   contents: write
@@ -102,7 +102,7 @@ jobs:
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova' versionCode='158' versionName='15.8.0'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova' versionCode='159' versionName='15.9.0'"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4

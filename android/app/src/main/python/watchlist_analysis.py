@@ -320,20 +320,35 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "SELL": "تمایل نزولی · تحلیل شواهد موجود",
         "WAIT": "خنثی یا متعارض · شواهد موجود",
     }
+    signal_scope = "multi_source_context" if coverage >= minimum_coverage else (
+        "chart_led_partial_context" if chart_score is not None else "insufficient_core_evidence"
+    )
+    if recommendation in {"BUY", "SELL"} and coverage < minimum_coverage:
+        labels[recommendation] = (
+            "تمایل صعودی محدود · پوشش پژوهش ناقص"
+            if recommendation == "BUY"
+            else "تمایل نزولی محدود · پوشش پژوهش ناقص"
+        )
+    directional_strength = abs(float(combined)) * 100.0
+    evidence_confidence = max(0.0, min(1.0, quality)) * coverage * 100.0
     return {
         "recommendation": recommendation, "label": labels[recommendation],
         "score": round(float(combined), 4),
-        "evidence_strength_pct": round(abs(float(combined)) * 100.0, 1),
+        "evidence_strength_pct": round(directional_strength * coverage, 1),
+        "directional_strength_pct": round(directional_strength, 1),
+        "evidence_confidence_pct": round(evidence_confidence, 1),
+        "signal_scope": signal_scope,
         "is_probability": False,
         "chart_score": None if chart_score is None else round(float(chart_score), 4),
         "news_score": None if news_score is None else round(float(news_score), 4),
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),
-        "minimum_directional_coverage": minimum_coverage,
+        "minimum_directional_coverage": minimum_coverage,  # legacy display field; not a blocking gate
+        "full_context_coverage_target": minimum_coverage,
         "minimum_component_quality": minimum_component_quality,
         "data_quality": round(max(0.0, min(1.0, quality)), 3),
         "limitations": limitations,
-        "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; directional output requires >=75% coverage",
+        "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; a valid chart can produce a qualified directional stance when optional sources are missing; 75% is the full-context target, not a hard gate",
         "evidence_components": evidence_components,
         "web_asset": web_asset if web_matches_asset else None,
         "web_evidence": web_evidence,

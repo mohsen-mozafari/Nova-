@@ -800,8 +800,11 @@ def _economic_news_relevance(text: str, target: str = "") -> float:
 
 def news_event_score(df,target="",as_of=None):
     if df is None or df.empty:
-        return {"score":None,"label":"بدون خبر مرتبط","article_count":0,"coverage":0.0,"event_summary":"خبر اقتصادی مرتبط پیدا نشد","articles":[],"filtered_out":0}
-    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]; relevant_rows=[]; filtered_out=0
+        return {"score":None,"label":"بدون خبر مرتبط","article_count":0,"input_article_count":0,"deduplicated_article_count":0,"future_filtered":0,"coverage":0.0,"event_summary":"خبر اقتصادی مرتبط پیدا نشد","articles":[],"filtered_out":0}
+    input_article_count = int(len(df))
+    df=deduplicate_news(df)
+    deduplicated_article_count = int(len(df))
+    now=_decay_reference_time(as_of); vals=[]; total=0; events=[]; relevant_rows=[]; filtered_out=0; future_filtered=0
     for _,row in df.iterrows():
         text=f"{row.get('title','')} {row.get('description','')}"
         relevance=_economic_news_relevance(text,target)
@@ -812,9 +815,11 @@ def news_event_score(df,target="",as_of=None):
         ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
         available_ts = pd.to_datetime(row.get("available_at"), utc=True,errors="coerce") if row.get("available_at") is not None else pd.NaT
         if pd.notna(available_ts) and available_ts > now:
+            future_filtered += 1
             continue
         if pd.notna(ts):
             if ts > now:
+                future_filtered += 1
                 continue
             weight*=0.5**((now-ts).total_seconds()/3600/36)
         sentiment=score_text_sentiment(text); ev="economic_context"; evscore=0
@@ -831,7 +836,11 @@ def news_event_score(df,target="",as_of=None):
     from collections import Counter
     summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
     return {"score":None if final is None else round(float(np.clip(final,-1,1)),3),"label":label,
-            "article_count":len(relevant_rows),"coverage":min(1.0,len(relevant_rows)/12),
+            "article_count":len(relevant_rows),
+            "input_article_count":input_article_count,
+            "deduplicated_article_count":deduplicated_article_count,
+            "future_filtered":future_filtered,
+            "coverage":min(1.0,len(relevant_rows)/12),
             "event_summary":summary,"articles":relevant_rows[:100],"filtered_out":filtered_out,
             "relevance_method":"economic context + explicit target mention; unrelated headlines excluded"}
 

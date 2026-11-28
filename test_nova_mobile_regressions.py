@@ -755,7 +755,7 @@ def test_nobitex_trade_adapter_exposes_exchange_timestamp(monkeypatch):
 
 
 
-def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes_provenance():
+def test_internal_research_signal_allows_qualified_chart_direction_with_partial_coverage():
     from types import SimpleNamespace
     watchlist = _load_android_module(
         "_nova_signal_provenance_test", "watchlist_analysis.py"
@@ -774,12 +774,17 @@ def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes
         data_quality=0.95, price_age_seconds=30,
     )
 
-    assert result["recommendation"] == "WAIT"
+    assert result["recommendation"] == "BUY"
     assert result["evidence_coverage"] == 0.60
-    assert result["minimum_directional_coverage"] == 0.75
+    assert result["full_context_coverage_target"] == 0.75
+    assert result["signal_scope"] == "chart_led_partial_context"
+    assert result["directional_strength_pct"] == 90.0
+    assert result["evidence_strength_pct"] == 54.0
+    assert result["evidence_confidence_pct"] == 57.0
+    assert result["label"] == "تمایل صعودی محدود · پوشش پژوهش ناقص"
     assert result["evidence_components"][0]["name"] == "روند تکنیکال"
     assert result["evidence_components"][0]["provider"] == "Nobitex"
-    assert "insufficient_evidence_coverage" in result["limitations"]
+    assert "partial_evidence_coverage" in result["limitations"]
 
 
 
@@ -805,13 +810,16 @@ def test_internal_research_signal_excludes_low_quality_news_from_coverage():
         data_quality=0.95, price_age_seconds=30,
     )
 
-    assert signal["recommendation"] == "WAIT"
+    assert signal["recommendation"] == "BUY"
     assert signal["news_score"] is None
     assert signal["evidence_coverage"] == 0.60
+    assert signal["signal_scope"] == "chart_led_partial_context"
+    assert signal["evidence_strength_pct"] == 48.0
     news_component = next(x for x in signal["evidence_components"] if x["kind"] == "news")
     assert news_component["included_in_score"] is False
     assert news_component["effective_weight"] == 0.0
     assert "news_unavailable_or_low_quality" in signal["limitations"]
+    assert "partial_evidence_coverage" in signal["limitations"]
 
 def test_internal_research_signal_web_evidence_is_asset_specific_and_cited():
     from types import SimpleNamespace

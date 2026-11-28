@@ -430,7 +430,7 @@ def estimate_available_depth(orderbook: dict, side: str, max_slippage_bps: float
 
 
 def fetch_crypto_ticker(symbol: str = "BTC/USDT", exchange_id: str = "binance") -> dict:
-    """Fetch a current public spot quote; candles remain the source for chart history."""
+    """Fetch a public 24h ticker with the exchange's last-trade event timestamp."""
     exchange_key = (exchange_id or "binance").strip().lower()
     hosts = {"binance": "https://api.binance.com", "binanceus": "https://api.binance.us"}
     if exchange_key not in hosts:
@@ -439,19 +439,24 @@ def fetch_crypto_ticker(symbol: str = "BTC/USDT", exchange_id: str = "binance") 
     if not pair or not pair.isalnum():
         raise ValueError(f"Invalid spot ticker symbol: {symbol!r}")
     response = requests.get(
-        f"{hosts[exchange_key]}/api/v3/ticker/price",
-        params={"symbol": pair},
-        timeout=12,
+        f"{hosts[exchange_key]}/api/v3/ticker/24hr",
+        params={"symbol": pair}, timeout=12,
     )
     response.raise_for_status()
     payload = response.json()
-    price = float(payload.get("price") or 0.0) if isinstance(payload, dict) else 0.0
+    price = float(payload.get("lastPrice") or 0.0) if isinstance(payload, dict) else 0.0
+    close_time = payload.get("closeTime") if isinstance(payload, dict) else None
+    last_trade_at = (
+        pd.to_datetime(int(close_time), unit="ms", utc=True).isoformat()
+        if close_time not in (None, "", 0, "0") else None
+    )
     if not price > 0:
         raise ValueError(f"{exchange_key} returned an invalid spot price for {pair}")
     return {
         "symbol": pair, "price": price,
-        "provider": exchange_key.title() + " public ticker",
-        "updated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+        "provider": exchange_key.title() + " public 24h ticker",
+        "updated_at": last_trade_at, "last_trade_at": last_trade_at,
+        "timestamp_source": "exchange_closeTime" if last_trade_at else "unknown",
         "unit": "USDT" if pair.endswith("USDT") else "quote",
     }
 

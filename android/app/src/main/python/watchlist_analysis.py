@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -80,26 +80,80 @@ def _cross_features_for_price(price_df,cross,asset):
     return out[[c for c in out.columns if c!="date" and (c.startswith(pref) or c=="usdt_irt")]].reset_index(drop=True)
 
 
-def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=False):
-    """Fresh spot quote, separate from historical candles used for chart factors."""
+def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=False, fallback_timestamp=None):
+    """Fresh spot quote with exchange event time where the provider exposes one."""
     import pandas as pd
+    now = pd.Timestamp.now(tz="UTC")
     if synthetic:
-        return float(fallback_price), {"provider":"Synthetic demo","unit":"قیمت مصنوعی","updated_at":pd.Timestamp.now(tz="UTC").isoformat(),"is_live_quote":False,"day_change_pct":None}
-    errors=[]
+        return float(fallback_price), {
+            "provider": "Synthetic demo", "unit": "قیمت مصنوعی",
+            "updated_at": now.isoformat(), "fetched_at": now.isoformat(),
+            "is_live_quote": False, "day_change_pct": None, "timestamp_status": "synthetic",
+        }
+    errors = []
     try:
-        stats=fetch_nobitex_stats(str(asset).lower(),"rls")
-        raw=float(stats.get("latest_price") or 0.0)
-        if raw>0:
-            return raw/10.0, {"provider":"Nobitex /market/stats","unit":"تومان","updated_at":pd.Timestamp.now(tz="UTC").isoformat(),"is_live_quote":True,"day_change_pct":float(stats.get("day_change_pct") or 0.0),"day_low":float(stats.get("day_low") or 0.0)/10.0,"day_high":float(stats.get("day_high") or 0.0)/10.0}
+        stats = fetch_nobitex_stats(str(asset).lower(), "rls")
+        raw = float(stats.get("latest_price") or 0.0)
+        if raw > 0:
+            last_trade_at, age_seconds = None, None
+            try:
+                trades = fetch_nobitex_trades(str(asset).upper() + "IRT")
+                last_trade_at = trades.get("last_trade_at")
+                if last_trade_at:
+                    stamp = pd.to_datetime(last_trade_at, utc=True, errors="coerce")
+                    if pd.notna(stamp):
+                        last_trade_at = stamp.isoformat()
+                        age_seconds = max(0.0, (now - stamp).total_seconds())
+                    else:
+                        last_trade_at = None
+            except Exception as exc:
+                errors.append(f"Nobitex trade timestamp: {type(exc).__name__}: {exc}")
+            verified = last_trade_at is not None and age_seconds is not None
+            return raw / 10.0, {
+                "provider": "Nobitex /market/stats", "unit": "تومان",
+                "updated_at": last_trade_at, "last_trade_at": last_trade_at,
+                "fetched_at": now.isoformat(), "age_seconds": age_seconds,
+                "timestamp_source": "Nobitex /v2/trades",
+                "timestamp_status": "verified" if verified else "unverified",
+                "is_live_quote": bool(verified and age_seconds <= 24 * 3600),
+                "day_change_pct": float(stats.get("day_change_pct") or 0.0),
+                "day_low": float(stats.get("day_low") or 0.0) / 10.0,
+                "day_high": float(stats.get("day_high") or 0.0) / 10.0,
+                "fallback_reason": " | ".join(errors)[:300] or None,
+                "conversion_note": "Nobitex quote currency RLS (rial) divided by 10 to display toman",
+            }
         errors.append("Nobitex returned no positive quote")
     except Exception as exc:
         errors.append(f"Nobitex: {type(exc).__name__}: {exc}")
     try:
-        ticker=fetch_crypto_ticker(f"{asset}/USDT","binance")
-        return float(ticker["price"]), {"provider":ticker.get("provider","Binance public ticker"),"unit":"USDT","updated_at":ticker.get("updated_at"),"is_live_quote":True,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:300]}
+        ticker = fetch_crypto_ticker(f"{asset}/USDT", "binance")
+        stamp = pd.to_datetime(ticker.get("last_trade_at"), utc=True, errors="coerce")
+        age_seconds = max(0.0, (now - stamp).total_seconds()) if pd.notna(stamp) else None
+        verified = age_seconds is not None
+        return float(ticker["price"]), {
+            "provider": ticker.get("provider", "Binance public ticker"), "unit": "USDT",
+            "updated_at": stamp.isoformat() if verified else None,
+            "last_trade_at": stamp.isoformat() if verified else None,
+            "fetched_at": now.isoformat(), "age_seconds": age_seconds,
+            "timestamp_source": ticker.get("timestamp_source", "unknown"),
+            "timestamp_status": "verified" if verified else "unverified",
+            "is_live_quote": bool(verified and age_seconds <= 24 * 3600),
+            "day_change_pct": None, "fallback_reason": " | ".join(errors)[:300] or None,
+        }
     except Exception as exc:
         errors.append(f"Binance: {type(exc).__name__}: {exc}")
-    return float(fallback_price), {"provider":str(provider)+" historical candle","unit":"تومان" if str(provider).lower().startswith("nobitex") else "USDT","updated_at":None,"is_live_quote":False,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:420]}
+    stamp = pd.to_datetime(fallback_timestamp, utc=True, errors="coerce")
+    age_seconds = max(0.0, (now - stamp).total_seconds()) if pd.notna(stamp) else None
+    return float(fallback_price), {
+        "provider": str(provider) + " historical candle",
+        "unit": "تومان" if str(provider).lower().startswith("nobitex") else "USDT",
+        "updated_at": stamp.isoformat() if pd.notna(stamp) else None,
+        "last_trade_at": None, "fetched_at": now.isoformat(), "age_seconds": age_seconds,
+        "timestamp_source": "historical_candle" if pd.notna(stamp) else "unknown",
+        "timestamp_status": "historical" if pd.notna(stamp) else "unverified",
+        "is_live_quote": False, "day_change_pct": None,
+        "fallback_reason": " | ".join(errors)[:420],
+    }
 
 
 def _tsetmc_price_quote(frame, symbol=None):
@@ -149,45 +203,114 @@ def _web_result_sentiment(item):
     return max(-1.0,min(1.0,score))
 
 
-def _build_internal_research_signal(report, web_research=None, *, data_quality=None, price_age_seconds=None):
-    """Transparent chart/news/web stance, explicitly not a calibrated success probability."""
-    chart_values=[]; news_values=[]
-    for factor in list(getattr(report,"factors",[]) or []):
-        name=str(getattr(factor,"name","")).lower()
-        meta=getattr(factor,"metadata",{}) or {}
-        quality=max(0.0,min(1.0,float(meta.get("quality",0.75) or 0.0)))
-        weight=max(0.0,float(getattr(factor,"weight",0.0) or 0.0))*quality
-        if weight<=0: continue
-        score=max(-1.0,min(1.0,float(getattr(factor,"score",0.0) or 0.0)))
-        (news_values if ("خبر" in name or "اخبار" in name or "news" in name) else chart_values).append((score,weight))
+def _build_internal_research_signal(report, web_research=None, *, data_quality=None,
+                                  price_age_seconds=None, price_timestamp_status=None):
+    """Build a source-attributed research stance; this is not a calibrated probability."""
+    chart_values, news_values, evidence_components = [], [], []
+    for factor in list(getattr(report, "factors", []) or []):
+        name = str(getattr(factor, "name", "عامل"))
+        normalized_name = name.lower()
+        meta = getattr(factor, "metadata", {}) or {}
+        quality = max(0.0, min(1.0, float(meta.get("quality", 0.75) or 0.0)))
+        raw_weight = max(0.0, float(getattr(factor, "weight", 0.0) or 0.0))
+        effective_weight = raw_weight * quality
+        if effective_weight <= 0:
+            continue
+        score = max(-1.0, min(1.0, float(getattr(factor, "score", 0.0) or 0.0)))
+        is_news = any(token in normalized_name for token in ("خبر", "اخبار", "news"))
+        (news_values if is_news else chart_values).append((score, effective_weight))
+        report_meta = getattr(report, "metadata", {}) or {}
+        source_map = report_meta.get("data_sources") or {}
+        crypto_source = report_meta.get("data_source") or {}
+        if is_news:
+            default_provider = "ماژول تحلیل خبر · فیدهای RSS"
+        elif "BTC" in str(getattr(report, "symbol", "")).upper() or "ETH" in str(getattr(report, "symbol", "")).upper():
+            default_provider = str(crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
+        else:
+            default_provider = str(source_map.get("fund") or "منبع تاریخچهٔ دارایی")
+        evidence_components.append({
+            "name": name, "kind": "news" if is_news else "chart",
+            "score": round(score, 4), "raw_weight": round(raw_weight, 4),
+            "quality": round(quality, 4), "effective_weight": round(effective_weight, 4),
+            "provider": str(meta.get("provider") or meta.get("source") or default_provider),
+            "source": str(meta.get("source") or meta.get("data_source") or ""),
+            "detail": str(getattr(factor, "detail", "") or "")[:500],
+        })
+
     def weighted(items):
-        total=sum(weight for _,weight in items)
-        return sum(score*weight for score,weight in items)/total if total else None
-    chart_score=weighted(chart_values); news_score=weighted(news_values)
-    web_items=(web_research or {}).get("results") or []
-    web_scores=[]
-    for item in web_items[:20]:
-        if isinstance(item,dict):
-            try: web_scores.append(_web_result_sentiment(item))
-            except Exception: continue
-    web_score=sum(web_scores)/len(web_scores) if web_scores else None
-    available=[]; coverage=0.0
-    for score,weight in ((chart_score,0.60),(news_score,0.25),(web_score,0.15)):
-        if score is not None: available.append((score,weight)); coverage+=weight
-    total=sum(weight for _,weight in available)
-    combined=sum(score*weight for score,weight in available)/total if total else 0.0
-    quality=float(data_quality if data_quality is not None else getattr(report,"data_quality",0.0) or 0.0)
-    limitations=[]
+        total = sum(weight for _, weight in items)
+        return sum(score * weight for score, weight in items) / total if total else None
+
+    chart_score, news_score = weighted(chart_values), weighted(news_values)
+    research = web_research if isinstance(web_research, dict) else {}
+    requested_asset = str(getattr(report, "symbol", "") or "")
+    web_asset = str(research.get("asset") or "")
+    web_matches_asset = bool(web_asset and (
+        web_asset.lower() in requested_asset.lower() or requested_asset.lower() in web_asset.lower()
+    ))
+    web_items = (research.get("results") or [])[:20] if web_matches_asset else []
+    web_scores, web_evidence = [], []
+    for item in web_items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            sentiment = _web_result_sentiment(item)
+        except Exception:
+            continue
+        web_scores.append(sentiment)
+        web_evidence.append({
+            "title": str(item.get("title") or "")[:260],
+            "source": str(item.get("source") or item.get("domain") or "وب"),
+            "url": str(item.get("url") or ""),
+            "published_at": str(item.get("published_at") or ""),
+            "sentiment": round(float(sentiment), 4),
+        })
+    web_score = sum(web_scores) / len(web_scores) if web_scores else None
+
+    available, coverage = [], 0.0
+    for score, weight in ((chart_score, 0.60), (news_score, 0.25), (web_score, 0.15)):
+        if score is not None:
+            available.append((score, weight))
+            coverage += weight
+    total = sum(weight for _, weight in available)
+    combined = sum(score * weight for score, weight in available) / total if total else 0.0
+    quality = float(data_quality if data_quality is not None else getattr(report, "data_quality", 0.0) or 0.0)
+    limitations = []
     if chart_score is None: limitations.append("chart_evidence_unavailable")
     if news_score is None: limitations.append("news_unavailable")
-    if web_score is None: limitations.append("web_unavailable")
-    if price_age_seconds is not None and price_age_seconds>24*3600: limitations.append("market_price_older_than_24_hours")
-    if chart_score is None or quality<0.50 or "market_price_older_than_24_hours" in limitations: recommendation="WAIT"
-    elif combined>=0.18: recommendation="BUY"
-    elif combined<=-0.18: recommendation="SELL"
-    else: recommendation="WAIT"
-    labels={"BUY":"پیشنهاد خرید مشروط","SELL":"پیشنهاد فروش مشروط","WAIT":"فعلاً صبر / بدون ورود"}
-    return {"recommendation":recommendation,"label":labels[recommendation],"score":round(float(combined),4),"evidence_strength_pct":round(abs(float(combined))*100.0,1),"is_probability":False,"chart_score":None if chart_score is None else round(float(chart_score),4),"news_score":None if news_score is None else round(float(news_score),4),"web_score":None if web_score is None else round(float(web_score),4),"evidence_coverage":round(coverage,2),"data_quality":round(max(0.0,min(1.0,quality)),3),"limitations":limitations,"method":"chart 60% · news 25% · web 15%; available evidence renormalized"}
+    if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
+    minimum_coverage = 0.75
+    if coverage < minimum_coverage: limitations.append("insufficient_evidence_coverage")
+    if price_age_seconds is not None and price_age_seconds > 24 * 3600:
+        limitations.append("market_price_older_than_24_hours")
+    if price_timestamp_status == "unverified":
+        limitations.append("quote_timestamp_unverified")
+    blocked = (
+        chart_score is None or quality < 0.50 or coverage < minimum_coverage
+        or "market_price_older_than_24_hours" in limitations
+        or "quote_timestamp_unverified" in limitations
+    )
+    recommendation = "WAIT" if blocked else (
+        "BUY" if combined >= 0.18 else "SELL" if combined <= -0.18 else "WAIT"
+    )
+    labels = {"BUY": "پیشنهاد خرید مشروط", "SELL": "پیشنهاد فروش مشروط", "WAIT": "فعلاً صبر / بدون ورود"}
+    return {
+        "recommendation": recommendation, "label": labels[recommendation],
+        "score": round(float(combined), 4),
+        "evidence_strength_pct": round(abs(float(combined)) * 100.0, 1),
+        "is_probability": False,
+        "chart_score": None if chart_score is None else round(float(chart_score), 4),
+        "news_score": None if news_score is None else round(float(news_score), 4),
+        "web_score": None if web_score is None else round(float(web_score), 4),
+        "evidence_coverage": round(coverage, 2),
+        "minimum_directional_coverage": minimum_coverage,
+        "data_quality": round(max(0.0, min(1.0, quality)), 3),
+        "limitations": limitations,
+        "method": "chart 60% · news 25% · asset-specific web 15%; available evidence renormalized; directional output requires >=75% coverage",
+        "evidence_components": evidence_components,
+        "web_asset": web_asset if web_matches_asset else None,
+        "web_evidence": web_evidence,
+    }
 
 
 def _attach_source_quality(report, market=None, **sources):
@@ -504,7 +627,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 report.metadata["quotes"]={}
                 if usdt is not None: report.metadata["quotes"]["USDT"]=float(usdt.close.iloc[-1])
                 if irt is not None: report.metadata["quotes"]["IRT_toman"]=float(irt.close.iloc[-1])
-                live_price,live_quote=_latest_crypto_quote(asset,float(primary_df.close.iloc[-1]),provider=provider_name,synthetic=use_synthetic)
+                live_price,live_quote=_latest_crypto_quote(asset,float(primary_df.close.iloc[-1]),provider=provider_name,synthetic=use_synthetic,fallback_timestamp=primary_df["date"].iloc[-1])
                 report.metadata["price_quote"]=live_quote
                 report.metadata["data_source"]=dict(source_info)
                 report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if primary_is_nobitex and not cross.empty else {}
@@ -536,24 +659,43 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             "message": "دادهٔ یک یا چند دارایی دریافت نشد؛ گزارش ناقص فقط برای عیب‌یابی است و تصمیم معاملاتی صادر نشده است.",
         }
         return reports, {"_diagnostics": diagnostics}
-    # Optional web evidence is searched once per full-watchlist run, then
-    # attached to the independent AI evidence packet for each instrument.
-    web_research = {}
+    # External web evidence is queried independently for each instrument.
+    web_research_by_asset = {}
     if use_news and not use_synthetic and os.environ.get("FIRECRAWL_API_KEY", "").strip():
-        try:
-            from mobile_research import firecrawl_search
-            web_research = firecrawl_search(
-                "Bitcoin BTC Ethereum ETH gold silver Iranian gold fund Ayar silver fund macro markets latest news",
-                limit=10,
-            )
-        except Exception as exc:
-            web_research = {"results": [], "count": 0, "error": f"{type(exc).__name__}: {str(exc)[:220]}"}
+        from mobile_research import firecrawl_search
         for report, _price in reports:
-            report.metadata["web_research"] = web_research
-    if not web_research:
-        web_research={"results":[],"count":0,"provider":"Firecrawl","available":False,"note":"کلید Firecrawl برای جست‌وجوی مستقل وب اختیاری است."}
-        for report,_price in reports:
-            report.metadata["web_research"]=web_research
+            symbol = str(getattr(report, "symbol", ""))
+            if "BTC" in symbol.upper():
+                query, asset_key = "Bitcoin BTC spot market price liquidity ETF flows macro latest market research", "BTC"
+            elif "ETH" in symbol.upper():
+                query, asset_key = "Ethereum ETH spot market price network activity ETF flows macro latest market research", "ETH"
+            elif "سیلور" in symbol or "نقره" in symbol:
+                query, asset_key = "صندوق سیلور نقره ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی نقره", "سیلور"
+            else:
+                query, asset_key = "صندوق عیار طلا ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی طلا", "عیار"
+            try:
+                result = firecrawl_search(query, limit=8)
+                web_research_by_asset[asset_key] = {
+                    **(result if isinstance(result, dict) else {"results": []}),
+                    "asset": asset_key, "query": query,
+                }
+            except Exception as exc:
+                web_research_by_asset[asset_key] = {
+                    "results": [], "count": 0, "asset": asset_key, "query": query,
+                    "error": f"{type(exc).__name__}: {str(exc)[:220]}",
+                }
+    for report, _price in reports:
+        symbol = str(getattr(report, "symbol", ""))
+        asset_key = "BTC" if "BTC" in symbol.upper() else (
+            "ETH" if "ETH" in symbol.upper() else (
+                "سیلور" if "سیلور" in symbol or "نقره" in symbol else "عیار"
+            )
+        )
+        report.metadata["web_research"] = web_research_by_asset.get(
+            asset_key,
+            {"results": [], "count": 0, "asset": asset_key, "available": False,
+             "note": "جست‌وجوی وب مستقل برای این دارایی در دسترس نیست."},
+        )
 
     ai_results={}; decisions=[]
     if use_ai:
@@ -620,6 +762,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             r,r.metadata.get("web_research") or {},
             data_quality=getattr(r,"data_quality",0.0),
             price_age_seconds=price_quote.get("age_seconds"),
+            price_timestamp_status=price_quote.get("timestamp_status"),
         )
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
         print(f"{r.symbol}: research={r.metadata['internal_research_signal']['recommendation']}, decision={d.label}, risk_gate={d.risk_gate}")

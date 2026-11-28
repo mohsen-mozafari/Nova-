@@ -105,7 +105,7 @@ private fun NovaApp() {
 
     var synthetic by remember { mutableStateOf(false) }
     var useNews by remember { mutableStateOf(true) }
-    var useAi by remember { mutableStateOf(true) }
+    var useAi by remember { mutableStateOf(false) }
     var useOrderbook by remember { mutableStateOf(true) }
     var record by remember { mutableStateOf(true) }
 
@@ -181,6 +181,10 @@ private fun NovaApp() {
 
     val aiConfigured = geminiKey.isNotBlank() || xaiKey.isNotBlank() ||
         (cloudflareToken.isNotBlank() && cloudflareAccount.isNotBlank()) || openRouterKey.isNotBlank()
+
+    LaunchedEffect(aiConfigured) {
+        useAi = aiConfigured
+    }
 
     LaunchedEffect(Unit) {
         task({

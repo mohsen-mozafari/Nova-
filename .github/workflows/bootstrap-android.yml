@@ -15,6 +15,9 @@ on:
       - "multi_factor.py"
       - "decision_engine.py"
       - "market_quality.py"
+      - "ai_router.py"
+      - "ai_second_opinion.py"
+      - "test_ai_provider_chain.py"
   workflow_dispatch:
 
 permissions:

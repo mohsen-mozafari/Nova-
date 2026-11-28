@@ -415,11 +415,15 @@ def fetch_nobitex_stats(src_currency: str = "btc", dst_currency: str = "usdt") -
 
     src_currency/dst_currency با حروف کوچک، مثل 'btc'/'usdt' یا 'btc'/'rls'
     """
-    url = "https://api.nobitex.ir/market/stats"
+    # Official current API documentation uses apiv2.nobitex.ir for the
+    # public /market/stats endpoint. This endpoint is keyless and GET-only.
+    url = "https://apiv2.nobitex.ir/market/stats"
     payload = {"srcCurrency": src_currency, "dstCurrency": dst_currency}
-    # Nobitex documents the public market/stats contract as GET. Do not probe a
-    # different method first: that only adds avoidable latency and rate-limit load.
-    resp = get_with_retry(url, params=payload, timeout=15)
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "TraderBot/NOVA-15.10.0",
+    }
+    resp = get_with_retry(url, params=payload, headers=headers, timeout=15)
     resp.raise_for_status()
     data = resp.json()
 

@@ -1,2 +1,2 @@
-__version__ = "15.11.3"
-RELEASE_CODENAME = "NOVA 15.11.3 · Transparent Research Signals and Verified Quotes"
+__version__ = "15.11.4"
+RELEASE_CODENAME = "NOVA 15.11.4 · Explicit Final Decision and TSETMC Timestamp"

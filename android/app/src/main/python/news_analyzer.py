@@ -843,7 +843,8 @@ def news_event_score(df,target="",as_of=None):
         if relevance<=0:
             filtered_out+=1
             continue
-        weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55)*relevance
+        publisher = str(row.get("publisher_group") or row.get("source", ""))
+        weight=SOURCE_WEIGHTS.get(publisher,0.55)*relevance
         ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
         available_ts = pd.to_datetime(row.get("available_at"), utc=True,errors="coerce") if row.get("available_at") is not None else pd.NaT
         if pd.notna(available_ts) and available_ts > now:

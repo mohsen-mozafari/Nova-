@@ -261,6 +261,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         from runtime_config import MEDIUM_HORIZON_DAYS
         horizon_days = MEDIUM_HORIZON_DAYS
     reports=[]
+    from cost_model import round_trip_cost_bps
     required_failures=[]
     macro_failures=[]
     ai_failures=[]

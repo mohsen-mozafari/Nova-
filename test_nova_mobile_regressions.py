@@ -428,9 +428,9 @@ def test_internal_research_signal_combines_chart_news_and_web(monkeypatch):
 
     signal = watchlist._build_internal_research_signal(
         report,
-        {"count": 2, "results": [
-            {"title": "positive market research", "description": "positive"},
-            {"title": "positive market research 2", "description": "positive"},
+        {"asset": "BTC", "count": 2, "results": [
+            {"title": "positive market research", "description": "positive", "url": "https://research.example/btc"},
+            {"title": "positive market research 2", "description": "positive", "url": "https://research.example/btc-2"},
         ]},
         data_quality=0.92,
         price_age_seconds=90,
@@ -469,7 +469,7 @@ def test_internal_research_signal_keeps_available_sources_when_web_is_missing(mo
     assert signal["recommendation"] == "BUY"
     assert signal["web_score"] is None
     assert signal["evidence_coverage"] < 1.0
-    assert "web_unavailable" in signal["limitations"]
+    assert "web_unavailable_or_asset_mismatch" in signal["limitations"]
 
 
 def test_latest_crypto_quote_uses_live_nobitex_stats_not_last_historical_candle(monkeypatch):

@@ -1,6 +1,7 @@
 """Regression tests for NOVA mobile data visibility and provider independence."""
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 
@@ -12,8 +13,21 @@ if str(PYTHON_DIR) not in sys.path:
     sys.path.insert(0, str(PYTHON_DIR))
 
 
+def _load_android_module(module_name: str, relative_path: str):
+    """Load the exact Python file bundled in the APK, bypassing desktop-name collisions."""
+    target = PYTHON_DIR / relative_path
+    spec = importlib.util.spec_from_file_location(module_name, target)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load Android module: {target}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_nobitex_history_chunking_respects_provider_bar_limit():
-    from data_fetcher import _nobitex_chunk_days
+    android_data_fetcher = _load_android_module("_nova_android_data_fetcher_test", "data_fetcher.py")
+    _nobitex_chunk_days = android_data_fetcher._nobitex_chunk_days
 
     # 20 days at 60-minute resolution is 480 bars, below Nobitex's 500-bar cap.
     assert _nobitex_chunk_days("60", 180) == 20
@@ -122,7 +136,7 @@ def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
 
 
 def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypatch):
-    import nova_services
+    android_services = _load_android_module("_nova_android_services_test", "nova_services.py")
     import watchlist_analysis
 
     monkeypatch.setattr(
@@ -141,7 +155,7 @@ def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypa
         lambda reports: {"ok": False, "missing": ["عیار", "سیلور", "BTC", "ETH"], "count": 0, "symbols": []},
     )
 
-    result = nova_services.run_watchlist_analysis(
+    result = android_services.run_watchlist_analysis(
         synthetic=False,
         use_news=False,
         use_ai=False,

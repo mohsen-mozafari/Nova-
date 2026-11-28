@@ -1366,57 +1366,122 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
 @Composable
 private fun HorizonModelsPanel(model: JSONObject) {
     val horizons = model.optJSONObject("horizon_models") ?: JSONObject()
+    val errors = model.optJSONObject("horizon_errors") ?: JSONObject()
     Text("مقایسهٔ افق‌های زمانی", style = MaterialTheme.typography.titleMedium)
     val codes = listOf("SHORT", "MEDIUM", "LONG").filter { horizons.has(it) }
     if (codes.isEmpty()) {
-        InfoCard("مدل احتمالاتی کالیبره یا Champion آماده‌ای برای نمایش وجود ندارد. امتیاز عوامل، احتمال موفقیت نیست.")
-        val errors = model.optJSONObject("horizon_errors")
-        if (errors != null && errors.length() > 0) JsonPanel("علت آماده‌نبودن مدل‌ها", errors.toString())
-        return
+        InfoCard("مدل احتمالاتی منتخب برای این دارایی آماده نیست؛ این موضوع فقط برآورد احتمالی را محدود می‌کند و به معنی نبود داده برای تحلیل قیمت و عوامل پژوهشی نیست.")
+    } else {
+        codes.forEach { code ->
+            val horizon = horizons.optJSONObject(code) ?: return@forEach
+            val calibrated = horizon.optBoolean("calibrated")
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            when (code) {
+                                "SHORT" -> "کوتاه‌مدت"
+                                "MEDIUM" -> "میان‌مدت"
+                                else -> "بلندمدت"
+                            },
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            if (calibrated) "کالیبره‌شده" else "غیرکالیبره",
+                            color = if (calibrated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                    val probability = if (horizon.has("probability_up") && horizon.opt("probability_up") != JSONObject.NULL)
+                        percentText(horizon.opt("probability_up")) else "در دسترس نیست"
+                    Text((if (calibrated) "احتمال صعود: " else "برآورد خام جهت: ") + probability,
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "نمونه‌های OOS: " + horizon.optInt("oos_samples", 0) +
+                            " · AUC انتخاب: " + horizon.optString("selection_auc", "—") +
+                            " · Brier: " + horizon.optString("selection_brier", "—"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "مدل سودآوری خرید: " + percentText(horizon.opt("probability_long_profitable")) +
+                            " · سودآوری خروج: " + percentText(horizon.opt("probability_exit_profitable")),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    if (horizon.optString("champion_version").isNotBlank()) {
+                        Text("Champion: " + horizon.optString("champion_version"), style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
     }
-    codes.forEach { code ->
-        val horizon = horizons.optJSONObject(code) ?: return@forEach
-        val calibrated = horizon.optBoolean("calibrated")
-        Card(
-            Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        when (code) {
-                            "SHORT" -> "کوتاه‌مدت"
-                            "MEDIUM" -> "میان‌مدت"
-                            else -> "بلندمدت"
-                        },
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    Text(
-                        if (calibrated) "کالیبره‌شده" else "غیرکالیبره",
-                        color = if (calibrated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+    if (errors.length() > 0) ModelAvailabilityPanel(errors)
+}
+
+private fun humanizeModelError(raw: String): String {
+    val value = raw.lowercase()
+    return when {
+        "no champion model" in value || "no champion" in value ->
+            "برای این افق مدل منتخبِ آموزش‌دیده و آمادهٔ اجرا ثبت نشده است؛ بنابراین احتمال مدل ارائه نمی‌شود."
+        "insufficient_oos" in value || "insufficient" in value || "oos" in value ->
+            "تعداد نمونه‌های خارج از آموزش برای ارزیابی معتبر مدل کافی نیست."
+        "champion scoring failed" in value || "scoring failed" in value ->
+            "مدل موجود است، اما نتوانست با دادهٔ فعلی امتیاز تولید کند."
+        "no deployable" in value || "not deployable" in value ->
+            "مدل قابل استقرار و آمادهٔ اجرا برای این افق وجود ندارد."
+        "file not found" in value || "no such file" in value ->
+            "فایل مدل موردنیاز پیدا نشد؛ بستهٔ مدل باید بررسی یا دوباره منتشر شود."
+        else -> "مدل احتمالاتی برای این افق در دسترس نیست؛ تحلیل قیمت و عوامل مستقل از این محدودیت ادامه دارد."
+    }
+}
+
+@Composable
+private fun ModelAvailabilityPanel(errors: JSONObject) {
+    val keys = remember(errors.toString()) {
+        val found = mutableListOf<String>()
+        val iterator = errors.keys()
+        while (iterator.hasNext()) found.add(iterator.next())
+        found
+    }
+    var expanded by remember(errors.toString()) { mutableStateOf(false) }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("وضعیت مدل احتمالاتی", style = MaterialTheme.typography.titleSmall)
+                    Text("این محدودیت به معنی توقف تحلیل پایه نیست.", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val probability = if (horizon.has("probability_up") && horizon.opt("probability_up") != JSONObject.NULL)
-                    percentText(horizon.opt("probability_up")) else "در دسترس نیست"
-                Text((if (calibrated) "احتمال صعود: " else "برآورد خام جهت: ") + probability,
-                    style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    "نمونه‌های OOS: " + horizon.optInt("oos_samples", 0) +
-                        " · AUC انتخاب: " + horizon.optString("selection_auc", "—") +
-                        " · Brier: " + horizon.optString("selection_brier", "—"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    "مدل سودآوری خرید: " + percentText(horizon.opt("probability_long_profitable")) +
-                        " · سودآوری خروج: " + percentText(horizon.opt("probability_exit_profitable")),
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (horizon.optString("champion_version").isNotBlank()) {
-                    Text("Champion: " + horizon.optString("champion_version"), style = MaterialTheme.typography.labelSmall)
+                Text(if (expanded) "بستن" else "جزئیات", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            if (expanded) {
+                keys.take(6).forEach { code ->
+                    val title = when (code.uppercase()) {
+                        "SHORT" -> "کوتاه‌مدت"
+                        "MEDIUM" -> "میان‌مدت"
+                        "LONG" -> "بلندمدت"
+                        else -> code
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(title, style = MaterialTheme.typography.labelLarge)
+                        Text(humanizeModelError(errors.optString(code)), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+                if (keys.size > 6) Text((keys.size - 6).toString() + " افق دیگر", style = MaterialTheme.typography.labelSmall)
             }
         }
     }
@@ -1533,8 +1598,8 @@ private fun SourceQualitySummary(asset: JSONObject) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val errorText = item.optString("error", "")
                 if (errorText.isNotBlank()) {
-                    Text("منبع مشکل داشت: " + errorText.take(150),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    Text("وضعیت منبع: " + readableDiagnosticError(errorText),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (web.length() > 0) {

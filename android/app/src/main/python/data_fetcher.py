@@ -498,11 +498,8 @@ def fetch_nobitex_stats(src_currency: str = "btc", dst_currency: str = "usdt") -
 def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
     """
     آخرین معاملات انجام‌شده روی نوبیتکس (endpoint عمومی /v2/trades/{symbol}) -
-    بدون نیاز به کلید API. برخلاف OHLCV (که فقط خلاصه‌ی هر کندل است)، این
-    داده تک‌تک معاملات اخیر را می‌دهد و اجازه می‌دهد نسبت حجم خرید به فروش
-    (buy/sell pressure) و تعداد معاملات اخیر مستقیماً محاسبه شود.
-
-    symbol: نماد نوبیتکس مثل 'BTCUSDT', 'BTCIRT'
+    بدون نیاز به کلید API. زمان آخرین معامله از timestamp خود صرافی استخراج
+    می‌شود؛ زمان دریافت پاسخ HTTP به‌عنوان زمان معامله جعل نمی‌شود.
     """
     url = f"https://apiv2.nobitex.ir/v2/trades/{symbol}"
     resp = get_with_retry(url, timeout=15)
@@ -518,11 +515,43 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
     total_volume = buy_volume + sell_volume
     buy_ratio = buy_volume / total_volume if total_volume > 0 else 0.5
 
+    # Nobitex payloads may expose seconds, milliseconds, microseconds or ISO dates.
+    # Normalize each usable exchange timestamp to UTC epoch milliseconds.
+    trade_timestamps_ms = []
+    for trade in trades:
+        raw_time = next(
+            (trade.get(key) for key in ("time", "timestamp", "createdAt", "created_at")
+             if trade.get(key) not in (None, "")),
+            None,
+        )
+        if raw_time is None:
+            continue
+        stamp = pd.NaT
+        try:
+            numeric_time = float(raw_time)
+            if numeric_time > 0:
+                unit = "us" if numeric_time >= 100_000_000_000_000 else (
+                    "ms" if numeric_time >= 100_000_000_000 else "s"
+                )
+                stamp = pd.to_datetime(numeric_time, unit=unit, utc=True, errors="coerce")
+        except (TypeError, ValueError, OverflowError):
+            stamp = pd.to_datetime(raw_time, utc=True, errors="coerce")
+        if pd.notna(stamp):
+            trade_timestamps_ms.append(int(stamp.value // 1_000_000))
+
+    latest_trade_time_ms = max(trade_timestamps_ms) if trade_timestamps_ms else None
+    last_trade_at = (
+        pd.to_datetime(latest_trade_time_ms, unit="ms", utc=True).isoformat()
+        if latest_trade_time_ms is not None else None
+    )
     return {
         "symbol": symbol,
         "trade_count": len(trades),
-        "buy_volume": buy_volume, "sell_volume": sell_volume,
-        "buy_ratio": buy_ratio,  # بالای ۰.۵ یعنی فشار خرید بیشتر بوده در معاملات اخیر
+        "buy_volume": buy_volume,
+        "sell_volume": sell_volume,
+        "buy_ratio": buy_ratio,
+        "last_trade_at": last_trade_at,
+        "latest_trade_time_ms": latest_trade_time_ms,
         "trades": trades,
     }
 

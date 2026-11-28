@@ -219,6 +219,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
                                   price_age_seconds=None, price_timestamp_status=None):
     """Build a transparent provisional research view; never confuse it with trade eligibility."""
     chart_values, news_values, macro_values, evidence_components = [], [], [], []
+    category_raw_weight = {"chart": 0.0, "news": 0.0, "macro": 0.0}
+    category_effective_weight = {"chart": 0.0, "news": 0.0, "macro": 0.0}
     minimum_component_quality = 0.35
     symbol = str(getattr(report, "symbol", "") or "")
     normalized_symbol = symbol.lower()
@@ -257,13 +259,16 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
             "macro" if any(token in normalized_name for token in macro_tokens) else
             "chart"
         )
+        if kind in category_raw_weight and raw_weight > 0:
+            category_raw_weight[kind] += raw_weight
         eligible = (
-            kind != "risk"
+            kind in category_raw_weight
             and raw_weight > 0
             and quality >= minimum_component_quality
             and effective_weight > 0
         )
         if eligible:
+            category_effective_weight[kind] += effective_weight
             target_values = news_values if kind == "news" else macro_values if kind == "macro" else chart_values
             target_values.append((score, effective_weight))
 
@@ -362,13 +367,27 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         if web_total else None
     )
 
-    category_weights = (
-        (chart_score, 0.45),
-        (news_score, 0.25),
-        (macro_score, 0.15),
-        (web_score, 0.15),
-    )
-    available = [(score, weight) for score, weight in category_weights if score is not None]
+    base_category_weights = {"chart": 0.45, "news": 0.25, "macro": 0.15, "web": 0.15}
+    category_scores = {
+        "chart": chart_score, "news": news_score,
+        "macro": macro_score, "web": web_score,
+    }
+    category_coverage = {}
+    for category, base_weight in base_category_weights.items():
+        score = category_scores[category]
+        if category in category_raw_weight:
+            raw = category_raw_weight[category]
+            ratio = min(1.0, category_effective_weight[category] / raw) if raw > 0 else 0.0
+        elif category == "web":
+            ratio = min(1.0, len(web_scores) / 2.0) if web_scores else 0.0
+        else:
+            ratio = 0.0
+        category_coverage[category] = round(base_weight * ratio, 4) if score is not None else 0.0
+    available = [
+        (score, category_coverage[category])
+        for category, score in category_scores.items()
+        if score is not None and category_coverage[category] > 0
+    ]
     coverage = sum(weight for _, weight in available)
     total = sum(weight for _, weight in available)
     combined = sum(score * weight for score, weight in available) / total if total else 0.0
@@ -424,11 +443,12 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "macro_score": None if macro_score is None else round(float(macro_score), 4),
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),
+        "evidence_category_coverage": category_coverage,
         "minimum_directional_coverage": minimum_coverage,
         "minimum_component_quality": minimum_component_quality,
         "data_quality": round(quality, 3),
         "limitations": limitations,
-        "method": "chart 45% · asset-relevant economic news 25% · macro/FX/cross-market 15% · asset-specific web 15%; factors below quality 0.35 excluded; available evidence renormalized; trade eligibility requires >=75% coverage and quality >=0.65",
+        "method": "chart 45% · asset-relevant economic news 25% · macro/FX/cross-market 15% · asset-specific web 15%; component coverage is reduced by missing/low-quality factor inputs; factors below quality 0.35 excluded; available evidence renormalized; trade eligibility requires >=75% coverage and quality >=0.65",
         "evidence_components": evidence_components,
         "web_asset": web_asset if web_matches_asset else None,
         "web_evidence": web_evidence,

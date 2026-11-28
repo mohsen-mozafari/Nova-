@@ -123,16 +123,20 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         weight = max(0.0, float(getattr(factor, "weight", 0.0) or 0.0))
         original = raw_factors.get(name) if isinstance(raw_factors, dict) else None
         factor_meta = getattr(factor, "metadata", {}) or {}
+        included = bool(factor_meta.get("included_in_aggregate", weight > 0.0))
+        aggregate_score = score if included else None
+        contribution = (score * weight / total_weight) if included and total_weight > 0 else None
         factors.append({
             "name": name,
-            "score": _safe_json(score),
+            "score": _safe_json(aggregate_score),
             "weight": _safe_json(weight),
-            "weighted_contribution": _safe_json((score * weight / total_weight) if total_weight > 0 else 0.0),
-            "weighted_contribution_pct": _safe_json(round((score * weight / total_weight) * 100.0, 3) if total_weight > 0 else 0.0),
+            "weighted_contribution": _safe_json(contribution),
+            "weighted_contribution_pct": _safe_json(round(contribution * 100.0, 3) if contribution is not None else None),
             "raw_score": _safe_json(original.get("score")) if isinstance(original, dict) else _safe_json(score),
-            "raw_weight": _safe_json(original.get("weight")) if isinstance(original, dict) else _safe_json(weight),
+            "raw_weight": _safe_json(original.get("weight")) if isinstance(original, dict) else _safe_json(factor_meta.get("raw_weight", weight)),
             "quality": _safe_json(factor_meta.get("quality", 1.0)),
-            "active": bool(weight > 0.0),
+            "active": bool(included and weight > 0.0),
+            "availability": "available" if included and weight > 0 else str(factor_meta.get("status") or factor_meta.get("exclusion_reason") or "disabled"),
             "detail": str(getattr(factor, "detail", "")),
             "metadata": _safe_json(factor_meta),
         })
@@ -152,6 +156,9 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     probability_model = metadata.get("probability_model", {}) or {}
     fitted_probability = bool(probability_model.get("fitted"))
     probability_up = getattr(report, "probability_up", None) if fitted_probability else None
+    factor_aggregate_status = str(metadata.get("factor_aggregate_status") or "AVAILABLE")
+    report_score = getattr(report, "final_score", None) if factor_aggregate_status == "AVAILABLE" else None
+    factor_quality_summary = metadata.get("factor_quality_summary") or {}
     return {
         "symbol": str(getattr(report, "symbol", "نامشخص")),
         "price": _safe_json(price),
@@ -161,7 +168,9 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "price_unit": str((metadata.get("price_quote") or {}).get("unit", "نامشخص")),
         "price_is_live": bool((metadata.get("price_quote") or {}).get("is_live_quote", False)),
         "internal_research_signal": _safe_json(metadata.get("internal_research_signal", {})),
-        "score": _safe_json(getattr(report, "final_score", None)),
+        "score": _safe_json(report_score),
+        "factor_aggregate_status": factor_aggregate_status,
+        "factor_quality_summary": _safe_json(factor_quality_summary),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),
         "probability_up": _safe_json(probability_up),

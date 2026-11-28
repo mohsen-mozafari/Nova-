@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Color
@@ -245,7 +246,7 @@ private fun NovaApp() {
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Surface(shape = RoundedCornerShape(50), color = Color(0xFF153A35)) {
-                                    Text("LIVE DATA", Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    Text("LIVE DATA MODE", Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                         color = Color(0xFF9AF0DE), style = MaterialTheme.typography.labelSmall)
                                 }
                                 Text("پژوهش فقط‌خواندنی", style = MaterialTheme.typography.labelSmall,
@@ -459,7 +460,7 @@ private fun AnalysisPage(
     ToggleRow("دموی مصنوعی (فقط آزمایش)", synthetic, setSynthetic)
     ToggleRow("افزودن تحلیل خبر", useNews, setNews, enabled = !synthetic)
     ToggleRow("افزودن Order Book نوبیتکس", useOrderbook, setOrderbook, enabled = !synthetic)
-    ToggleRow("نظر دوم مستقل Gemini", useAi, setAi, enabled = !synthetic && hasGemini)
+    ToggleRow("نظر دوم مستقل هوش مصنوعی", useAi, setAi, enabled = !synthetic && hasGemini)
     ToggleRow("ثبت تحلیل واقعی در دفتر", record, setRecord, enabled = !synthetic)
     if (synthetic) InfoCard("دادهٔ دمو مصنوعی است؛ در دفتر واقعی ثبت نمی‌شود و نباید مبنای تصمیم مالی باشد.")
     Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("اجرای تحلیل NOVA") }

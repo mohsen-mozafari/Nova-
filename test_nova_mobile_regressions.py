@@ -334,3 +334,28 @@ def test_crypto_history_falls_back_to_keyless_binance_when_nobitex_is_unavailabl
     assert "Nobitex API host unreachable" in source["fallback_reason"]
     assert calls == [("BTC/USDT", "binance", "1d", 180)]
 
+def test_watchlist_gate_failure_has_decision_mode_in_scope(monkeypatch):
+    """Exercise the paper-mode gate-failure branch with synthetic data only."""
+    watchlist = _load_android_module(
+        "_nova_watchlist_decision_mode_scope_test", "watchlist_analysis.py"
+    )
+    monkeypatch.setattr(
+        watchlist,
+        "_full_decision_evidence_gate",
+        lambda **kwargs: {"ok": False, "reasons": ["forced_regression_test"]},
+    )
+
+    reports, _ = watchlist.analyze_watchlist(
+        use_synthetic=True,
+        use_news=False,
+        use_ai=False,
+        record_to_journal=False,
+        strict_required_assets=False,
+    )
+
+    assert len(reports) == 4
+    assert all(
+        report.metadata.get("decision_gate", {}).get("status") == "NO_TRADE"
+        for report, _ in reports
+    )
+

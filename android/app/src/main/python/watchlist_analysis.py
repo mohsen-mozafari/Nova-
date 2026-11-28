@@ -287,6 +287,7 @@ def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbo
     return {"ok": not reasons, "reasons": reasons}
 
 def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fund_symbol="سیلور",record_to_journal=True,horizon_days=None,notify_telegram=False,use_orderbook=False,strict_required_assets=True):
+    from runtime_config import DECISION_MODE
     if horizon_days is None:
         from runtime_config import MEDIUM_HORIZON_DAYS
         horizon_days = MEDIUM_HORIZON_DAYS

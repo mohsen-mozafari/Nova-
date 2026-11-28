@@ -94,9 +94,10 @@ CRYPTO_RSS_FEEDS = {
     "Kitco News": "https://www.kitco.com/news/rss/kitconewsfeedextended.xml",
 }
 IRAN_NEWS_PUBLISHERS = {
-    "IRNA": "irna.ir",
-    "ISNA": "isna.ir",
-    "Tasnim": "tasnimnews.com",
+    # Direct, public publisher feeds. These are not Google News site-searches.
+    "IRNA": "https://www.irna.ir/rss",
+    "ISNA": "https://www.isna.ir/rss",
+    "Tasnim": "https://www.tasnimnews.ir/fa/rss/feed/0/0/8/1/TopStories",
 }
 FOREIGN_NEWS_PUBLISHERS = {
     "CoinDesk": "coindesk.com",
@@ -608,37 +609,123 @@ def _empty_news_frame(provider_status):
     return frame
 
 
-def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
-    """خواندن خبرهای بازار ایران از IRNA، ISNA و Tasnim؛ بدون API key."""
-    _assert_live_news_allowed(as_of=as_of, source_name="Iran publisher RSS")
-    terms = {
-        "gold": "طلا سکه صندوق طلا عیار دلار تورم",
-        "silver": "نقره سیلور صندوق نقره",
-        "crypto": "بیت کوین اتریوم رمزارز نوبیتکس",
-        "btc": "بیت کوین BTC نوبیتکس",
-        "eth": "اتریوم ETH نوبیتکس",
-        "all": "طلا نقره بیت کوین اتریوم بورس دلار تتر",
-    }.get(str(asset or "all").lower(), str(asset))
+def _xml_local_name(tag: str) -> str:
+    return str(tag or "").rsplit("}", 1)[-1].rsplit(":", 1)[-1].lower()
+
+
+def _feed_item_value(item, names: set[str]) -> str:
+    for child in item.iter():
+        if _xml_local_name(child.tag) in names:
+            value = " ".join("".join(child.itertext()).split()).strip()
+            if value:
+                return value
+            if child.attrib.get("href"):
+                return str(child.attrib["href"]).strip()
+    return ""
+
+
+def _fetch_iran_publisher_feed(publisher: str, feed_url: str, limit: int) -> pd.DataFrame:
+    columns = ["title", "description", "published_at", "available_at", "ingested_at", "source", "publisher_group", "url"]
+    try:
+        response = get_with_retry(
+            feed_url,
+            timeout=18,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 13) NOVA/15.10 news-reader",
+                "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+            },
+        )
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+        entries = [node for node in root.iter() if _xml_local_name(node.tag) in {"item", "entry"}]
+        ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
+        rows = []
+        for item in entries[:max(1, int(limit))]:
+            title = _feed_item_value(item, {"title"})
+            if not title:
+                continue
+            rows.append({
+                "title": title[:400],
+                "description": _feed_item_value(item, {"description", "summary", "encoded", "content"})[:2400],
+                "published_at": _feed_item_value(item, {"pubdate", "published", "updated", "date"}),
+                "available_at": ingested_at,
+                "ingested_at": ingested_at,
+                "source": publisher,
+                "publisher_group": publisher,
+                "url": _feed_item_value(item, {"link", "guid"}),
+            })
+        frame = pd.DataFrame(rows, columns=columns)
+        frame.attrs["provider_status"] = [{
+            "publisher": publisher,
+            "status": "connected" if rows else "empty",
+            "count": len(rows),
+            "error": None if rows else "RSS پاسخ داد اما خبر قابل‌خواندن نداشت.",
+            "feed_url": feed_url,
+        }]
+        return frame
+    except Exception as exc:
+        frame = pd.DataFrame(columns=columns)
+        frame.attrs["provider_status"] = [{
+            "publisher": publisher,
+            "status": "failed",
+            "count": 0,
+            "error": f"{type(exc).__name__}: {exc}"[:280],
+            "feed_url": feed_url,
+        }]
+        return frame
+
+
+def fetch_iran_publisher_news(limit=40) -> pd.DataFrame:
+    """Read current headlines directly from IRNA, ISNA and Tasnim public RSS feeds."""
+    _assert_live_news_allowed(source_name="Iran direct publisher RSS")
+    limit = max(3, min(120, int(limit)))
+    per_source = max(12, min(60, (limit + 2) // 3 * 2))
     frames = []
     statuses = []
-    per_source = max(8, int(limit) // max(1, len(IRAN_NEWS_PUBLISHERS)))
-    for name, domain in IRAN_NEWS_PUBLISHERS.items():
-        frame = _google_news_rss(
-            f"({terms}) site:{domain}", "fa", "IR", per_source, as_of=as_of, publisher=name
-        )
+    for publisher, feed_url in IRAN_NEWS_PUBLISHERS.items():
+        frame = _fetch_iran_publisher_feed(publisher, feed_url, per_source)
         statuses.extend(frame.attrs.get("provider_status") or [])
         if not frame.empty:
-            frame["publisher_group"] = name
             frames.append(frame)
     if not frames:
-        return _empty_news_frame(statuses)
-    combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
-    combined = combined.head(int(limit)).reset_index(drop=True)
-    combined.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
-    combined.attrs["provider_status"] = statuses
-    return combined
+        result = pd.DataFrame(columns=[
+            "title", "description", "published_at", "available_at",
+            "source", "publisher_group", "url",
+        ])
+    else:
+        result = pd.concat(frames, ignore_index=True, sort=False)
+        result["_published"] = pd.to_datetime(result["published_at"], utc=True, errors="coerce")
+        result = result.sort_values("_published", ascending=False, na_position="last", kind="stable")
+        result = result.drop(columns=["_published"]).head(limit).reset_index(drop=True)
+    result.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
+    result.attrs["provider_status"] = statuses
+    return result
 
 
+def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
+    """Market-relevant Iranian news from direct publisher feeds, no API keys."""
+    _assert_live_news_allowed(as_of=as_of, source_name="Iran direct publisher RSS")
+    terms = {
+        "gold": ["طلا", "سکه", "عیار", "دلار", "ارز", "تورم", "صندوق طلا", "بازار سرمایه"],
+        "silver": ["نقره", "سیلور", "صندوق نقره", "فلزات گرانبها", "طلا"],
+        "crypto": ["بیت کوین", "بیت‌کوین", "اتریوم", "رمزارز", "ارز دیجیتال", "تتر", "نوبیتکس"],
+        "btc": ["بیت کوین", "بیت‌کوین", "BTC", "رمزارز", "تتر", "نوبیتکس"],
+        "eth": ["اتریوم", "ETH", "رمزارز", "تتر", "نوبیتکس"],
+        "all": ["طلا", "سکه", "نقره", "سیلور", "دلار", "ارز", "تورم", "بورس", "بیت کوین", "بیت‌کوین", "اتریوم", "رمزارز", "تتر", "نوبیتکس"],
+    }.get(str(asset or "all").lower(), [str(asset)])
+    base = fetch_iran_publisher_news(limit=60)
+    statuses = list(base.attrs.get("provider_status") or [])
+    if base.empty:
+        return base
+    pattern = "|".join(re.escape(term) for term in terms if term)
+    text = (base["title"].fillna("") + " " + base["description"].fillna(""))
+    relevant = base.loc[text.str.contains(pattern, case=False, regex=True, na=False)].copy()
+    if relevant.empty:
+        relevant = base.iloc[0:0].copy()
+    relevant = relevant.head(int(limit)).reset_index(drop=True)
+    relevant.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
+    relevant.attrs["provider_status"] = statuses
+    return relevant
 def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     """News coverage across CoinDesk, Mining.com and Kitco News, no API key."""
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")

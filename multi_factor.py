@@ -360,7 +360,7 @@ def inverse_momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "
     """
     base = momentum_factor(df, lookback, label)
     return FactorResult(
-        label, -base.score, weight=base.weight,
+        label, -base.score, weight=(1.0 if base.weight > 0.0 else 0.0),
         detail=f"{base.detail} (رابطه معکوس با طلا/نقره اعمال شد)",
         metadata=dict(getattr(base, "metadata", {}) or {}),
     )

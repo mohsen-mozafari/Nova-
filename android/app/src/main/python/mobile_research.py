@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
 import requests
@@ -189,33 +190,52 @@ def _balanced_news_records(frames, limit: int, pd, news_analyzer):
     return records, counts
 
 
-def _enrich_missing_article_images(records, *, max_lookup: int = 8) -> None:
-    """Best-effort Open Graph image lookup for RSS items without publisher thumbnails."""
-    candidates = [row for row in records if not row.get("image_url") and str(row.get("url", "")).startswith("https://")]
-    for item in candidates[:max(0, int(max_lookup))]:
-        try:
-            response = requests.get(
-                item["url"], timeout=4,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; NOVA-News/1.0)"},
-                allow_redirects=True,
-            )
-            response.raise_for_status()
-            html = response.text[:500_000]
-            patterns = (
-                r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
-                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
-            )
-            for pattern in patterns:
-                match = re.search(pattern, html, re.IGNORECASE)
-                if match:
-                    url = match.group(1).strip()
-                    if url.startswith("//"):
-                        url = "https:" + url
-                    if url.startswith(("https://", "http://")):
-                        item["image_url"] = url
-                        break
-        except Exception:
-            continue
+def _fetch_open_graph_image(article_url: str) -> str:
+    """Return one publisher's Open Graph image URL, or an empty string."""
+    try:
+        response = requests.get(
+            article_url, timeout=4,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; NOVA-News/1.0)"},
+            allow_redirects=True,
+        )
+        response.raise_for_status()
+        html = response.text[:500_000]
+        patterns = (
+            r'<meta[^>]+(?:property|name)=["\\'](?:og:image|twitter:image)["\\'][^>]+content=["\\']([^"\\']+)["\\']',
+            r'<meta[^>]+content=["\\']([^"\\']+)["\\'][^>]+(?:property|name)=["\\'](?:og:image|twitter:image)["\\']',
+        )
+        for pattern in patterns:
+            match = re.search(pattern, html, re.IGNORECASE)
+            if match:
+                image_url = match.group(1).strip()
+                if image_url.startswith("//"):
+                    image_url = "https:" + image_url
+                parsed = urlparse(image_url)
+                if parsed.scheme in {"http", "https"} and parsed.netloc:
+                    return image_url
+    except Exception:
+        pass
+    return ""
+
+
+def _enrich_missing_article_images(records, *, max_lookup: int = 12) -> None:
+    """Fill missing RSS thumbnails concurrently, with a strict bounded workload."""
+    candidates = [
+        row for row in records
+        if not row.get("image_url") and str(row.get("url", "")).startswith("https://")
+    ][:max(0, int(max_lookup))]
+    if not candidates:
+        return
+
+    # Six concurrent lookups cap worst-case latency while avoiding a thread per article.
+    with ThreadPoolExecutor(max_workers=min(6, len(candidates))) as executor:
+        image_urls = list(executor.map(
+            _fetch_open_graph_image,
+            (str(item["url"]) for item in candidates),
+        ))
+    for item, image_url in zip(candidates, image_urls):
+        if image_url:
+            item["image_url"] = image_url
 
 
 def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
@@ -247,7 +267,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
             errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
     records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer)
-    _enrich_missing_article_images(records, max_lookup=min(8, limit))
+    _enrich_missing_article_images(records, max_lookup=min(12, limit))
     expected_iran = ["IRNA", "ISNA", "Tasnim"]
     expected_global = ["CoinDesk", "Mining.com", "Kitco News"]
     iran_present = sum(1 for name in expected_iran if source_counts.get(name, 0) > 0)

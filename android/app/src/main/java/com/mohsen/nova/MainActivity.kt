@@ -1572,8 +1572,8 @@ private fun FactorDetailCard(factor: JSONObject) {
             Text(factor.optString("detail", "توضیحی ثبت نشده است."), style = MaterialTheme.typography.bodySmall)
             Text(
                 "امتیاز: " + (if (unavailableLabel != null) "محاسبه نشده" else String.format(java.util.Locale.US, "%.3f", score)) +
-                    " · وزن: " + factor.optString("weight", "0") +
-                    " · سهم از امتیاز نهایی: " + factor.optString("weighted_contribution_pct", "0") + "%",
+                    " · وزن مؤثر: " + (if (unavailableLabel != null) "۰ · حذف‌شده" else factor.optString("weight", "—")) +
+                    " · سهم از امتیاز: " + (if (unavailableLabel != null) "—" else factor.optString("weighted_contribution_pct", "—") + "%"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v*"
+    branches:
+      - "release/*"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -28,6 +30,8 @@ jobs:
         run: |
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
             TAG="$INPUT_TAG"
+          elif [[ "$GITHUB_REF_NAME" == release/* ]]; then
+            TAG="${GITHUB_REF_NAME#release/}"
           else
             TAG="$GITHUB_REF_NAME"
           fi
@@ -118,5 +122,6 @@ jobs:
             gh release create "$NOVA_RELEASE_TAG" \
               --title "NOVA Android $NOVA_RELEASE_TAG" \
               --generate-notes \
+              --target "$GITHUB_SHA" \
               android/app/build/outputs/apk/release/app-release.apk
           fi

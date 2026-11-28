@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,30 @@ from android_bridge import initialize, analysis_json  # noqa: E402
 
 
 def main() -> int:
+    # Probe the exact Android silver adapter separately so the provider wrapper
+    # cannot hide the underlying exception behind its generic user-facing error.
+    try:
+        import data_fetcher
+        import commodity_provider
+        import nova_tse_adapter
+        print(json.dumps({
+            "stage": "module_resolution",
+            "data_fetcher": data_fetcher.__file__,
+            "commodity_provider": commodity_provider.__file__,
+            "tsetmc_adapter": nova_tse_adapter.__file__,
+        }, ensure_ascii=False))
+        silver_frame = commodity_provider.fetch_silver("سیلور")
+        print(json.dumps({
+            "stage": "silver_provider_probe",
+            "ok": True,
+            "rows": len(silver_frame),
+            "columns": list(silver_frame.columns),
+            "last_date": str(silver_frame["date"].iloc[-1]),
+            "last_close": float(silver_frame["close"].iloc[-1]),
+        }, ensure_ascii=False))
+    except Exception:
+        print("SILVER_PROVIDER_TRACEBACK\\n" + traceback.format_exc())
+
     initialized = json.loads(initialize(
         str(state_dir),
         gemini_api_key="",

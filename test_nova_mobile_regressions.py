@@ -1,0 +1,154 @@
+"""Regression tests for NOVA mobile data visibility and provider independence."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+PYTHON_DIR = Path(__file__).parent / "android" / "app" / "src" / "main" / "python"
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+
+
+def test_nobitex_history_chunking_respects_provider_bar_limit():
+    from data_fetcher import _nobitex_chunk_days
+
+    # 20 days at 60-minute resolution is 480 bars, below Nobitex's 500-bar cap.
+    assert _nobitex_chunk_days("60", 180) == 20
+    # A 180-day daily request fits in one bounded request.
+    assert _nobitex_chunk_days("D", 180) == 180
+
+
+def _news_frame(publisher: str, prefix: str) -> pd.DataFrame:
+    return pd.DataFrame([{
+        "title": f"{prefix} market update",
+        "description": f"Evidence from {publisher}",
+        "published_at": "2026-11-28T10:00:00Z",
+        "available_at": "2026-11-28T10:05:00Z",
+        "source": publisher,
+        "publisher_group": publisher,
+        "url": f"https://{publisher.lower().replace(' ', '')}.example/news",
+    }])
+
+
+def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monkeypatch):
+    import news_analyzer
+    from mobile_research import news_snapshot
+
+    iran = pd.concat([
+        _news_frame("IRNA", "Iran"),
+        _news_frame("ISNA", "Iran"),
+        _news_frame("Tasnim", "Iran"),
+    ], ignore_index=True)
+    global_news = pd.concat([
+        _news_frame("CoinDesk", "Global"),
+        _news_frame("Mining.com", "Global"),
+        _news_frame("Kitco News", "Global"),
+    ], ignore_index=True)
+
+    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: global_news.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_free_crypto_news", lambda *a, **k: pd.DataFrame())
+
+    result = news_snapshot("all", 40)
+
+    expected = {"IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News"}
+    assert expected.issubset(set(result["source_counts"]))
+    assert expected.issubset({item["source"] for item in result["articles"]})
+    assert result["iranian_sources_present"] == 3
+    assert result["international_sources_present"] == 3
+
+
+def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):
+    import data_fetcher
+    from mobile_research import market_sources_snapshot
+
+    def fake_nobitex(src_currency, dst_currency):
+        return {
+            "pair": f"{src_currency}-{dst_currency}",
+            "latest_price": 100_000_000 if dst_currency == "rls" else 100.0,
+            "day_change_pct": 2.5,
+            "day_low": 95.0,
+            "day_high": 105.0,
+        }
+
+    def fake_tse(symbol):
+        price = 125_000 if symbol == "عیار" else 250_000
+        return pd.DataFrame([{
+            "date": pd.Timestamp("2026-11-28"),
+            "close": price,
+            "volume": 1000,
+        }])
+
+    monkeypatch.setattr(data_fetcher, "fetch_nobitex_stats", fake_nobitex)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tse)
+
+    result = market_sources_snapshot()
+
+    assert result["api_key_required"] is False
+    providers = {item["id"]: item for item in result["providers"]}
+    assert providers["nobitex"]["status"] == "connected"
+    assert providers["tsetmc"]["status"] == "connected"
+    assert len(result["quotes"]) == 6
+    assert all(item["price"] is not None for item in result["quotes"])
+
+
+def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
+    import data_fetcher
+    from mobile_research import market_sources_snapshot
+
+    def fail_nobitex(*args, **kwargs):
+        raise RuntimeError("Nobitex test outage")
+
+    def fake_tse(symbol):
+        return pd.DataFrame([{
+            "date": pd.Timestamp("2026-11-28"),
+            "close": 123.0,
+            "volume": 1,
+        }])
+
+    monkeypatch.setattr(data_fetcher, "fetch_nobitex_stats", fail_nobitex)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tse)
+
+    result = market_sources_snapshot()
+    providers = {item["id"]: item for item in result["providers"]}
+
+    assert providers["nobitex"]["status"] == "failed"
+    assert "Nobitex test outage" in " ".join(providers["nobitex"]["errors"])
+    assert providers["tsetmc"]["status"] == "connected"
+    assert result["quotes"]
+
+
+def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypatch):
+    import nova_services
+    import watchlist_analysis
+
+    monkeypatch.setattr(
+        watchlist_analysis,
+        "analyze_watchlist",
+        lambda **kwargs: ([], {
+            "_diagnostics": {
+                "provider_errors": [{"provider": "Nobitex", "error": "history timeout"}],
+                "macro_errors": [{"provider": "DXY", "error": "unavailable"}],
+            }
+        }),
+    )
+    monkeypatch.setattr(
+        watchlist_analysis,
+        "validate_required_assets",
+        lambda reports: {"ok": False, "missing": ["عیار", "سیلور", "BTC", "ETH"], "count": 0, "symbols": []},
+    )
+
+    result = nova_services.run_watchlist_analysis(
+        synthetic=False,
+        use_news=False,
+        use_ai=False,
+        use_orderbook=False,
+        record_to_journal=False,
+    )
+
+    assert result["asset_count"] == 0
+    assert result["diagnostics"]["provider_errors"][0]["error"] == "history timeout"
+    assert result["diagnostics"]["macro_errors"][0]["provider"] == "DXY"

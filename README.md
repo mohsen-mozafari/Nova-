@@ -1,4 +1,4 @@
-# NOVA V15.5.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
+# NOVA V15.6.0 — Research-Grade Trading Architecture + Desktop GUI Patch 1
 
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)
@@ -11,7 +11,7 @@ NOVA علاوه بر ابزارهای CLI، دارای داشبورد محلی �
 
 ## اجرای نسخه اندروید (On-device APK)
 
-برای نسخه‌ای که هستهٔ Python را داخل خود APK و روی گوشی اجرا می‌کند، پوشهٔ `android/` و گردش‌کار `.github/workflows/android-apk.yml` را ببین. این نسخه به سرور NOVA نیاز ندارد؛ قیمت/خبر زنده و Gemini در صورت فعال‌شدن، مستقیماً از APIهای بیرونی و از اینترنت گوشی دریافت می‌شوند. گزارش تبدیل در `NOVA_ANDROID_PORT_REPORT.md` است.
+برای نسخه‌ای که هستهٔ Python را داخل خود APK و روی گوشی اجرا می‌کند، پوشهٔ `android/` و گردش‌کار `.github/workflows/bootstrap-android.yml` را ببین. این نسخه به سرور NOVA نیاز ندارد؛ قیمت و خبر عمومی، پژوهش Firecrawl و سرویس‌های دوم هوش مصنوعی در صورت فعال‌شدن، مستقیماً از APIهای بیرونی و از اینترنت گوشی دریافت می‌شوند. گزارش تبدیل در `NOVA_ANDROID_PORT_REPORT.md` است.
 
 ## هدف
 V13 پروژه را از یک pipeline ترکیبی به یک معماری تفکیک‌شده‌ی research → deployment → live inference تبدیل می‌کند.
@@ -69,3 +69,13 @@ Free tier در Gemini به معنی رایگان/نامحدود بودن product
 - Horizon weighting and champion promotion use development walk-forward metrics only; the locked final test is report-only.
 - Sharpe/PSR diagnostics support frequency-aware annualization and the old DSR label is now an explicit approximate DSR diagnostic.
 - A hash-addressed research experiment ledger records dataset/code/config/candidate provenance for explicit training runs.
+
+
+## Android 15.6.0
+- Dashboard redesigned around four instruments: عیار، سیلور، BTC and ETH.
+- Added public keyless publisher-scoped news coverage from three Iranian and three international sources.
+- Added AI failover: Gemini → xAI/Grok → Cloudflare Workers AI → OpenRouter.
+- Added Firecrawl web search and page extraction (requires the user's Firecrawl key).
+- Replaced raw JSON output panels with Persian-labelled readable summaries.
+- Public Nobitex and TSETMC market data does not require private API credentials.
+- Stable signed releases use the protected GitHub Secrets documented in `android/README.md`.

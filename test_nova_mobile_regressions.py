@@ -898,8 +898,10 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
 
     signal = watchlist._build_internal_research_signal(
         report,
-        {"results": [
-            {"title": "Market rally and bullish momentum", "description": "positive breakout", "published_at": "2026-11-28T12:00:00Z"},
+        {"asset": "BTC", "results": [
+            {"title": "Market rally and bullish momentum", "description": "positive breakout",
+             "url": "https://research.example/btc", "source": "Research Desk",
+             "published_at": "2026-11-28T12:00:00Z"},
         ]},
         data_quality=0.95,
         price_age_seconds=60,

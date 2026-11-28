@@ -247,7 +247,7 @@ private fun NovaApp() {
                             }
                             Column(Modifier.weight(1f)) {
                                 Text("NOVA", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
-                                Text("15.7.0 · MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("15.8.0 · MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Surface(shape = RoundedCornerShape(50), color = Color(0xFF153A35)) {

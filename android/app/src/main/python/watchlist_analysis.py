@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -219,12 +219,20 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         score = max(-1.0, min(1.0, float(getattr(factor, "score", 0.0) or 0.0)))
         is_news = any(token in normalized_name for token in ("خبر", "اخبار", "news"))
         (news_values if is_news else chart_values).append((score, effective_weight))
+        report_meta = getattr(report, "metadata", {}) or {}
+        source_map = report_meta.get("data_sources") or {}
+        crypto_source = report_meta.get("data_source") or {}
+        if is_news:
+            default_provider = "ماژول تحلیل خبر · فیدهای RSS"
+        elif "BTC" in str(getattr(report, "symbol", "")).upper() or "ETH" in str(getattr(report, "symbol", "")).upper():
+            default_provider = str(crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
+        else:
+            default_provider = str(source_map.get("fund") or "منبع تاریخچهٔ دارایی")
         evidence_components.append({
             "name": name, "kind": "news" if is_news else "chart",
             "score": round(score, 4), "raw_weight": round(raw_weight, 4),
             "quality": round(quality, 4), "effective_weight": round(effective_weight, 4),
-            "provider": str(meta.get("provider") or meta.get("source") or (
-                "ماژول تحلیل خبر" if is_news else "موتور داخلی · دادهٔ تاریخی بازار")),
+            "provider": str(meta.get("provider") or meta.get("source") or default_provider),
             "source": str(meta.get("source") or meta.get("data_source") or ""),
             "detail": str(getattr(factor, "detail", "") or "")[:500],
         })

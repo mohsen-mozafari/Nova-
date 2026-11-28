@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   bootstrap-and-build:
@@ -178,11 +179,41 @@ jobs:
         working-directory: android
         run: gradle --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Verify debug APK signature and package metadata
+      - name: Download the exact v15.6 APK that was previously installed
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: NOVA-Android-debug-APK
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 46086266319
+          path: previous-installed-debug
+
+      - name: Compare installed APK package and signing certificate
+        shell: bash
         run: |
-          APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova.debug' versionCode='157' versionName='15.7.0-debug'"
+          NEW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          OLD_APK="$(find previous-installed-debug -name '*.apk' -print -quit 2>/dev/null || true)"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$NEW_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | grep -E "package: name='com.mohsen.nova.debug' versionCode='157' versionName='15.7.0-debug'"
+          if [ -n "$OLD_APK" ]; then
+            OLD_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OLD_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+            NEW_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
+            OLD_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$OLD_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+            NEW_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$NEW_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
+            echo "Previously installed package: $OLD_PACKAGE"
+            echo "New package: $NEW_PACKAGE"
+            echo "Previously installed signer: $OLD_CERT"
+            echo "New signer: $NEW_CERT"
+            if [ "$OLD_PACKAGE" = "$NEW_PACKAGE" ] && [ -n "$OLD_CERT" ] && [ "$OLD_CERT" = "$NEW_CERT" ]; then
+              echo "UPDATE_COMPATIBLE=true"
+            else
+              echo "::warning::The new Debug APK cannot update the previously installed Debug APK in place; uninstall/reinstall or use a stable signed Release."
+              echo "UPDATE_COMPATIBLE=false"
+            fi
+          else
+            echo "::warning::Previous APK artifact unavailable; signature continuity could not be compared."
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

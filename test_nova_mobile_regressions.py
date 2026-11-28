@@ -488,6 +488,10 @@ def test_latest_crypto_quote_uses_live_nobitex_stats_not_last_historical_candle(
             "day_change_pct": -2.34,
         },
     )
+    monkeypatch.setattr(
+        watchlist, "fetch_nobitex_trades",
+        lambda symbol: {"last_trade_at": pd.Timestamp.now(tz="UTC").isoformat()},
+    )
 
     price, quote = watchlist._latest_crypto_quote(
         "BTC",

@@ -371,41 +371,6 @@ private fun NovaApp() {
 
 
 @Composable
-private fun NovaAmbientBackdrop() {
-    Canvas(Modifier.fillMaxSize()) {
-        val width = size.width
-        val height = size.height
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x4058D9F4), Color(0x1458D9F4), Color.Transparent),
-                center = Offset(width * 0.86f, height * 0.08f),
-                radius = size.minDimension * 0.72f
-            ),
-            radius = size.minDimension * 0.72f,
-            center = Offset(width * 0.86f, height * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x302D68D7), Color(0x102D68D7), Color.Transparent),
-                center = Offset(width * 0.08f, height * 0.56f),
-                radius = size.minDimension * 0.62f
-            ),
-            radius = size.minDimension * 0.62f,
-            center = Offset(width * 0.08f, height * 0.56f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x18A98CFF), Color.Transparent),
-                center = Offset(width * 0.75f, height * 0.82f),
-                radius = size.minDimension * 0.54f
-            ),
-            radius = size.minDimension * 0.54f,
-            center = Offset(width * 0.75f, height * 0.82f)
-        )
-    }
-}
-
-@Composable
 private fun NovaTopBar(
     page: NovaPage,
     primaryPages: List<NovaPage>,
@@ -752,11 +717,11 @@ private fun FeatureShortcut(
         ) {
             Surface(
                 shape = RoundedCornerShape(15.dp),
-                color = Color(0x263FCAE9),
-                border = BorderStroke(1.dp, Color(0x4D8BE7FF))
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Text(glyph, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                    color = MaterialTheme.colorScheme.primary, fontSize = 21.sp)
+                    color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
             }
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1702,14 +1667,13 @@ private fun FriendlyJsonPanel(title: String, raw: String) {
     }
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC192B43)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)))
-                .padding(15.dp),
+                .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)

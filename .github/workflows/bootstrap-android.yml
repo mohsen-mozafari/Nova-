@@ -229,7 +229,7 @@ jobs:
           EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
           EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
           EXPECTED_VERSION_SUFFIX="$(awk -F= '/^[[:space:]]*versionNameSuffix[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
-          EXPECTED_VERSION_NAME="\${EXPECTED_VERSION_NAME}\${EXPECTED_VERSION_SUFFIX}"
+          EXPECTED_VERSION_NAME="$EXPECTED_VERSION_NAME$EXPECTED_VERSION_SUFFIX"
           if [ -z "$EXPECTED_VERSION_CODE" ] || [ -z "$EXPECTED_VERSION_NAME" ]; then
             echo "::error::Could not derive the expected Android version from android/app/build.gradle.kts"
             exit 1

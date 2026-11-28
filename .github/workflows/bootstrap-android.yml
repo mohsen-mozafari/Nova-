@@ -10,6 +10,7 @@ on:
       - "android/**"
       - "test_android_ml_compat.py"
       - "test_nova_engine_upgrades.py"
+      - "test_smoke.py"
       - "multi_factor.py"
       - "decision_engine.py"
       - "market_quality.py"
@@ -224,7 +225,7 @@ jobs:
           NEW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           OLD_APK="$(find previous-installed-debug -name '*.apk' -print -quit 2>/dev/null || true)"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$NEW_APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | grep -E "package: name='com.mohsen.nova.debug' versionCode='157' versionName='15.7.0-debug'"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | grep -E "package: name='com.mohsen.nova.debug' versionCode='158' versionName='15.8.0-debug'"
           if [ -n "$OLD_APK" ]; then
             OLD_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OLD_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
             NEW_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"

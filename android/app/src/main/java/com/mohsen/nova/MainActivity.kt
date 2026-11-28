@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +71,7 @@ private fun NovaApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var page by remember { mutableStateOf(NovaPage.HOME) }
+    var showMorePages by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var statusJson by remember { mutableStateOf("{}") }
@@ -100,16 +103,16 @@ private fun NovaApp() {
     var webQuery by remember { mutableStateOf("تحلیل بازار طلا نقره بیت کوین اتریوم") }
 
     var synthetic by remember { mutableStateOf(false) }
-    var useNews by remember { mutableStateOf(false) }
-    var useAi by remember { mutableStateOf(false) }
-    var useOrderbook by remember { mutableStateOf(false) }
+    var useNews by remember { mutableStateOf(true) }
+    var useAi by remember { mutableStateOf(true) }
+    var useOrderbook by remember { mutableStateOf(true) }
     var record by remember { mutableStateOf(true) }
 
     var btSymbol by remember { mutableStateOf("BTC/USDT") }
     var btStrategy by remember { mutableStateOf("trend_follow_rsi") }
     var btBalance by remember { mutableStateOf("10000") }
     var btRisk by remember { mutableStateOf("1.0") }
-    var btSynthetic by remember { mutableStateOf(true) }
+    var btSynthetic by remember { mutableStateOf(false) }
 
     var manualId by remember { mutableStateOf("") }
     var manualType by remember { mutableStateOf("price") }
@@ -196,41 +199,107 @@ private fun NovaApp() {
         }) { statusJson = it }
     }
 
+    val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.HEALTH)
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        MaterialTheme(colorScheme = lightColorScheme(
-            primary = Color(0xFF4359C7),
-            onPrimary = Color.White,
-            secondary = Color(0xFF087F8C),
-            tertiary = Color(0xFF8064C8),
-            background = Color(0xFFF3F5FA),
-            surface = Color(0xFFFFFFFF),
-            surfaceVariant = Color(0xFFE8ECF5),
-            error = Color(0xFFB3261E)
+        MaterialTheme(colorScheme = darkColorScheme(
+            primary = Color(0xFF6DE2CC),
+            onPrimary = Color(0xFF06211C),
+            primaryContainer = Color(0xFF173A37),
+            onPrimaryContainer = Color(0xFFC2FFF4),
+            secondary = Color(0xFF9CB4FF),
+            onSecondary = Color(0xFF101C38),
+            tertiary = Color(0xFFFFC979),
+            background = Color(0xFF09111B),
+            onBackground = Color(0xFFEAF0F7),
+            surface = Color(0xFF111C29),
+            onSurface = Color(0xFFEAF0F7),
+            surfaceVariant = Color(0xFF1B2A39),
+            onSurfaceVariant = Color(0xFFB4C3D4),
+            outline = Color(0xFF33485C),
+            error = Color(0xFFFF8893),
+            errorContainer = Color(0xFF44232C),
+            onErrorContainer = Color(0xFFFFE1E4)
         )) {
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
-                    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+                    Column(Modifier.fillMaxWidth().statusBarsPadding().background(MaterialTheme.colorScheme.surface)) {
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column {
-                                Text("NOVA", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
-                                Text("15.6.0 · پژوهش محلی روی گوشی", style = MaterialTheme.typography.labelSmall)
+                            Surface(
+                                modifier = Modifier.size(46.dp),
+                                shape = RoundedCornerShape(15.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("N", color = MaterialTheme.colorScheme.primary, fontSize = 27.sp)
+                                }
                             }
-                            AssistChip(onClick = { page = NovaPage.HEALTH }, label = { Text("حالت پژوهشی · بدون سفارش واقعی") })
+                            Column(Modifier.weight(1f)) {
+                                Text("NOVA", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+                                Text("15.7.0 · MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Surface(shape = RoundedCornerShape(50), color = Color(0xFF153A35)) {
+                                    Text("LIVE DATA", Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        color = Color(0xFF9AF0DE), style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text("پژوهش فقط‌خواندنی", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                        ScrollableTabRow(selectedTabIndex = NovaPage.values().indexOf(page)) {
-                            NovaPage.values().forEach { item ->
-                                Tab(selected = page == item, onClick = { page = item }, text = { Text(item.label) })
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, bottom = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (page in primaryPages) "میزکار" else page.label,
+                                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Spacer(Modifier.weight(1f))
+                            Box {
+                                TextButton(onClick = { showMorePages = true }) { Text("بخش‌ها  ▾") }
+                                DropdownMenu(expanded = showMorePages, onDismissRequest = { showMorePages = false }) {
+                                    NovaPage.values().filter { it !in primaryPages }.forEach { target ->
+                                        DropdownMenuItem(text = { Text(target.label) },
+                                            onClick = { page = target; showMorePages = false })
+                                    }
+                                }
                             }
+                        }
+                    }
+                },
+                bottomBar = {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 8.dp) {
+                        primaryPages.forEach { item ->
+                            NavigationBarItem(
+                                selected = page == item,
+                                onClick = { page = item },
+                                icon = {
+                                    Text(when (item) {
+                                        NovaPage.HOME -> "⌂"
+                                        NovaPage.ANALYSIS -> "◈"
+                                        NovaPage.NEWS -> "▤"
+                                        else -> "⚙"
+                                    }, fontSize = 19.sp)
+                                },
+                                label = { Text(item.label, fontSize = 11.sp) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            )
                         }
                     }
                 }
             ) { inner ->
                 Column(
-                    Modifier.fillMaxSize().padding(inner).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+                    Modifier.fillMaxSize().padding(inner).background(MaterialTheme.colorScheme.background).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -406,8 +475,10 @@ private fun AnalysisResults(raw: String) {
     Text("گزارش تحلیل · ${payload.optInt("asset_count", assets.length())} از ۴ دارایی", style = MaterialTheme.typography.titleMedium)
     if (payload.optBoolean("is_synthetic")) {
         InfoCard(payload.optString("note", "دادهٔ مصنوعی؛ صرفاً برای آزمایش."))
-    } else if (assets.length() < 4) {
-        InfoCard("هشدار: Watchlist ناقص است. خروجی ناقص پیشنهاد نهایی محسوب نمی‌شود.")
+    } else if (!payload.optBoolean("complete_watchlist", assets.length() == 4)) {
+        val missing = payload.optJSONArray("missing_assets") ?: JSONArray()
+        val missingText = (0 until missing.length()).joinToString("، ") { missing.optString(it) }
+        InfoCard("تحلیل کامل نیست؛ دارایی‌های ناموجود: " + (missingText.ifBlank { "نامشخص" }) + ". هیچ جمع‌بندی چهار‌دارایی صادر نمی‌شود.")
     }
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
@@ -447,11 +518,68 @@ private fun AnalysisResults(raw: String) {
                         if (factor.optString("detail").isNotBlank()) Text(factor.optString("detail"), style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                JsonPanel("شواهد، منبع و فراداده", asset.toString())
+                SourceQualitySummary(asset)
             }
         }
     }
     if (payload.optBoolean("recorded")) InfoCard("ثبت تحلیل در دفتر انجام شد.")
+}
+
+
+@Composable
+private fun SourceQualitySummary(asset: JSONObject) {
+    val sourceQuality = asset.optJSONObject("source_quality") ?: JSONObject()
+    val quotes = asset.optJSONObject("quotes") ?: JSONObject()
+    val web = asset.optJSONObject("web_research") ?: JSONObject()
+    val keys = mutableListOf<String>()
+    val iterator = sourceQuality.keys()
+    while (iterator.hasNext()) keys.add(iterator.next())
+    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0) return
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("کیفیت داده و شواهد", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            if (quotes.length() > 0) {
+                val usdt = quotes.optString("USDT", "")
+                val toman = quotes.optString("IRT_toman", "")
+                val quoteText = listOf(
+                    if (usdt.isNotBlank()) "USDT: " + usdt else "",
+                    if (toman.isNotBlank()) "تومان: " + toman else ""
+                ).filter { it.isNotBlank() }.joinToString("  ·  ")
+                if (quoteText.isNotBlank()) Text(quoteText, style = MaterialTheme.typography.bodySmall)
+            }
+            keys.take(6).forEach { key ->
+                val item = sourceQuality.optJSONObject(key) ?: JSONObject()
+                val quality = percentText(item.opt("quality"))
+                val ageSeconds = item.optDouble("age_seconds", -1.0)
+                val ageText = when {
+                    ageSeconds < 0 -> "زمان نامشخص"
+                    ageSeconds < 3600 -> "تازگی: " + (ageSeconds / 60.0).toInt() + " دقیقه"
+                    ageSeconds < 86400 -> "تازگی: " + (ageSeconds / 3600.0).toInt() + " ساعت"
+                    else -> "تازگی: " + (ageSeconds / 86400.0).toInt() + " روز"
+                }
+                Text(key.replace("_", " ") + "  ·  کیفیت " + quality + "  ·  " + ageText,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val errorText = item.optString("error", "")
+                if (errorText.isNotBlank()) {
+                    Text("منبع مشکل داشت: " + errorText.take(150),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            if (web.length() > 0) {
+                Text("پژوهش وب: " + web.optInt("count", 0) + " نتیجه",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                if (web.optString("error").isNotBlank()) {
+                    Text("جست‌وجوی وب در دسترس نبود؛ خبرخوان RSS همچنان جداگانه بررسی شده است.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
 }
 
 private fun percentText(value: Any?): String {
@@ -614,6 +742,9 @@ private fun HealthPage(
     Button(onClick = onRun, enabled = !busy && (timeout.toDoubleOrNull() ?: 0.0) in 3.0..15.0,
         modifier = Modifier.fillMaxWidth()) { Text("بررسی اتصال‌ها") }
     if (health.isNotBlank()) JsonPanel("نتیجهٔ تست اتصال", health)
+    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    Text("Developed by mozafari", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -682,7 +813,7 @@ private fun WebPage(
 @Composable
 private fun UpdatesPage(raw: String, busy: Boolean, onCheck: () -> Unit, onOpenUrl: (String) -> Unit) {
     Text("به‌روزرسانی برنامه", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("نسخه‌های پایدار پس از امضای Release در GitHub منتشر می‌شوند. برای نصب به‌روزرسانی، نسخهٔ جدید باید با همان کلید امضای قبلی ساخته شده باشد.")
+    InfoCard("این نصب فعلی Debug است. نسخه‌های Debug روی runnerهای ابری ممکن است با کلید موقت متفاوت امضا شوند و نصب مستقیم روی نسخهٔ قبلی تضمین نیست. نسخهٔ پایدار Release با شناسهٔ جداگانه و کلید ثابت GitHub ساخته می‌شود.")
     Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بررسی نسخهٔ جدید") }
     if (raw.isBlank()) InfoCard("هنوز نسخه‌ای بررسی نشده است.") else {
         val result = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
@@ -694,7 +825,7 @@ private fun UpdatesPage(raw: String, busy: Boolean, onCheck: () -> Unit, onOpenU
         val release = result.optString("release_url")
         if (release.startsWith("https://")) TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
     }
-    InfoCard("مهاجرت اولیه از نسخهٔ Debug به Release با شناسه/امضای متفاوت ممکن است به حذف نسخهٔ قبلی نیاز داشته باشد؛ حذف برنامه داده‌های محلی را پاک می‌کند. پس از نصب Release امضاشده، نسخه‌های بعدی با همان کلید قابل نصب خواهند بود.")
+    InfoCard("Debug و Release شناسهٔ نصب و فضای دادهٔ جدا دارند؛ می‌توانند کنار هم نصب شوند اما تنظیمات و کلیدهای رمز‌شده منتقل نمی‌شوند. برای به‌روزرسانی مطمئن Release، چهار GitHub Secret امضای NOVA باید تنظیم شده باشند و همان keystore برای همهٔ نسخه‌ها حفظ شود.")
 }
 
 @Composable
@@ -727,12 +858,30 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 
 @Composable
 private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier) { Column(Modifier.padding(14.dp)) { Text(label, style = MaterialTheme.typography.labelMedium); Text(value, style = MaterialTheme.typography.titleLarge) } }
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
 }
 
 @Composable
 private fun InfoCard(text: String) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium) }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(17.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+    ) {
+        Text(text, Modifier.padding(15.dp), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 private val FRIENDLY_FIELDS = mapOf(

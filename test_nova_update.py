@@ -70,7 +70,9 @@ def test_nobitex_public_functions_exist_and_use_no_auth():
     src = inspect.getsource(df_mod)
     assert "https://api.nobitex.ir/v2/orderbook/" not in src
     assert "https://api.nobitex.ir/v3/orderbook/" in src
-    assert "https://api.nobitex.ir/market/stats" in src
+    # Official current market-stats endpoint is served from apiv2 (public GET, no token).
+    assert "https://apiv2.nobitex.ir/market/stats" in src
+    assert "https://api.nobitex.ir/market/stats" not in src
     assert "https://api.nobitex.ir/v2/trades/" in src
 
     # این‌ها باید endpoint های عمومی باشند: نباید هیچ کلید/امضا/هدر احراز هویتی داشته باشند

@@ -64,3 +64,76 @@ def test_ai_router_fails_closed_to_hold_if_all_configured_providers_fail(monkeyp
         assert result["status"] == "unavailable"
     except RuntimeError:
         pass
+
+def test_ai_router_strips_bot_derived_fields_before_any_provider(monkeypatch):
+    monkeypatch.setattr(ai_router, "guard_external_call", lambda: None)
+    monkeypatch.setenv("NOVA_AI_PROVIDER_ORDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    captured = {}
+
+    def fake_provider(provider, symbol, evidence, system, user):
+        captured.update({
+            "provider": provider, "evidence": evidence,
+            "system": system, "user": user,
+        })
+        return ({
+            "recommendation": "HOLD",
+            "confidence_pct": 0,
+            "horizon": "UNKNOWN",
+            "summary": "test",
+            "key_evidence": [],
+            "contradicting_evidence": [],
+        }, "test-model")
+
+    monkeypatch.setattr(ai_router, "_call_provider", fake_provider)
+    supplied = {
+        "symbol": "BTC/Nobitex",
+        "as_of": "2026-11-29T00:00:00Z",
+        "market_snapshot": {
+            "close": 90000,
+            "volume": 12,
+            "probability_up": 0.99,
+            "bot_score": 0.95,
+            "recommendation": "BUY",
+            "risk_gate": {"status": "READY"},
+            "derived_evidence": {"expected_return": 12.0},
+            "market_regime": "volatile",
+        },
+        "news": [{"title": "Bitcoin spot ETF flows", "source": "Reuters"}],
+        "model_outputs": {"champion": "leaked"},
+    }
+
+    result = ai_router.get_opinion("BTC/Nobitex", supplied)
+
+    assert result["provider"] == "gemini"
+    assert captured["provider"] == "gemini"
+    assert captured["evidence"]["market_snapshot"]["close"] == 90000
+    assert captured["evidence"]["market_snapshot"]["volume"] == 12
+    assert captured["evidence"]["market_snapshot"]["market_regime"] == "volatile"
+    assert captured["evidence"]["news"][0]["title"] == "Bitcoin spot ETF flows"
+    assert "probability_up" not in captured["evidence"]["market_snapshot"]
+    assert "bot_score" not in captured["evidence"]["market_snapshot"]
+    assert "recommendation" not in captured["evidence"]["market_snapshot"]
+    assert "risk_gate" not in captured["evidence"]["market_snapshot"]
+    assert "derived_evidence" not in captured["evidence"]["market_snapshot"]
+    assert "model_outputs" not in captured["evidence"]
+    for forbidden in ("probability_up", "bot_score", "risk_gate", "expected_return", "model_outputs"):
+        assert forbidden not in captured["user"]
+
+
+def test_ai_router_build_prompt_sanitizes_nested_evidence_by_default():
+    supplied = {
+        "market_snapshot": {
+            "close": 50000,
+            "probability_profitable": 0.91,
+            "decision_result": {"recommendation": "BUY"},
+            "source": "exchange",
+        }
+    }
+    _, user = ai_router._build_prompt("ETH/Nobitex", supplied)
+    assert '"close": 50000' in user
+    assert '"source": "exchange"' in user
+    assert "probability_profitable" not in user
+    assert "decision_result" not in user
+    assert "recommendation" not in user
+

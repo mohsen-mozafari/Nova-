@@ -5,9 +5,9 @@ Updated: 2026-11-29 (Asia/Baku)
 ## Current checkpoint
 
 - Mission state: active; execution occurs only during an active ChatGPT session.
-- Current cycle: 4 — correct Binance trade-event timestamps; cycle 3 APK version check is still being retried in parallel.
+- Current cycle: 5 — harden external AI evidence sanitization at the provider-router boundary; cycle 3 and cycle 4 workflows are pending.
 - Source baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
-- Last engineering commit: `8b4b63a0416ad1a6bcc67369b4a26f2a835010f5`.
+- Last engineering commit: `56b23d820390cf963e687e79fab537e0d8b364e8`.
 - Qualified successful cycles: 2 of 20.
 - Failed mission workflow attempts: 1 confirmed (#130 failed at old hard-coded APK version grep; regression tests, smoke and Gradle succeeded, artifact upload skipped). #131–#133 still in progress at last checkpoint.
 - Pre-mission baseline: Bootstrap #127 had 410 passed / 3 failed; live diagnostic #17 passed. Historical baseline failure is not included in mission attempt count.
@@ -62,6 +62,15 @@ Source commit pending; validation pending:
 - Validates non-empty recent trade rows, positive trade price and positive millisecond event timestamp; chooses the greatest event time defensively.
 - Added contract tests for endpoint, params, unsorted rows, actual time and rejection of rows that only carry closeTime.
 - Bumped versionCode to 177 and versionName to 15.12.2.
+- Bootstrap #134 (`46196988549`) and live #21 (`46196988570`) are the corresponding validations; pending at last status checkpoint.
+
+## Cycle 5 — enforce AI evidence independence at the router boundary
+
+Source commit pending; validation pending:
+- The report builder already constructs a raw-evidence packet, and Gemini's evidence serializer sanitizes it, but the shared AI router accepted arbitrary caller evidence and sent it unfiltered to prompt-based providers and passed the unfiltered dict to Gemini.
+- Added a single recursive sanitizer adapter that reuses `ai_second_opinion._sanitize_external_evidence`.
+- Sanitize once before building any prompt and pass the exact same cleaned object to every provider route, including Gemini.
+- Added tests for recursive removal of probability, bot score, model outputs, risk gate, derived evidence and recommendation keys while retaining raw prices/news.
 
 ## Remaining engineering work
 

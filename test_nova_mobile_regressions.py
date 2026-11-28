@@ -528,6 +528,29 @@ def test_balanced_news_records_preserve_feed_image_urls():
     assert records[0]["image_url"] == "https://cdn.example/story.jpg"
 
 
+
+def test_news_image_enrichment_falls_back_to_open_graph_thumbnail(monkeypatch):
+    mobile_research = _load_android_module(
+        "_nova_news_open_graph_fallback_test", "mobile_research.py"
+    )
+
+    class FakeResponse:
+        text = '<html><head><meta property="og:image" content="https://cdn.example/fallback.jpg"></head></html>'
+
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(
+        mobile_research.requests,
+        "get",
+        lambda *args, **kwargs: FakeResponse(),
+    )
+    articles = [{"url": "https://news.example/story", "image_url": ""}]
+
+    mobile_research._enrich_missing_article_images(articles, max_lookup=1)
+
+    assert articles[0]["image_url"] == "https://cdn.example/fallback.jpg"
+
 def test_google_news_rss_extracts_media_thumbnail(monkeypatch):
     news_analyzer = _load_android_module(
         "_nova_google_news_thumbnail_test", "news_analyzer.py"

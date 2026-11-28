@@ -73,9 +73,8 @@ class AnalysisReport:
                             str(learning_context.get("regime") or "unknown").lower() not in {"", "unknown", "none"})
         self.metadata["learning_context_ready"] = bool(required_context)
 
-        # Freeze the raw evidence BEFORE applying learned directions/weights.
-        # This prevents the learner from training on its own previously transformed
-        # outputs and creating a self-confirming feedback loop.
+        # Freeze raw observations before learning and quality adjustment. The
+        # raw/effective distinction is retained for auditability in the UI.
         raw_factors = {
             f.name: {"score": float(f.score), "weight": float(f.weight)}
             for f in self.factors
@@ -103,46 +102,122 @@ class AnalysisReport:
         else:
             self.metadata["learning_selection"] = "exact_or_legacy" if learned else "none"
 
-        if learned:
-            for f in self.factors:
-                entry = learned.get(f.name)
-                if entry is None:
-                    continue
+        minimum_factor_quality = 0.35
+        raw_total_weight = 0.0
+        active_raw_weight = 0.0
+        active_quality_weight = 0.0
+        active_count = 0
+        excluded_count = 0
+        for factor in self.factors:
+            meta = getattr(factor, "metadata", None)
+            if not isinstance(meta, dict):
+                meta = {}
+                factor.metadata = meta
+            raw_weight = max(0.0, float(raw_factors.get(factor.name, {}).get("weight", factor.weight) or 0.0))
+            try:
+                quality = float(meta.get("quality", 1.0))
+            except (TypeError, ValueError):
+                quality = 0.0
+            if not np.isfinite(quality):
+                quality = 0.0
+            quality = float(np.clip(quality, 0.0, 1.0))
+            meta["raw_weight"] = round(raw_weight, 6)
+            meta["quality"] = round(quality, 6)
+            raw_total_weight += raw_weight
+
+            # A disabled-by-design diagnostic factor (e.g. volatility context)
+            # stays visible but must never be made directional by learned weights.
+            if raw_weight <= 0.0:
+                factor.weight = 0.0
+                meta["effective_weight"] = 0.0
+                meta["included_in_aggregate"] = False
+                meta["exclusion_reason"] = "factor_disabled_by_design"
+                continue
+
+            if quality < minimum_factor_quality:
+                factor.weight = 0.0
+                meta["effective_weight"] = 0.0
+                meta["included_in_aggregate"] = False
+                meta["exclusion_reason"] = "component_quality_below_0.35"
+                excluded_count += 1
+                continue
+
+            base_weight = raw_weight
+            entry = learned.get(factor.name) if isinstance(learned, dict) else None
+            if entry is not None:
                 if isinstance(entry, dict):
-                    f.weight = entry.get("weight", f.weight)
+                    try:
+                        base_weight = max(0.0, float(entry.get("weight", base_weight)))
+                    except (TypeError, ValueError):
+                        base_weight = raw_weight
                     if entry.get("direction", 1) < 0:
-                        f.score = -f.score
-                        f.detail = f.detail + " [جهت این عامل طبق یادگیری مستقل قبلی معکوس شد]"
+                        factor.score = -float(factor.score)
+                        factor.detail = factor.detail + " [جهت این عامل طبق یادگیری مستقل قبلی معکوس شد]"
                 else:
-                    f.weight = entry
+                    try:
+                        base_weight = max(0.0, float(entry))
+                    except (TypeError, ValueError):
+                        base_weight = raw_weight
 
-        total_weight = sum(f.weight for f in self.factors)
-        if total_weight == 0:
+            effective_weight = base_weight * quality
+            if not np.isfinite(effective_weight) or effective_weight <= 0.0:
+                factor.weight = 0.0
+                meta["effective_weight"] = 0.0
+                meta["included_in_aggregate"] = False
+                meta["exclusion_reason"] = "non_positive_effective_weight"
+                excluded_count += 1
+                continue
+
+            factor.weight = float(effective_weight)
+            meta["effective_weight"] = round(float(effective_weight), 6)
+            meta["included_in_aggregate"] = True
+            meta["exclusion_reason"] = None
+            active_raw_weight += raw_weight
+            active_quality_weight += raw_weight * quality
+            active_count += 1
+
+        total_weight = sum(max(0.0, float(f.weight or 0.0)) for f in self.factors)
+        if total_weight <= 0.0:
             self.final_score = 0.0
+            self.metadata["factor_aggregate_status"] = "UNAVAILABLE"
+            self.recommendation = "امتیاز جهت‌دار قابل محاسبه نیست؛ هیچ عامل معتبر و دارای وزن مؤثری باقی نمانده است."
         else:
-            self.final_score = sum(f.score * f.weight for f in self.factors) / total_weight
+            self.final_score = sum(float(f.score) * float(f.weight) for f in self.factors) / total_weight
+            self.metadata["factor_aggregate_status"] = "AVAILABLE"
+            if self.final_score > 0.4:
+                self.recommendation = "تمایل به خرید (سیگنال‌های صعودی غالب‌اند)"
+            elif self.final_score < -0.4:
+                self.recommendation = "تمایل به فروش (سیگنال‌های نزولی غالب‌اند)"
+            elif self.final_score > 0.15:
+                self.recommendation = "تمایل ضعیف به خرید - قطعیت محدود است"
+            elif self.final_score < -0.15:
+                self.recommendation = "تمایل ضعیف به فروش - قطعیت محدود است"
+            else:
+                self.recommendation = "خنثی / سیگنال‌های معتبر ضعیف یا متعارض‌اند"
 
-        if self.final_score > 0.4:
-            self.recommendation = "تمایل به خرید (سیگنال‌های صعودی غالب‌اند)"
-        elif self.final_score < -0.4:
-            self.recommendation = "تمایل به فروش (سیگنال‌های نزولی غالب‌اند)"
-        elif self.final_score > 0.15:
-            self.recommendation = "تمایل ضعیف به خرید - قطعیت کافی نیست"
-        elif self.final_score < -0.15:
-            self.recommendation = "تمایل ضعیف به فروش - قطعیت کافی نیست"
-        else:
-            self.recommendation = "خنثی / نگه‌داشتن - سیگنال‌ها با هم در تضادند یا ضعیف‌اند"
-
+        self.metadata["factor_quality_summary"] = {
+            "total": len(self.factors),
+            "active": active_count,
+            "excluded": excluded_count,
+            "raw_weight": round(raw_total_weight, 6),
+            "active_raw_weight": round(active_raw_weight, 6),
+            "effective_weight": round(float(total_weight), 6),
+            "coverage": round(active_raw_weight / raw_total_weight, 4) if raw_total_weight > 0 else 0.0,
+            "minimum_quality": minimum_factor_quality,
+        }
         self.time_horizon = _estimate_time_horizon(self.factors)
         # IMPORTANT: final_score is an evidence score, not a probability.
         # Probability is attached only by probability_scorer.fit_live_calibrated().
         self.probability_up = None
-        qualities=[float(getattr(f,"metadata",{}).get("quality",1.0)) for f in self.factors if f.weight>0]
-        self.data_quality=float(np.clip(np.mean(qualities) if qualities else 0.0,0,1))
+        qualities = [
+            float(getattr(f, "metadata", {}).get("quality", 1.0))
+            for f in self.factors if float(getattr(f, "weight", 0.0) or 0.0) > 0.0
+        ]
+        self.data_quality = float(np.clip(np.mean(qualities) if qualities else 0.0, 0.0, 1.0))
         risk_factor = next((f for f in self.factors if f.name == "زمینهٔ نوسان و افت قیمت"), None)
         if risk_factor is not None:
             self.metadata["risk_context"] = dict(getattr(risk_factor, "metadata", {}) or {})
-        self.metadata["factor_engine_version"] = "2.0"
+        self.metadata["factor_engine_version"] = "2.1"
         return self
 
     def print_report(self):

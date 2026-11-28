@@ -1,6 +1,12 @@
-# NOVA Android 15.7.0 — on-device build
+# NOVA Android 15.8.0 — on-device build
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
+
+## Complete research report and on-device engine V2
+
+The Android report now exposes each asset's final arbiter decision, evidence-gate status, available short/medium/long model diagnostics, factor-by-factor weighted contributions, source freshness, event risk, AI second opinion, learning context and cross-market quote diagnostics. The Tools hub makes backtest, journal/learning, model registry, paper state, web research, connection health, updates and guide pages directly visible.
+
+The deterministic multi-factor engine adds EMA trend structure, relative-volume confirmation and a non-directional volatility regime. Extreme volatility blocks a directional decision; elevated volatility attenuates its confidence diagnostic. These additions do not generate probabilities. Only separately fitted and calibrated out-of-sample probability models may be presented as calibrated probabilities.
 
 ## Live research and news integration
 
@@ -30,7 +36,7 @@ The main CI workflow is `.github/workflows/bootstrap-android.yml`. It runs Pytho
 
 ## Stable signed updates
 
-The tag workflow `.github/workflows/android-release.yml` publishes a signed APK on tags such as `v15.6.0`. A stable signing keystore must be created once and stored only as GitHub Actions repository secrets:
+The tag workflow `.github/workflows/android-release.yml` publishes a signed APK on tags such as `v15.8.0`. A stable signing keystore must be created once and stored only as GitHub Actions repository secrets:
 
 - `NOVA_ANDROID_KEYSTORE_BASE64`: base64-encoded keystore file
 - `NOVA_ANDROID_KEYSTORE_PASSWORD`: keystore password

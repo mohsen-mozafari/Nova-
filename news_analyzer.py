@@ -96,7 +96,7 @@ CRYPTO_RSS_FEEDS = {
 IRAN_NEWS_PUBLISHERS = {
     "IRNA": "irna.ir",
     "ISNA": "isna.ir",
-    "Tasnim": "tasnimnews.ir",
+    "Tasnim": "tasnimnews.com",
 }
 FOREIGN_NEWS_PUBLISHERS = {
     "CoinDesk": "coindesk.com",

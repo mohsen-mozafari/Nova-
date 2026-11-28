@@ -1,4 +1,4 @@
-# NOVA Android 15.8.0 — on-device build
+# NOVA Android 15.9.0 — on-device build
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
@@ -55,3 +55,8 @@ The Android app now uses a dark Material 3 dashboard, compact bottom navigation 
 - Synthetic/demo data is for UI and pipeline testing only.
 - A successful build does not prove every external provider is reachable in every region or account tier. Real-device validation is still required.
 - Uninstalling the app removes private app state and locally stored keys.
+
+
+## 15.9.0 interface refresh
+
+The Android Compose interface uses an iOS/iPadOS 27 Liquid Glass-inspired visual language: translucent layered surfaces, softly highlighted edges, ambient gradient lighting, a floating bottom navigation dock, and improved contrast for data-dense research screens. This is a native Android implementation, not Apple's platform UI, and it preserves RTL Persian text and the existing NOVA research modules.

@@ -254,6 +254,15 @@ def web_scrape_json(url: str) -> str:
         return _error(exc)
 
 
+def market_sources_json() -> str:
+    """Read-only live quotes from public Nobitex and TSETMC endpoints."""
+    try:
+        from mobile_research import market_sources_snapshot
+        return _dump({"ok": True, "result": market_sources_snapshot()})
+    except Exception as exc:
+        return _error(exc)
+
+
 def app_update_json() -> str:
     try:
         from mobile_research import latest_app_release

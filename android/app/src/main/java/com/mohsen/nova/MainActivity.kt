@@ -1525,8 +1525,11 @@ private fun isUnavailableFactor(factor: JSONObject): Boolean {
 }
 
 private fun factorAvailabilityLabel(factor: JSONObject): String? {
-    if (!isUnavailableFactor(factor)) return null
     val metadata = factor.optJSONObject("metadata") ?: JSONObject()
+    if (metadata.optBoolean("directional") == false) {
+        return "عامل غیرجهتی · فقط زمینهٔ ریسک"
+    }
+    if (!isUnavailableFactor(factor)) return null
     val status = metadata.optString("status", "").lowercase()
     val alignment = metadata.optString("alignment", "").lowercase()
     return when {

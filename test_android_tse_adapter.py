@@ -74,9 +74,11 @@ def test_tsetmc_adapter_returns_the_expected_raw_history_shape():
     history = Ticker("AYAR", adjust=False, session=session).history
 
     assert list(history.columns) == [
-        "date", "open", "high", "low", "adjClose",
-        "value", "volume", "count", "yesterday", "close",
+        "date", "last_trade_at", "last_trade_time", "open", "high", "low",
+        "adjClose", "value", "volume", "count", "yesterday", "close",
     ]
+    assert "last_trade_at" in history.columns
+    assert "last_trade_time" in history.columns
     assert len(history) == 1
     assert history.iloc[0]["date"] == pd.Timestamp("2026-11-26")
     assert history.iloc[0]["close"] == 1110

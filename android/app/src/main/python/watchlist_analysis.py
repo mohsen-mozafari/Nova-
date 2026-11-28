@@ -137,7 +137,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         weight=max(0.0,float(getattr(factor,"weight",0.0) or 0.0))*quality
         if weight<=0: continue
         score=max(-1.0,min(1.0,float(getattr(factor,"score",0.0) or 0.0)))
-        (news_values if ("خبر" in name or "news" in name) else chart_values).append((score,weight))
+        (news_values if ("خبر" in name or "اخبار" in name or "news" in name) else chart_values).append((score,weight))
     def weighted(items):
         total=sum(weight for _,weight in items)
         return sum(score*weight for score,weight in items)/total if total else None

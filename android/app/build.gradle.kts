@@ -5,6 +5,11 @@ plugins {
     id("com.chaquo.python")
 }
 
+val releaseStorePath = System.getenv("NOVA_RELEASE_STORE_FILE")
+val releaseStorePassword = System.getenv("NOVA_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("NOVA_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("NOVA_RELEASE_KEY_PASSWORD")
+
 android {
     namespace = "com.mohsen.nova"
     compileSdk = 36
@@ -13,10 +18,21 @@ android {
         applicationId = "com.mohsen.nova"
         minSdk = 24
         targetSdk = 36
-        versionCode = 155
-        versionName = "15.5.0"
+        versionCode = 156
+        versionName = "15.6.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            if (!releaseStorePath.isNullOrBlank()) {
+                storeFile = file(releaseStorePath)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
     }
 
@@ -26,6 +42,9 @@ android {
             versionNameSuffix = "-debug"
         }
         release {
+            if (!releaseStorePath.isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

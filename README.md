@@ -71,6 +71,12 @@ Free tier در Gemini به معنی رایگان/نامحدود بودن product
 - A hash-addressed research experiment ledger records dataset/code/config/candidate provenance for explicit training runs.
 
 
+
+## Android 15.10.1 hotfix
+- Fixed Android's missing scikit-learn runtime imports by routing supported persisted estimator module paths to the bundled NumPy-only compatibility classes; no desktop scikit-learn wheel is required in the APK.
+- News now reads general headlines from direct public IRNA, ISNA and Tasnim RSS feeds, with each publisher's connection status and article count visible.
+- The market-analysis news factor retains Persian topic relevance filtering; the News tab is no longer restricted to market-keyword hits.
+
 ## Android 15.10.0
 - Reworked the Android UI for readable dark-mode contrast, compact glyphs, and simpler navigation; analysis output now appears below the run action on Home and Analysis.
 - Added on-demand public quote diagnostics for Nobitex and TSETMC with per-market values and provider errors; neither exchange requires a user API key.

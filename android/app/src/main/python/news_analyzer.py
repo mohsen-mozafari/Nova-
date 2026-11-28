@@ -766,26 +766,74 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
     combined.attrs["provider_status"] = statuses
     return combined
+def _economic_news_relevance(text: str, target: str = "") -> float:
+    """Return 0..1 relevance; generic non-market news is excluded from metal scores."""
+    low = str(text or "").lower()
+    financial = [
+        "price", "prices", "market", "markets", "trading", "trade", "commodity",
+        "gold", "silver", "bullion", "metal", "metals", "dollar", "usd", "dxy",
+        "inflation", "cpi", "pce", "interest rate", "rate cut", "rate hike",
+        "central bank", "federal reserve", "fed", "treasury", "yield", "bond",
+        "tariff", "sanction", "geopolit", "war", "reserve", "demand", "supply",
+        "etf", "futures", "spot", "currency", "forex", "oil", "energy",
+        "قیمت", "بازار", "معاملات", "طلا", "نقره", "دلار", "ارز", "تورم",
+        "شاخص", "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "اونس", "سکه",
+        "صندوق", "عرضه", "تقاضا", "تحریم", "ذخایر", "نقدینگی", "ریال",
+    ]
+    specific = {
+        "gold": ["gold", "bullion", "طلای", "طلا", "سکه", "gold etf", "gold reserve"],
+        "silver": ["silver", "نقره", "سیلور"],
+        "btc": ["bitcoin", "btc", "بیت کوین", "بیت‌کوین"],
+        "eth": ["ethereum", "eth", "اتریوم"],
+        "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency", "رمزارز", "ارز دیجیتال"],
+    }
+    market_hits = sum(1 for term in financial if term in low)
+    target_key = str(target or "").lower()
+    target_hits = sum(1 for term in specific.get(target_key, []) if term in low)
+    # Generic economic context is weakly relevant; an explicit target mention is stronger.
+    if market_hits == 0:
+        return 0.0
+    if target_key in specific and target_hits == 0:
+        return 0.0
+    return min(1.0, 0.35 + 0.15 * min(market_hits, 3) + 0.2 * bool(target_hits))
+
+
 def news_event_score(df,target="",as_of=None):
-    if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}
-    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]
+    if df is None or df.empty:
+        return {"score":None,"label":"بدون خبر مرتبط","article_count":0,"coverage":0.0,"event_summary":"خبر اقتصادی مرتبط پیدا نشد","articles":[],"filtered_out":0}
+    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]; relevant_rows=[]; filtered_out=0
     for _,row in df.iterrows():
-        text=f"{row.get('title','')} {row.get('description','')}"; weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55); ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
-        available_ts = pd.to_datetime(row.get("available_at"), utc=True, errors="coerce") if row.get("available_at") is not None else pd.NaT
+        text=f"{row.get('title','')} {row.get('description','')}"
+        relevance=_economic_news_relevance(text,target)
+        if relevance<=0:
+            filtered_out+=1
+            continue
+        weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55)*relevance
+        ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
+        available_ts = pd.to_datetime(row.get("available_at"), utc=True,errors="coerce") if row.get("available_at") is not None else pd.NaT
         if pd.notna(available_ts) and available_ts > now:
             continue
         if pd.notna(ts):
             if ts > now:
                 continue
             weight*=0.5**((now-ts).total_seconds()/3600/36)
-        sentiment=score_text_sentiment(text); ev="generic"; evscore=0
+        sentiment=score_text_sentiment(text); ev="economic_context"; evscore=0
         low=text.lower()
         for name,(dirs,needles) in EVENT_RULES.items():
-            if any(n.lower() in low for n in needles): ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
-        vals.append((.6*sentiment+.4*np.tanh(evscore/2))*weight); total+=weight; events.append(ev)
-    final=float(sum(vals)/total) if total else 0; label="مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
-    from collections import Counter; summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3))
-    return {"score":round(float(np.clip(final,-1,1)),3),"label":label,"article_count":len(df),"coverage":min(1.0,len(df)/20),"event_summary":summary,"articles":df.head(100).to_dict("records")}
+            if any(n.lower() in low for n in needles):
+                ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
+        vals.append((.6*sentiment+.4*np.tanh(evscore/2)*relevance)*weight)
+        total+=weight; events.append(ev)
+        enriched=row.to_dict(); enriched["relevance"]=round(float(relevance),3); enriched["event"]=ev
+        relevant_rows.append(enriched)
+    final=float(sum(vals)/total) if total else None
+    label="بدون خبر مرتبط" if final is None else "مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
+    from collections import Counter
+    summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
+    return {"score":None if final is None else round(float(np.clip(final,-1,1)),3),"label":label,
+            "article_count":len(relevant_rows),"coverage":min(1.0,len(relevant_rows)/12),
+            "event_summary":summary,"articles":relevant_rows[:100],"filtered_out":filtered_out,
+            "relevance_method":"economic context + explicit target mention; unrelated headlines excluded"}
 
 def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
     """

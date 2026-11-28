@@ -1113,3 +1113,30 @@ def test_short_history_factors_are_excluded_instead_of_counted_as_neutral_eviden
     assert short_momentum.name not in included_names
     assert short_inverse_momentum.name not in included_names
 
+def test_news_event_score_excludes_generic_unrelated_headlines():
+    news = _load_android_module("_nova_economic_news_relevance_test", "news_analyzer.py")
+    frame = pd.DataFrame([
+        {"title":"Celebrity announces new movie", "description":"Entertainment news",
+         "published_at":"2026-11-28T10:00:00Z","source":"Reuters","url":"https://example.com/a"},
+        {"title":"Federal Reserve signals interest rate outlook for inflation and gold",
+         "description":"Markets price in a rate decision that could affect bullion demand",
+         "published_at":"2026-11-28T10:00:00Z","source":"Reuters","url":"https://example.com/b"},
+    ])
+    result = news.news_event_score(frame, target="gold")
+    assert result["article_count"] == 1
+    assert result["filtered_out"] >= 1
+    assert result["articles"][0]["relevance"] > 0
+
+
+def test_missing_optional_web_and_news_does_not_silence_chart_direction():
+    watchlist = _load_android_module("_nova_partial_evidence_watchlist_test", "watchlist_analysis.py")
+    from types import SimpleNamespace
+    report = SimpleNamespace(symbol="BTC", factors=[
+        SimpleNamespace(name="Trend",score=0.5,weight=2.0,detail="trend up",
+                       metadata={"quality":0.9,"provider":"chart"}),
+    ],data_quality=0.9,metadata={})
+    signal=watchlist._build_internal_research_signal(report,{"asset":"BTC","results":[]},
+        data_quality=0.9,price_age_seconds=30,price_timestamp_status="verified")
+    assert signal["recommendation"] == "BUY"
+    assert "partial_evidence_coverage" in signal["limitations"]
+    assert signal["evidence_coverage"] < signal["minimum_directional_coverage"]

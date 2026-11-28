@@ -529,17 +529,22 @@ def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طل�
         from news_analyzer import fetch_metals_macro_news, news_event_score, fetch_pit_news
         if is_historical_mode():
             a = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
-            r = news_event_score(a, label, as_of=as_of)
-            return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else 0.0,
-                                 f"PIT news: {r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                                 {"quality": r["coverage"], "news": r, "source": "pit_event_store"})
-        a = fetch_metals_macro_news(asset_keywords)
-        r = news_event_score(a, label, as_of=as_of)
-        return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else .5,
-                             f"{r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                             {"quality": r["coverage"], "news": r})
+            source_name = "pit_event_store"
+        else:
+            a = fetch_metals_macro_news(asset_keywords)
+            source_name = "publisher-filtered RSS"
+        target_asset = "silver" if "نقر" in label.lower() or "silver" in label.lower() else "gold"
+        r = news_event_score(a, target_asset, as_of=as_of)
+        count = int(r.get("article_count") or 0)
+        score = r.get("score")
+        eligible = count >= 2 and score is not None and float(r.get("coverage", 0.0)) >= 0.15
+        weight = 1.0 if eligible else 0.0
+        detail = f"{r['label']} | {r['event_summary']} | {count} خبر اقتصادی مرتبط از {len(a) if a is not None else 0} نتیجه"
+        return FactorResult(label, float(score or 0.0), weight, detail,
+            {"quality":float(r.get("coverage",0.0)) if eligible else 0.0,
+             "news":r,"source":source_name,"status":"eligible" if eligible else "insufficient_relevant_news"})
     except Exception as exc:
-        return FactorResult(label, 0, 0, f"اخبار در دسترس نبود: {exc}", {"quality": 0.0})
+        return FactorResult(label, 0.0, 0.0, f"اخبار در دسترس نبود: {type(exc).__name__}", {"quality": 0.0,"status":"unavailable"})
 
 def cross_market_premium_factor(series: pd.Series, label="واگرایی قیمت ریالی/تتری") -> FactorResult:
     s=pd.to_numeric(series,errors="coerce").dropna()

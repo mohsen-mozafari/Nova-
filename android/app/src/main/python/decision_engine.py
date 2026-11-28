@@ -55,6 +55,7 @@ class FinalDecision:
     horizon_consensus_pct: float | None = None
     decision_mode: str = "paper"
     action_type: str = "NO_ACTION"
+    volatility_context: str = "unknown"
 
     @property
     def agreement_bool(self):
@@ -298,6 +299,8 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     effective_mode = str(decision_mode or meta.get("decision_mode") or outer_meta.get("decision_mode") or ("production" if (meta.get("production_mode") or outer_meta.get("production_mode")) else DECISION_MODE)).lower()
     mh_ok, mh_status = _model_health_ok(our_report, decision_mode=effective_mode)
     market_ok, market_status = _market_gate(our_report, effective_mode)
+    volatility_meta = outer_meta.get("risk_context", {}) or {}
+    volatility_status = str(volatility_meta.get("risk_status", "unknown")).lower()
 
     report_meta = getattr(our_report, "metadata", {}) or {}
     horizon_context = meta.get("horizon_code") or getattr(our_report, "time_horizon", "MEDIUM")
@@ -370,6 +373,9 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
 
     if not market_ok:
         label, reason, gate = "صبر کن / کاری نکن", f"وضعیت بازار برای تصمیم‌گیری امن نیست: {market_status}.", f"blocked:market:{market_status}"
+    elif volatility_status == "extreme":
+        ratio = volatility_meta.get("volatility_ratio")
+        label, reason, gate = "صبر کن / کاری نکن", f"گسترش نوسان غیرعادی است ({ratio}x خط پایه)؛ تا آرام‌شدن بازار تصمیم جهت‌دار صادر نمی‌شود.", "blocked:extreme_volatility"
     elif event_unavailable:
         label, reason, gate = "صبر کن / کاری نکن", "ارزیابی ریسک رویداد در دسترس نیست (fail-closed)؛ ورود جدید مسدود شد.", "blocked:event_risk_unavailable"
     elif event_score >= 0.8:
@@ -413,9 +419,11 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
 
     action_type = "LONG_ENTRY" if label == "خرید" else "LONG_EXIT" if label == "فروش" else "NO_ACTION"
     return FinalDecision(
-        symbol=our_report.symbol, label=label, confidence_pct=round(confidence, 1), reasoning=reason,
+        symbol=our_report.symbol, label=label,
+        confidence_pct=round(confidence * (0.88 if volatility_status == "elevated" else 1.0), 1), reasoning=reason,
         signal_strength_pct=round(signal_strength, 1), model_confidence_pct=round(model_conf, 1), horizon_consensus_pct=horizon_consensus,
         bot_score=round(bot_score, 3), ai_score=round(ai_score, 3), agreement=agreement,
+        volatility_context=volatility_status,
         time_horizon=_combine_horizon(meta.get("horizon_code") or getattr(our_report, "time_horizon", ""), ai_result.get("horizon")),
         success_probability_pct=None if success_p is None else round(float(success_p) * 100, 1),
         probability_method=str(method if success_p is not None else "unavailable"),

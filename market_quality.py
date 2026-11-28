@@ -50,7 +50,11 @@ def evaluate_ohlcv_quality(df, max_age_hours=72.0, market="unknown", as_of=None)
         freshness=clamp(1-age/limit)
     else: freshness=0.0
     sane=(n["high"]>=n[["open","close"]].max(axis=1))&(n["low"]<=n[["open","close"]].min(axis=1))&(n["high"]>=n["low"])&(n["close"]>0)
-    monotonic=float((d["date"].diff().dt.total_seconds().dropna()>=0).mean()) if len(d)>1 else 1.0
-    timestamp_quality=ts_ok*monotonic; consistency=float(sane.mean()); health=1.0 if consistency>.995 else .7 if consistency>.98 else .35
+    valid_dates=d["date"].dropna()
+    monotonic=float((valid_dates.diff().dt.total_seconds().dropna()>0).mean()) if len(valid_dates)>1 else 1.0
+    uniqueness=float(valid_dates.nunique()/max(1,len(valid_dates)))
+    timestamp_quality=ts_ok*monotonic*uniqueness
+    consistency=float(sane.mean())
+    health=1.0 if consistency>.995 else .7 if consistency>.98 else .35
     score=clamp(.30*freshness+.20*completeness+.15*timestamp_quality+.20*consistency+.15*health)
     return DataQuality(round(freshness,3),round(completeness,3),round(timestamp_quality,3),round(consistency,3),round(health,3),int(len(d)),round(score,3))

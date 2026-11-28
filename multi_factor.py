@@ -139,6 +139,10 @@ class AnalysisReport:
         self.probability_up = None
         qualities=[float(getattr(f,"metadata",{}).get("quality",1.0)) for f in self.factors if f.weight>0]
         self.data_quality=float(np.clip(np.mean(qualities) if qualities else 0.0,0,1))
+        risk_factor = next((f for f in self.factors if f.name == "زمینهٔ نوسان و افت قیمت"), None)
+        if risk_factor is not None:
+            self.metadata["risk_context"] = dict(getattr(risk_factor, "metadata", {}) or {})
+        self.metadata["factor_engine_version"] = "2.0"
         return self
 
     def print_report(self):
@@ -217,6 +221,115 @@ def momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "مومن
     detail = f"تغییر {lookback} کندل اخیر: {change_pct:+.2f}%"
     return FactorResult(label, score, weight=1.5, detail=detail)
 
+
+
+
+def trend_structure_factor(df: pd.DataFrame, fast_span: int = 12,
+                           slow_span: int = 26, lookback: int = 20) -> FactorResult:
+    """EMA structure + medium-term slope, bounded and independently auditable."""
+    label = "ساختار روند و میانگین‌های نمایی"
+    try:
+        if df is None or "close" not in df:
+            raise ValueError("close column is unavailable")
+        close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+        if len(close) < max(slow_span + 5, lookback + 1) or (close <= 0).any():
+            return FactorResult(label, 0.0, 0.0, "برای سنجش ساختار روند دادهٔ کافی و معتبر وجود ندارد",
+                                {"quality": 0.0, "status": "insufficient_data"})
+        fast = close.ewm(span=fast_span, adjust=False, min_periods=fast_span).mean()
+        slow = close.ewm(span=slow_span, adjust=False, min_periods=slow_span).mean()
+        fast_last, slow_last = float(fast.iloc[-1]), float(slow.iloc[-1])
+        spread_pct = (fast_last / slow_last - 1.0) * 100.0 if slow_last > 0 else 0.0
+        slope_pct = (float(close.iloc[-1]) / float(close.iloc[-lookback]) - 1.0) * 100.0
+        score = float(np.clip(0.62 * np.tanh(spread_pct / 2.0) +
+                              0.38 * np.tanh(slope_pct / 6.0), -1.0, 1.0))
+        alignment = "صعودی" if fast_last > slow_last else "نزولی" if fast_last < slow_last else "خنثی"
+        return FactorResult(
+            label, score, 0.85,
+            f"EMA{fast_span}/EMA{slow_span}: {alignment} · فاصلهٔ میانگین‌ها {spread_pct:+.2f}% · بازده {lookback} کندل {slope_pct:+.2f}%",
+            {"quality": 1.0, "fast_ema": fast_last, "slow_ema": slow_last,
+             "spread_pct": round(spread_pct, 5), "slope_pct": round(slope_pct, 5),
+             "lookback": lookback, "sample_size": int(len(close))},
+        )
+    except Exception as exc:
+        return FactorResult(label, 0.0, 0.0, f"محاسبهٔ ساختار روند ناموفق بود: {type(exc).__name__}",
+                            {"quality": 0.0, "status": "calculation_error"})
+
+
+def volume_confirmation_factor(df: pd.DataFrame, lookback: int = 20) -> FactorResult:
+    """Use relative volume only as confirmation; low/invalid volume is not bearish."""
+    label = "تأیید حرکت با حجم معاملات"
+    try:
+        if df is None or not {"close", "volume"}.issubset(df.columns):
+            return FactorResult(label, 0.0, 0.0, "حجم معاملات در منبع داده موجود نیست",
+                                {"quality": 0.0, "status": "unavailable"})
+        close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        volume = pd.to_numeric(df["volume"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        valid = pd.DataFrame({"close": close, "volume": volume}).dropna()
+        valid = valid[(valid["close"] > 0) & (valid["volume"] >= 0)]
+        if len(valid) < lookback + 2:
+            return FactorResult(label, 0.0, 0.0, "برای مقایسهٔ حجم، تاریخچهٔ کافی وجود ندارد",
+                                {"quality": 0.0, "status": "insufficient_data"})
+        baseline = float(valid["volume"].iloc[-lookback-1:-1].median())
+        current_volume = float(valid["volume"].iloc[-1])
+        last_return_pct = (float(valid["close"].iloc[-1]) / float(valid["close"].iloc[-2]) - 1.0) * 100.0
+        if baseline <= 0 or current_volume <= 0:
+            return FactorResult(label, 0.0, 0.0, "حجم معتبر برای تأیید جهت حرکت در دسترس نیست",
+                                {"quality": 0.0, "status": "zero_volume"})
+        relative_volume = current_volume / baseline
+        participation = float(np.clip((relative_volume - 0.80) / 2.20, 0.0, 1.0))
+        move_strength = float(np.clip(abs(last_return_pct) / 1.25, 0.0, 1.0))
+        score = float(np.sign(last_return_pct) * participation * move_strength)
+        confirmation = "تأیید محدود" if participation < 0.35 else "تأیید مناسب" if participation < 0.75 else "مشارکت حجمی بالا"
+        return FactorResult(
+            label, score, 0.45,
+            f"حجم آخرین کندل {relative_volume:.2f} برابر میانهٔ {lookback} کندل قبل است · بازده آخرین کندل {last_return_pct:+.2f}% · {confirmation}",
+            {"quality": 1.0, "relative_volume": round(relative_volume, 5),
+             "baseline_volume": baseline, "latest_volume": current_volume,
+             "last_return_pct": round(last_return_pct, 5), "participation": round(participation, 5)},
+        )
+    except Exception as exc:
+        return FactorResult(label, 0.0, 0.0, f"محاسبهٔ تأیید حجم ناموفق بود: {type(exc).__name__}",
+                            {"quality": 0.0, "status": "calculation_error"})
+
+
+def volatility_context_factor(df: pd.DataFrame, lookback: int = 20) -> FactorResult:
+    """Non-directional volatility regime. Extreme expansion is exposed to the risk gate."""
+    label = "زمینهٔ نوسان و افت قیمت"
+    try:
+        if df is None or "close" not in df:
+            raise ValueError("close column is unavailable")
+        close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+        close = close[close > 0]
+        if len(close) < lookback + 25:
+            meta = {"quality": 0.0, "status": "unknown", "risk_status": "unknown"}
+            return FactorResult(label, 0.0, 0.0, "تاریخچه برای سنجش رژیم نوسان کافی نیست", meta)
+        returns = close.pct_change().replace([np.inf, -np.inf], np.nan)
+        rolling_vol = returns.rolling(lookback, min_periods=max(10, lookback // 2)).std()
+        current_vol = float(rolling_vol.iloc[-1]) if pd.notna(rolling_vol.iloc[-1]) else 0.0
+        baseline_window = rolling_vol.dropna().iloc[:-lookback]
+        baseline_vol = float(baseline_window.tail(100).median()) if not baseline_window.empty else 0.0
+        if baseline_vol > 1e-12:
+            volatility_ratio = current_vol / baseline_vol
+        else:
+            volatility_ratio = 1.0 if current_vol <= 1e-12 else 5.0
+        tail = close.tail(60)
+        drawdown_pct = float(((tail / tail.cummax()) - 1.0).min() * 100.0)
+        volatility_pct = current_vol * 100.0
+        risk_status = "extreme" if volatility_ratio >= 4.0 else "elevated" if volatility_ratio >= 2.0 else "normal"
+        detail = (
+            f"نوسان تحقق‌یافتهٔ {lookback} کندل: {volatility_pct:.2f}% · "
+            f"نسبت به خط پایه: {volatility_ratio:.2f}x · افت از سقف اخیر: {drawdown_pct:.2f}% · وضعیت: {risk_status}"
+        )
+        meta = {"quality": 1.0, "risk_status": risk_status,
+                "realized_volatility_pct": round(volatility_pct, 5),
+                "baseline_volatility_pct": round(baseline_vol * 100.0, 5),
+                "volatility_ratio": round(volatility_ratio, 5),
+                "drawdown_60_pct": round(drawdown_pct, 5),
+                "lookback": lookback, "sample_size": int(len(close))}
+        return FactorResult(label, 0.0, 0.0, detail, meta)
+    except Exception as exc:
+        return FactorResult(label, 0.0, 0.0, f"سنجش نوسان ناموفق بود: {type(exc).__name__}",
+                            {"quality": 0.0, "risk_status": "unknown", "status": "calculation_error"})
 
 def inverse_momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "قدرت دلار (DXY)") -> FactorResult:
     """
@@ -415,7 +528,7 @@ def cross_market_premium_factor(series: pd.Series, label="واگرایی قیم�
     return FactorResult(label,score,.8,f"پرمیوم محلی {current:+.2f}% | z-score={z:+.2f} | تغییر ۳ گام: {recent_change:+.2f} واحد درصد",{"quality":.85,"premium_pct":current,"zscore":z,"velocity":recent_change})
 
 def analyze_gold_silver_fund(fund_symbol: str, fund_df: pd.DataFrame, global_metal_df: pd.DataFrame, usd_index_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, use_news: bool = False, as_of=None, horizon_days: int | None = None) -> AnalysisReport:
-    report=AnalysisReport(symbol=fund_symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(fund_df)); report.add(momentum_factor(global_metal_df,label="مومنتوم فلز جهانی"))
+    report=AnalysisReport(symbol=fund_symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(fund_df)); report.add(trend_structure_factor(fund_df)); report.add(volume_confirmation_factor(fund_df)); report.add(volatility_context_factor(fund_df)); report.add(momentum_factor(global_metal_df,label="مومنتوم فلز جهانی"))
     if usd_index_df is not None: report.add(inverse_momentum_factor(usd_index_df))
     if usdt_irt_df is not None: report.add(rial_devaluation_factor(usdt_irt_df))
     report.add(relative_strength_factor(fund_df,global_metal_df))
@@ -431,7 +544,7 @@ def analyze_gold_silver_fund(fund_symbol: str, fund_df: pd.DataFrame, global_met
     return report.finalize()
 
 def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None) -> AnalysisReport:
-    report=AnalysisReport(symbol=symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(df)); report.add(momentum_factor(df,20,"مومنتوم قیمت خودِ نماد")); report.add(momentum_factor(df,5,"مومنتوم کوتاه‌مدت (۵ کندل)"))
+    report=AnalysisReport(symbol=symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(df)); report.add(trend_structure_factor(df)); report.add(volume_confirmation_factor(df)); report.add(volatility_context_factor(df)); report.add(momentum_factor(df,20,"مومنتوم قیمت خودِ نماد")); report.add(momentum_factor(df,5,"مومنتوم کوتاه‌مدت (۵ کندل)"))
     if use_news: report.add(news_factor_crypto([symbol.split("/")[0].split("-")[0]], as_of=as_of))
     if nobitex_symbol: report.add(order_book_factor(nobitex_symbol)); report.add(trade_flow_factor(nobitex_symbol))
     if local_df is not None and usdt_irt_df is not None:

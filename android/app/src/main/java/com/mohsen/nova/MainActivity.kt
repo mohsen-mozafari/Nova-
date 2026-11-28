@@ -1235,6 +1235,15 @@ private fun AssetResearchCard(asset: JSONObject) {
                 if (factors.length() > 0) {
                     Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     Text("تجزیهٔ عوامل و سهم هرکدام", style = MaterialTheme.typography.titleMedium)
+                    val unavailableCount = (0 until factors.length()).count { index ->
+                        val factor = factors.optJSONObject(index) ?: JSONObject()
+                        isUnavailableFactor(factor)
+                    }
+                    if (unavailableCount > 0) {
+                        InfoCard(
+                            "$unavailableCount عامل فرعی از " + factors.length() + " عامل به‌دلیل کمبود تاریخچه یا نبود ورودی قابل محاسبه نبود. این عوامل با وزن صفر از امتیاز حذف شده‌اند؛ این وضعیت به‌تنهایی به معنی نبود داده برای کل دارایی نیست."
+                        )
+                    }
                     for (i in 0 until factors.length()) {
                         val factor = factors.optJSONObject(i) ?: continue
                         FactorDetailCard(factor)
@@ -1413,12 +1422,37 @@ private fun HorizonModelsPanel(model: JSONObject) {
     }
 }
 
+private fun isUnavailableFactor(factor: JSONObject): Boolean {
+    val metadata = factor.optJSONObject("metadata") ?: JSONObject()
+    val quality = metadata.optDouble("quality", 1.0)
+    val status = metadata.optString("status", "").lowercase()
+    val alignment = metadata.optString("alignment", "").lowercase()
+    return quality < 0.35 ||
+        status in setOf("insufficient_data", "unavailable", "optional_provider_unavailable", "calculation_error", "zero_volume") ||
+        alignment.startsWith("insufficient") || alignment == "failed"
+}
+
+private fun factorAvailabilityLabel(factor: JSONObject): String? {
+    if (!isUnavailableFactor(factor)) return null
+    val metadata = factor.optJSONObject("metadata") ?: JSONObject()
+    val status = metadata.optString("status", "").lowercase()
+    val alignment = metadata.optString("alignment", "").lowercase()
+    return when {
+        status == "calculation_error" || alignment == "failed" -> "محاسبهٔ این عامل ناموفق بود"
+        status == "unavailable" || status == "optional_provider_unavailable" -> "ورودی یا منبع این عامل در دسترس نیست"
+        status == "zero_volume" -> "حجم معتبر برای این عامل موجود نیست"
+        status == "insufficient_data" || alignment.startsWith("insufficient") -> "تاریخچهٔ کافی برای این عامل وجود ندارد"
+        else -> "از امتیاز نهایی کنار گذاشته شد"
+    }
+}
+
 @Composable
 private fun FactorDetailCard(factor: JSONObject) {
     val name = factor.optString("name", "عامل")
     val metadata = factor.optJSONObject("metadata") ?: JSONObject()
     var expanded by remember(name) { mutableStateOf(false) }
     val score = factor.optDouble("score", 0.0)
+    val unavailableLabel = factorAvailabilityLabel(factor)
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
@@ -1428,12 +1462,13 @@ private fun FactorDetailCard(factor: JSONObject) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 Text(
-                    when {
+                    unavailableLabel ?: when {
                         score > 0.12 -> "مثبت"
                         score < -0.12 -> "منفی"
                         else -> "خنثی"
                     },
-                    color = if (score > 0.12) MaterialTheme.colorScheme.primary
+                    color = if (unavailableLabel != null) MaterialTheme.colorScheme.onSurfaceVariant
+                            else if (score > 0.12) MaterialTheme.colorScheme.primary
                             else if (score < -0.12) MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall
@@ -1441,7 +1476,7 @@ private fun FactorDetailCard(factor: JSONObject) {
             }
             Text(factor.optString("detail", "توضیحی ثبت نشده است."), style = MaterialTheme.typography.bodySmall)
             Text(
-                "امتیاز: " + String.format(java.util.Locale.US, "%.3f", score) +
+                "امتیاز: " + (if (unavailableLabel != null) "محاسبه نشده" else String.format(java.util.Locale.US, "%.3f", score)) +
                     " · وزن: " + factor.optString("weight", "0") +
                     " · سهم از امتیاز نهایی: " + factor.optString("weighted_contribution_pct", "0") + "%",
                 style = MaterialTheme.typography.labelSmall,

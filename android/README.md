@@ -1,9 +1,17 @@
-# NOVA Android 15.11.2 — Liquid Glass research UI and data reliability
+# NOVA Android 15.11.3 — transparent signals and verified price timestamps
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
 
-## 15.11.2 — Liquid Glass research UI and data reliability
+## 15.11.3 — transparent signals and verified price timestamps
+
+- BUY/SELL research stances require at least 75% evidence coverage; chart-only output (60%) is WAIT.
+- Web research is queried independently for Ayar, Silver Fund, BTC and ETH. A search packet cannot be reused for a different asset.
+- Each active factor exposes its score, effective weight, quality, provider/source and detail in the Android report.
+- Nobitex prices remain in toman after RLS-to-toman conversion, but are called live only when the trade endpoint supplies an exchange timestamp. Binance uses the public 24h ticker closeTime.
+- Historical fallback prices carry the candle timestamp and are explicitly not live.
+- TSETMC prices remain in rial and the UI also displays the equivalent toman value (rial / 10).
+- Android package metadata is synchronized to versionCode 168 / versionName 15.11.3.
 
 - The four main asset recommendations now appear as compact, consecutive cards. Full risk, model, factor, chart and source diagnostics are available through a per-asset disclosure control.
 - Primary cards use a darker translucent surface with restrained gradient edges, while preserving the native Jetpack Compose implementation and Persian RTL layout.

@@ -877,29 +877,59 @@ def test_internal_research_signal_web_evidence_is_asset_specific_and_cited():
     assert result["web_asset"] == "BTC"
 
 
-def test_binance_ticker_uses_exchange_last_trade_time(monkeypatch):
+def test_binance_quote_uses_actual_recent_trade_time_not_24h_close_time(monkeypatch):
     data_fetcher = _load_android_module(
-        "_nova_binance_exchange_timestamp_test", "data_fetcher.py"
+        "_nova_binance_recent_trade_timestamp_test", "data_fetcher.py"
+    )
+    now_ms = int(pd.Timestamp.now(tz="UTC").timestamp() * 1000)
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            # Deliberately unsorted: the latest event time must win.
+            return [
+                {"id": 10, "price": "89999.0", "time": now_ms - 5000},
+                {"id": 12, "price": "90002.5", "time": now_ms - 1000},
+                {"id": 11, "price": "90001.0", "time": now_ms - 3000},
+            ]
+
+    calls = []
+    def fake_get(url, *, params, timeout):
+        calls.append((url, params, timeout))
+        return FakeResponse()
+
+    monkeypatch.setattr(data_fetcher.requests, "get", fake_get)
+    result = data_fetcher.fetch_crypto_ticker("BTC/USDT", "binance")
+
+    assert calls == [(
+        "https://data-api.binance.vision/api/v3/trades",
+        {"symbol": "BTCUSDT", "limit": 1},
+        12,
+    )]
+    assert result["price"] == 90002.5
+    assert result["last_trade_at"] == pd.to_datetime(
+        now_ms - 1000, unit="ms", utc=True
+    ).isoformat()
+    assert result["timestamp_source"] == "GET /api/v3/trades.time"
+    assert result["provider"] == "Binance public recent trades"
+    assert result["unit"] == "USDT"
+
+
+def test_binance_quote_rejects_recent_trade_without_valid_exchange_time(monkeypatch):
+    data_fetcher = _load_android_module(
+        "_nova_binance_invalid_recent_trade_test", "data_fetcher.py"
     )
 
     class FakeResponse:
         def raise_for_status(self):
             return None
         def json(self):
-            return {
-                "symbol": "BTCUSDT",
-                "lastPrice": "90000.0",
-                "closeTime": 1795861200000,
-            }
+            return [{"price": "90000.0", "closeTime": 1795861200000}]
 
     monkeypatch.setattr(data_fetcher.requests, "get", lambda *a, **k: FakeResponse())
-    result = data_fetcher.fetch_crypto_ticker("BTC/USDT", "binance")
-
-    assert result["price"] == 90000.0
-    assert result["last_trade_at"] == pd.to_datetime(
-        1795861200000, unit="ms", utc=True
-    ).isoformat()
-    assert result["timestamp_source"] == "exchange_closeTime"
+    with pytest.raises(ValueError, match="no valid timestamped trade"):
+        data_fetcher.fetch_crypto_ticker("BTC/USDT", "binance")
 
 
 def test_nobitex_quote_does_not_claim_live_when_exchange_trade_time_is_missing(monkeypatch):

@@ -5,11 +5,11 @@ Updated: 2026-11-29 (Asia/Baku)
 ## Current checkpoint
 
 - Mission state: active; execution occurs only during an active ChatGPT session.
-- Current cycle: 3 — timestamp-aware crypto quote fallback and APK-version CI validation. Product tests and APK assembly passed on the first run, but the CI's hard-coded version assertion failed; a workflow fix is now committed and its rerun is pending.
+- Current cycle: 4 — correct Binance trade-event timestamps; cycle 3 APK version check is still being retried in parallel.
 - Source baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
 - Last engineering commit: `8b4b63a0416ad1a6bcc67369b4a26f2a835010f5`.
 - Qualified successful cycles: 2 of 20.
-- Failed mission workflow attempts: 1 (Bootstrap #130 failed in the APK package/version assertion only; regression tests, smoke tests and Gradle build had passed. Upload was correctly skipped).
+- Failed mission workflow attempts: 1 confirmed (#130 failed at old hard-coded APK version grep; regression tests, smoke and Gradle succeeded, artifact upload skipped). #131–#133 still in progress at last checkpoint.
 - Pre-mission baseline: Bootstrap #127 had 410 passed / 3 failed; live diagnostic #17 passed. Historical baseline failure is not included in mission attempt count.
 
 ## Cycle 1 — partial-evidence research and point-in-time news diagnostics
@@ -51,6 +51,17 @@ Engineering commit: `8b4b63a0416ad1a6bcc67369b4a26f2a835010f5`.
 - Live #20 (`46196022828`) succeeded with four real assets and provenance validation `ok=true`. BTC/ETH happened to have fresh Nobitex trade times, so live fallback was not exercised by this run; fallback behavior is covered by mocked regression tests.
 - Bootstrap #131 is checking the first sed-based parser. The AWK parser is in #132, but its variable interpolation required one further shell correction. This commit now uses simple shell variable concatenation; the next run validates it.
 - Before the mission can count this cycle, the corrected bootstrap must pass, upload an APK and the APK must be downloaded and verified.
+- Bootstrap #131 (`46196611323`) / #132 (`46196739389`) / #133 (`46196799594`) are concurrent retries of the APK-version check. #130 failure is confirmed. Cycle 3 does not count until a corrected workflow uploads and verifies APK v176.
+- Binance timestamp source audit found a second defect: `/api/v3/ticker/24hr.closeTime` is not the event timestamp of an individual last trade. A separate follow-up cycle replaces this with actual `/api/v3/trades.time` and a contract regression test.
+
+## Cycle 4 — use actual Binance trade event time
+
+Source commit pending; validation pending:
+- Replaced /api/v3/ticker/24hr.closeTime with GET /api/v3/trades time field for the fallback quote timestamp.
+- Uses Binance public market-data host for Binance and Binance.US host for Binance.US.
+- Validates non-empty recent trade rows, positive trade price and positive millisecond event timestamp; chooses the greatest event time defensively.
+- Added contract tests for endpoint, params, unsorted rows, actual time and rejection of rows that only carry closeTime.
+- Bumped versionCode to 177 and versionName to 15.12.2.
 
 ## Remaining engineering work
 

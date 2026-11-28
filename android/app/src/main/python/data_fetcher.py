@@ -430,33 +430,53 @@ def estimate_available_depth(orderbook: dict, side: str, max_slippage_bps: float
 
 
 def fetch_crypto_ticker(symbol: str = "BTC/USDT", exchange_id: str = "binance") -> dict:
-    """Fetch a public 24h ticker with the exchange's last-trade event timestamp."""
+    """Fetch the latest public trade and use that trade's event timestamp."""
     exchange_key = (exchange_id or "binance").strip().lower()
-    hosts = {"binance": "https://api.binance.com", "binanceus": "https://api.binance.us"}
+    hosts = {
+        "binance": "https://data-api.binance.vision",
+        "binanceus": "https://api.binance.us",
+    }
     if exchange_key not in hosts:
         raise ValueError(f"Unsupported spot ticker exchange: {exchange_id}")
     pair = (symbol or "").strip().upper().replace("/", "").replace("-", "")
     if not pair or not pair.isalnum():
         raise ValueError(f"Invalid spot ticker symbol: {symbol!r}")
+
     response = requests.get(
-        f"{hosts[exchange_key]}/api/v3/ticker/24hr",
-        params={"symbol": pair}, timeout=12,
+        f"{hosts[exchange_key]}/api/v3/trades",
+        params={"symbol": pair, "limit": 1},
+        timeout=12,
     )
     response.raise_for_status()
     payload = response.json()
-    price = float(payload.get("lastPrice") or 0.0) if isinstance(payload, dict) else 0.0
-    close_time = payload.get("closeTime") if isinstance(payload, dict) else None
-    last_trade_at = (
-        pd.to_datetime(int(close_time), unit="ms", utc=True).isoformat()
-        if close_time not in (None, "", 0, "0") else None
-    )
-    if not price > 0:
-        raise ValueError(f"{exchange_key} returned an invalid spot price for {pair}")
+    if not isinstance(payload, list) or not payload:
+        raise ValueError(f"{exchange_key} returned no recent trades for {pair}")
+
+    valid_trades = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        try:
+            price = float(item.get("price") or 0.0)
+            trade_time_ms = int(item.get("time") or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if price > 0 and trade_time_ms > 0:
+            valid_trades.append((trade_time_ms, price))
+    if not valid_trades:
+        raise ValueError(f"{exchange_key} returned no valid timestamped trade for {pair}")
+
+    # Binance documents recent trades in chronological order; max() also
+    # protects us if a compatible provider returns the list unsorted.
+    trade_time_ms, price = max(valid_trades, key=lambda row: row[0])
+    last_trade_at = pd.to_datetime(trade_time_ms, unit="ms", utc=True).isoformat()
     return {
-        "symbol": pair, "price": price,
-        "provider": exchange_key.title() + " public 24h ticker",
-        "updated_at": last_trade_at, "last_trade_at": last_trade_at,
-        "timestamp_source": "exchange_closeTime" if last_trade_at else "unknown",
+        "symbol": pair,
+        "price": price,
+        "provider": exchange_key.title() + " public recent trades",
+        "updated_at": last_trade_at,
+        "last_trade_at": last_trade_at,
+        "timestamp_source": "GET /api/v3/trades.time",
         "unit": "USDT" if pair.endswith("USDT") else "quote",
     }
 

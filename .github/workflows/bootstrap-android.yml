@@ -226,10 +226,10 @@ jobs:
           NEW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           OLD_APK="$(find previous-installed-debug -name '*.apk' -print -quit 2>/dev/null || true)"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$NEW_APK"
-          EXPECTED_VERSION_CODE="$(sed -nE 's/^[[:space:]]*versionCode[[:space:]]*=[[:space:]]*([0-9]+).*/\\1/p' android/app/build.gradle.kts | head -1)"
-          EXPECTED_VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' android/app/build.gradle.kts | head -1)"
-          EXPECTED_VERSION_SUFFIX="$(sed -nE 's/^[[:space:]]*versionNameSuffix[[:space:]]*=[[:space:]]*"([^"]*)".*/\\1/p' android/app/build.gradle.kts | head -1)"
-          EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME}${EXPECTED_VERSION_SUFFIX}"
+          EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
+          EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
+          EXPECTED_VERSION_SUFFIX="$(awk -F= '/^[[:space:]]*versionNameSuffix[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
+          EXPECTED_VERSION_NAME="\${EXPECTED_VERSION_NAME}\${EXPECTED_VERSION_SUFFIX}"
           if [ -z "$EXPECTED_VERSION_CODE" ] || [ -z "$EXPECTED_VERSION_NAME" ]; then
             echo "::error::Could not derive the expected Android version from android/app/build.gradle.kts"
             exit 1

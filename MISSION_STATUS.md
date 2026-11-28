@@ -49,7 +49,7 @@ Engineering commit: `8b4b63a0416ad1a6bcc67369b4a26f2a835010f5`.
 - Bumped Android versionCode to 176 and versionName to 15.12.1.
 - Bootstrap #130 (`46196022835`) — tests and Gradle APK assembly passed, but the verification step's hard-coded expectation for versionCode 175 / 15.12.0-debug caused the workflow to fail and skip artifact upload.
 - Live #20 (`46196022828`) succeeded with four real assets and provenance validation `ok=true`. BTC/ETH happened to have fresh Nobitex trade times, so live fallback was not exercised by this run; fallback behavior is covered by mocked regression tests.
-- The first repair makes the workflow derive expected versionCode, versionName and debug suffix directly from the Gradle file rather than pinning an old literal. Validation rerun pending.
+- The first repair's sed capture group was over-escaped; Bootstrap #131 is validating that attempt. The workflow has now been revised again to use shell-tested AWK extraction for versionCode, versionName and debug suffix; the next run will validate the AWK correction.
 - Before the mission can count this cycle, the corrected bootstrap must pass, upload an APK and the APK must be downloaded and verified.
 
 ## Remaining engineering work

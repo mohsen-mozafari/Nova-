@@ -882,31 +882,144 @@ private fun AnalysisResults(raw: String) {
         }
     }
 
+    val readiness = payload.optJSONObject("data_readiness")
+    val readinessMessage = readiness?.optString("message").orEmpty()
     if (payload.optBoolean("is_synthetic")) {
         InfoCard(payload.optString("note", "این گزارش با دادهٔ مصنوعی تولید شده است و فقط برای تست رابط است."))
     } else if (!complete) {
-        val missing = payload.optJSONArray("missing_assets") ?: JSONArray()
-        val missingText = (0 until missing.length()).joinToString("، ") { missing.optString(it) }
-        InfoCard("تحلیل چهار‌دارایی کامل نیست. دارایی‌های غایب: " + (missingText.ifBlank { "نامشخص" }) + ". این گزارش فقط برای عیب‌یابی داده است.")
+        val missingAssets = payload.optJSONArray("missing_assets") ?: JSONArray()
+        val fallbackMessage = "تحلیل چهار‌دارایی کامل نیست؛ دارایی‌های ناموجود: " +
+            (0 until missingAssets.length()).joinToString("، ") { missingAssets.optString(it) }
+        InfoCard(readinessMessage.ifBlank { fallbackMessage })
     } else if (!payload.optBoolean("decision_evidence_ready")) {
-        InfoCard("چهار دارایی دریافت شده‌اند، اما همهٔ شواهد اجباری حاضر نیستند. وضعیت هر گیت را در کارت هر دارایی ببین؛ هیچ تصمیم ناقصی نباید سیگنال کامل تلقی شود.")
+        InfoCard("هر چهار دارایی دریافت شده‌اند؛ اما گیت تصمیم‌گیری هنوز اجازهٔ خروجی معاملاتی نمی‌دهد. دلیل هر گیت را در کارت همان دارایی ببین.")
     }
-    if (payload.optString("note").isNotBlank()) {
-        Text(payload.optString("note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val fullNote = payload.optString("note").trim()
+    val supplementalNote = if (readinessMessage.isNotBlank()) fullNote.removePrefix(readinessMessage).trim(' ', '؛', '.') else fullNote
+    if (supplementalNote.isNotBlank()) {
+        Text(supplementalNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val diagnostics = payload.optJSONObject("diagnostics") ?: JSONObject()
-    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
-    val macroErrors = diagnostics.optJSONArray("macro_errors") ?: JSONArray()
-    val aiErrors = diagnostics.optJSONArray("ai_errors") ?: JSONArray()
-    if (marketErrors.length() > 0 || macroErrors.length() > 0 || aiErrors.length() > 0) {
-        FriendlyJsonPanel("عیب‌یابی منابع و اتصال‌ها", diagnostics.toString())
-    }
+    DiagnosticsSummaryPanel(diagnostics, complete, readiness)
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
         AssetResearchCard(asset)
     }
     if (payload.optBoolean("recorded")) {
         InfoCard("تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.")
+    }
+}
+
+private fun readableDiagnosticError(raw: String): String {
+    val value = raw.lowercase()
+    return when {
+        "403" in value || "forbidden" in value -> "دسترسی درخواست از سمت سرویس‌دهنده رد شد (HTTP 403)."
+        "429" in value || "too many requests" in value || "rate limit" in value -> "محدودیت تعداد درخواست‌های سرویس‌دهنده فعال شده است (HTTP 429)."
+        "timeout" in value || "timed out" in value -> "سرویس در مهلت تعیین‌شده پاسخ نداد؛ اتصال یا زمان پاسخ را بررسی کن."
+        "connectionerror" in value || "name resolution" in value || "name or service not known" in value -> "اتصال به سرویس برقرار نشد؛ اینترنت یا دسترسی شبکه را بررسی کن."
+        "sslerror" in value || "certificate verify failed" in value -> "اعتبارسنجی اتصال امن سرویس ناموفق بود."
+        "empty" in value || "no candles" in value || "no data" in value -> "سرویس داده‌ای برای این نماد یا بازه برنگرداند."
+        else -> raw.take(280).ifBlank { "علت فنی از سوی سرویس گزارش نشده است." }
+    }
+}
+
+@Composable
+private fun DiagnosticList(title: String, items: JSONArray, fallback: Boolean = false) {
+    if (items.length() == 0) return
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        for (index in 0 until minOf(items.length(), 6)) {
+            val item = items.optJSONObject(index) ?: continue
+            val provider = item.optString(
+                "provider",
+                item.optString("asset", item.optString("primary_provider", "منبع داده"))
+            )
+            val raw = item.optString(
+                "message",
+                item.optString("error", item.optString("fallback_reason", item.optString("reason", "")))
+            )
+            val message = if (fallback && raw.isBlank()) {
+                "از منبع جایگزین استفاده شد."
+            } else readableDiagnosticError(raw)
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(9.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(provider, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (items.length() > 6) {
+            Text("${items.length() - 6} مورد دیگر", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsSummaryPanel(
+    diagnostics: JSONObject,
+    complete: Boolean,
+    readiness: JSONObject?
+) {
+    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+    val macroErrors = diagnostics.optJSONArray("macro_errors") ?: JSONArray()
+    val aiErrors = diagnostics.optJSONArray("ai_errors") ?: JSONArray()
+    val fallbacks = diagnostics.optJSONArray("provider_fallbacks") ?: JSONArray()
+    val hasDetails = marketErrors.length() + macroErrors.length() + aiErrors.length() + fallbacks.length() > 0
+    val missing = readiness?.optJSONArray("missing_assets") ?: JSONArray()
+    if (complete && !hasDetails) return
+
+    var expanded by remember(diagnostics.toString(), complete) { mutableStateOf(false) }
+    val blocking = !complete
+    val title = if (blocking) "دریافت دادهٔ اصلی ناقص است" else "وضعیت منابع جانبی"
+    val subtitle = if (blocking) {
+        val count = readiness?.optInt("received_assets", 0) ?: 0
+        val missingText = (0 until missing.length()).joinToString("، ") { missing.optString(it) }
+        "${count} از ۴ دارایی اصلی دریافت شده‌اند؛ موارد ناموجود: ${missingText.ifBlank { "نامشخص" }}"
+    } else {
+        "تحلیل چهار دارایی انجام شده است؛ خطاهای زیر فقط مربوط به تلاش‌های جانبی یا منابع جایگزین هستند."
+    }
+
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
+    ) {
+        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall,
+                        color = if (blocking) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(if (expanded) "بستن" else "جزئیات", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            if (expanded) {
+                if (marketErrors.length() > 0) {
+                    DiagnosticList(
+                        if (blocking) "خطاهای دریافت دارایی‌های اصلی" else "خطاهای اولیه‌ای که بازیابی شده‌اند",
+                        marketErrors
+                    )
+                }
+                if (macroErrors.length() > 0) DiagnosticList("منابع جانبی بازار و ارز (غیرمسدودکننده)", macroErrors)
+                if (aiErrors.length() > 0) DiagnosticList("نظر دوم هوش مصنوعی (اختیاری)", aiErrors)
+                if (fallbacks.length() > 0) DiagnosticList("منابع جایگزین استفاده‌شده", fallbacks, fallback = true)
+                if (!hasDetails) {
+                    Text("جزئیات خطای provider ثبت نشده است؛ اتصال شبکه و دسترسی به منابع اصلی را بررسی کن.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
     }
 }
 

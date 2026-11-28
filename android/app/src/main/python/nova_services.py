@@ -199,6 +199,105 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     }
 
 
+def _humanize_provider_error(raw_error: Any) -> str:
+    """Convert common transport failures into actionable Persian messages."""
+    raw = str(raw_error or "").strip()
+    lowered = raw.lower()
+    if "403" in lowered or "forbidden" in lowered:
+        return "دسترسی درخواست از سمت سرویس‌دهنده رد شد (HTTP 403)"
+    if "429" in lowered or "too many requests" in lowered or "rate limit" in lowered:
+        return "محدودیت تعداد درخواست‌های سرویس‌دهنده فعال شده است (HTTP 429)"
+    if "timeout" in lowered or "timed out" in lowered:
+        return "سرویس در مهلت تعیین‌شده پاسخ نداد؛ اتصال یا زمان پاسخ را بررسی کن"
+    if "connectionerror" in lowered or "name or service not known" in lowered or "name resolution" in lowered:
+        return "اتصال به سرویس برقرار نشد؛ اینترنت یا دسترسی شبکه را بررسی کن"
+    if "sslerror" in lowered or "certificate verify failed" in lowered:
+        return "اعتبارسنجی اتصال امن سرویس ناموفق بود"
+    if "empty" in lowered or "no candles" in lowered or "no data" in lowered:
+        return "سرویس داده‌ای برای این نماد یا بازه برنگرداند"
+    return raw[:280] or "علت فنی از سوی سرویس گزارش نشده است"
+
+
+def _build_data_readiness(
+    validation: dict[str, Any],
+    diagnostics: dict[str, Any] | None,
+    *,
+    synthetic: bool = False,
+) -> dict[str, Any]:
+    """Separate required watchlist failures from optional context/provider warnings."""
+    diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
+    count = int(validation.get("count") or 0)
+    missing = [str(item) for item in (validation.get("missing") or [])]
+    complete = bool(validation.get("ok"))
+    market_errors = list(diagnostics.get("market_errors") or [])
+    macro_errors = list(diagnostics.get("macro_errors") or [])
+    ai_errors = list(diagnostics.get("ai_errors") or [])
+    fallbacks = list(diagnostics.get("provider_fallbacks") or [])
+
+    def normalize(items):
+        normalized = []
+        for item in items:
+            if not isinstance(item, dict):
+                normalized.append({"provider": "منبع داده", "error": str(item), "message": _humanize_provider_error(item)})
+                continue
+            raw = str(item.get("error") or item.get("fallback_reason") or item.get("reason") or "")
+            normalized.append({
+                "provider": str(item.get("provider") or item.get("asset") or item.get("primary_provider") or "منبع داده"),
+                "error": raw[:420],
+                "message": _humanize_provider_error(raw),
+            })
+        return normalized
+
+    blocking_errors = normalize(market_errors) if not complete else []
+    optional_errors = {
+        "macro": normalize(macro_errors),
+        "ai": normalize(ai_errors),
+    }
+    normalized_fallbacks = normalize(fallbacks)
+
+    if synthetic:
+        status = "DEMO"
+        message = "این گزارش با دادهٔ آزمایشی ساخته شده است و برای ارزیابی بازار واقعی معتبر نیست."
+    elif complete:
+        status = "COMPLETE"
+        message = "گزارش کامل است: هر ۴ دارایی اصلی دریافت شده‌اند."
+        optional_count = len(optional_errors["macro"]) + len(optional_errors["ai"]) + len(normalized_fallbacks)
+        if optional_count:
+            message += " بعضی منابع جانبی یا جایگزین محدودیت داشته‌اند، اما این موارد مانع تحلیل پایهٔ چهار دارایی نشده‌اند."
+    elif count > 0:
+        status = "PARTIAL"
+        names = "، ".join(missing) if missing else "نامشخص"
+        message = f"دادهٔ اصلی ناقص است: {count} از ۴ دارایی دریافت شد؛ موارد ناموجود: {names}."
+        if blocking_errors:
+            causes = [
+                f"{item['provider']}: {item['message']}"
+                for item in blocking_errors[:4]
+            ]
+            message += " علت‌های شناسایی‌شده: " + "؛ ".join(causes) + "."
+        else:
+            message += " برای دارایی‌های ناموجود، خطای provider ثبت نشده؛ اتصال شبکه و منبع نماد را بررسی کن."
+    else:
+        status = "UNAVAILABLE"
+        message = "دادهٔ هیچ‌یک از چهار دارایی اصلی دریافت نشد؛ اتصال اینترنت و دسترسی به TSETMC/نوبیتکس را بررسی کن."
+        if blocking_errors:
+            causes = [
+                f"{item['provider']}: {item['message']}"
+                for item in blocking_errors[:4]
+            ]
+            message += " علت‌های شناسایی‌شده: " + "؛ ".join(causes) + "."
+
+    return {
+        "status": status,
+        "received_assets": count,
+        "required_assets": 4,
+        "missing_assets": missing,
+        "blocking_errors": blocking_errors,
+        "optional_errors": optional_errors,
+        "provider_fallbacks": normalized_fallbacks,
+        "message": message,
+    }
+
+
 def run_watchlist_analysis(
     *,
     synthetic: bool = False,
@@ -229,21 +328,11 @@ def run_watchlist_analysis(
     serialized = [_serialize_report(report, price, journal_ids) for report, price in reports]
     validation = validate_required_assets(reports)
     complete = bool(validation.get("ok"))
+    data_readiness = _build_data_readiness(validation, pipeline_diagnostics, synthetic=synthetic)
     note = (
         "داده‌ها مصنوعی‌اند؛ این نتایج فقط برای آزمون‌اند و نباید مبنای تصمیم مالی قرار گیرند."
-        if synthetic else
-        "دادهٔ بازار از providerهای واقعی دریافت شده است؛ فقط با کامل بودن هر چهار دارایی، تازگی داده و عبور از گیت‌های ریسک می‌توان گزارش را کامل دانست."
+        if synthetic else data_readiness["message"]
     )
-    if not complete and not synthetic:
-        missing = validation.get("missing") or []
-        note = "فهرست چهار‌دارایی ناقص است؛ خروجی فقط عیب‌یابی داده است و هیچ تصمیم خرید/فروش کامل صادر نمی‌شود. موارد ناموجود: " + ", ".join(missing)
-    if not serialized and pipeline_diagnostics:
-        details = []
-        for group in ("market_errors", "macro_errors"):
-            for item in pipeline_diagnostics.get(group, []):
-                details.append(str(item.get("provider", "منبع")) + ": " + str(item.get("error", "خطای نامشخص")))
-        if details:
-            note += " جزئیات خطا: " + " | ".join(details[:5])
 
     quality_values = [float(item.get("data_quality") or 0.0) for item in serialized]
     average_quality = (sum(quality_values) / len(quality_values)) if quality_values else 0.0
@@ -280,6 +369,7 @@ def run_watchlist_analysis(
         "complete_watchlist": complete,
         "validation": validation,
         "missing_assets": validation.get("missing", []),
+        "data_readiness": data_readiness,
         "decision_evidence_ready": complete and not synthetic and all(
             (item.get("decision_gate") or {}).get("status") == "READY" for item in serialized
         ),

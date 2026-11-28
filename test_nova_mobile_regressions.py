@@ -976,3 +976,94 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
     assert signal["news_score"] == 0.7
     assert signal["web_score"] is not None
     assert signal["is_probability"] is False
+
+
+def test_partial_watchlist_report_explains_missing_asset_provider_error(monkeypatch):
+    """A partial result must retain actionable cause details even when some asset cards render."""
+    from types import SimpleNamespace
+
+    watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    services = _load_android_module("nova_services", "nova_services.py")
+    report = SimpleNamespace(symbol="BTC/Nobitex")
+    diagnostics = {
+        "market_errors": [{
+            "provider": "TSETMC · صندوق سیلور",
+            "error": "HTTPError: 403 Client Error: Forbidden",
+        }],
+        "macro_errors": [{
+            "provider": "USDTIRT",
+            "error": "HTTPError: 403 Client Error: Forbidden",
+        }],
+        "provider_fallbacks": [],
+        "ai_errors": [],
+    }
+    monkeypatch.setattr(
+        watchlist, "analyze_watchlist",
+        lambda **kwargs: ([(report, 100.0)], {"_diagnostics": diagnostics}),
+    )
+    monkeypatch.setattr(
+        services, "_serialize_report",
+        lambda item, price, journal_ids: {
+            "symbol": item.symbol, "data_quality": 0.8,
+            "factor_summary": {"total": 0, "active": 0},
+            "probability_model": {"fitted": False, "calibrated": False},
+            "final_decision": {},
+        },
+    )
+
+    result = services.run_watchlist_analysis(
+        synthetic=False, use_news=False, use_ai=False,
+        use_orderbook=False, record_to_journal=False,
+    )
+
+    assert result["complete_watchlist"] is False
+    assert result["asset_count"] == 1
+    assert result["data_readiness"]["status"] == "PARTIAL"
+    assert result["data_readiness"]["received_assets"] == 1
+    assert result["data_readiness"]["missing_assets"] == ["عیار", "سیلور", "ETH"]
+    assert result["data_readiness"]["blocking_errors"][0]["provider"] == "TSETMC · صندوق سیلور"
+    assert "TSETMC" in result["note"]
+    assert "403" in result["note"]
+    # Optional macro failures must not be mislabeled as a second missing core asset.
+    assert result["data_readiness"]["optional_errors"]["macro"][0]["provider"] == "USDTIRT"
+
+
+def test_complete_watchlist_keeps_optional_macro_errors_non_blocking(monkeypatch):
+    """A complete four-asset report stays complete when only optional FX context is unavailable."""
+    from types import SimpleNamespace
+
+    watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    services = _load_android_module("nova_services", "nova_services.py")
+    symbols = ("عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "ETH/Nobitex")
+    reports = [(SimpleNamespace(symbol=symbol), 100.0) for symbol in symbols]
+    diagnostics = {
+        "market_errors": [],
+        "macro_errors": [{"provider": "USDTIRT", "error": "HTTPError: 403 Forbidden"}],
+        "provider_fallbacks": [],
+        "ai_errors": [],
+    }
+    monkeypatch.setattr(
+        watchlist, "analyze_watchlist",
+        lambda **kwargs: (reports, {"_diagnostics": diagnostics}),
+    )
+    monkeypatch.setattr(
+        services, "_serialize_report",
+        lambda item, price, journal_ids: {
+            "symbol": item.symbol, "data_quality": 0.8,
+            "factor_summary": {"total": 0, "active": 0},
+            "probability_model": {"fitted": False, "calibrated": False},
+            "final_decision": {},
+        },
+    )
+
+    result = services.run_watchlist_analysis(
+        synthetic=False, use_news=False, use_ai=False,
+        use_orderbook=False, record_to_journal=False,
+    )
+
+    assert result["complete_watchlist"] is True
+    assert result["data_readiness"]["status"] == "COMPLETE"
+    assert result["data_readiness"]["blocking_errors"] == []
+    assert result["data_readiness"]["optional_errors"]["macro"][0]["provider"] == "USDTIRT"
+    assert "گزارش کامل است" in result["data_readiness"]["message"]
+

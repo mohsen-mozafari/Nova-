@@ -42,12 +42,16 @@ def test_exact_learning_context_is_used(monkeypatch):
 def test_future_news_is_skipped():
     from news_analyzer import news_event_score
     df = pd.DataFrame([
-        {"title": "bullish today", "description": "surge", "published_at": "2025-01-01T10:00:00Z", "source": "A"},
-        {"title": "future crash", "description": "crash", "published_at": "2025-01-02T10:00:00Z", "source": "B"},
+        {"title": "Gold market price is bullish today", "description": "Gold prices surge on market demand",
+         "published_at": "2025-01-01T10:00:00Z", "source": "A"},
+        {"title": "Gold market price faces a future crash", "description": "Gold market crash tomorrow",
+         "published_at": "2025-01-02T10:00:00Z", "source": "B"},
     ])
-    out = news_event_score(df, as_of="2025-01-01T12:00:00Z")
-    assert out["article_count"] == 2  # report count preserves supplied rows
-    assert out["score"] > -0.5  # future bearish article must not dominate the score
+    out = news_event_score(df, target="gold", as_of="2025-01-01T12:00:00Z")
+    assert out["article_count"] == 1
+    assert len(out["articles"]) == 1
+    assert out["articles"][0]["source"] == "A"
+    assert out["score"] > 0.0  # future bearish article must not dominate the score
 
 
 def test_historical_live_rss_is_blocked():

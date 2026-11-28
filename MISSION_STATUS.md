@@ -5,6 +5,7 @@ Updated: 2026-11-29 (Asia/Baku)
 ## Current checkpoint
 
 - Mission state: active; execution occurs only during an active ChatGPT session.
+- Immediate APK recovery priority: #135 is currently running regression tests; its artifact list was empty before build. A new bootstrap run is triggered by this commit, and the workflow now uploads a recovery APK immediately after Gradle assembly, before version/signing verification.
 - Current cycle: 5 — harden external AI evidence sanitization at the provider-router boundary; cycle 3 and cycle 4 workflows are pending.
 - Source baseline before mission: `9f9cc51cdf5632cb7215124e0c62365869fe5485`.
 - Last engineering commit: `56b23d820390cf963e687e79fab537e0d8b364e8`.

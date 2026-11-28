@@ -798,20 +798,6 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
     validation = validate_required_assets(reports)
     if strict_required_assets and not validation["ok"]:
         raise RuntimeError(f"mandatory watchlist incomplete: missing={validation['missing']}, count={validation['count']}")
-    if not strict_required_assets and not validation["ok"]:
-        # Keep partial observations visible, but retain the exact provider failures
-        # so Android can explain why a requested asset did not arrive.
-        diagnostics = {
-            "watchlist": validation,
-            "market_errors": required_failures,
-            "macro_errors": macro_failures,
-            "provider_fallbacks": provider_fallbacks,
-            "successful_assets": [str(getattr(report, "symbol", "")) for report, _ in reports],
-            "analysis_available": bool(reports),
-            "decision_status": "NOT_EVALUATED_INCOMPLETE_WATCHLIST",
-            "message": "دادهٔ یک یا چند دارایی دریافت نشد؛ گزارش ناقص فقط برای عیب‌یابی است و تصمیم معاملاتی صادر نشده است.",
-        }
-        return reports, {"_diagnostics": diagnostics}
     # External web evidence is queried independently for each instrument.
     web_research_by_asset = {}
     if use_news and not use_synthetic and os.environ.get("FIRECRAWL_API_KEY", "").strip():

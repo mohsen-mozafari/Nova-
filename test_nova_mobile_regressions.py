@@ -178,13 +178,25 @@ def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_impo
     monkeypatch.setenv("NOVA_USE_NUMPY_ML", "1")
     bridge = _load_android_module("_nova_android_bridge_compat_test", "android_bridge.py")
 
-    previous = {
-        name: sys.modules.get(name)
-        for name in (
-            "sklearn", "sklearn.linear_model", "sklearn.pipeline",
-            "sklearn.preprocessing", "sklearn.calibration", "sklearn.metrics",
-        )
-    }
+    module_names = (
+        "sklearn", "sklearn.linear_model", "sklearn.linear_model._logistic",
+        "sklearn.pipeline", "sklearn.preprocessing", "sklearn.preprocessing._data",
+        "sklearn.calibration", "sklearn.frozen", "sklearn.frozen._frozen",
+        "sklearn.metrics", "sklearn.metrics._classification", "sklearn.metrics._ranking",
+    )
+    missing = object()
+    previous = {name: sys.modules.get(name, missing) for name in module_names}
+    # Importing a submodule also writes it onto the parent package as an
+    # attribute. Restore those links too, otherwise this test can pollute the
+    # host's real scikit-learn package for tests that run later.
+    parent_attributes = []
+    for name in module_names:
+        if "." not in name:
+            continue
+        parent_name, attribute = name.rsplit(".", 1)
+        parent = sys.modules.get(parent_name)
+        if parent is not None:
+            parent_attributes.append((parent, attribute, getattr(parent, attribute, missing)))
     try:
         bridge._install_android_ml_compat()
         assert os.environ["NOVA_USE_NUMPY_ML"] == "1"
@@ -209,10 +221,18 @@ def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_impo
         assert callable(roc_auc_score)
     finally:
         for name, old_module in previous.items():
-            if old_module is None:
+            if old_module is missing:
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = old_module
+        for parent, attribute, old_value in parent_attributes:
+            if old_value is missing:
+                try:
+                    delattr(parent, attribute)
+                except AttributeError:
+                    pass
+            else:
+                setattr(parent, attribute, old_value)
 
 
 def test_iranian_news_snapshot_reads_three_direct_publisher_feeds(monkeypatch):

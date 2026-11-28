@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class NovaPage(val label: String) {
-    HOME("خانه"), ANALYSIS("تحلیل"), NEWS("اخبار"), WEB("جست‌وجوی وب"),
+    HOME("خانه"), ANALYSIS("تحلیل"), NEWS("اخبار"), TOOLS("امکانات"), WEB("جست‌وجوی وب"),
     BACKTEST("بک‌تست"), PAPER("پیپر"), JOURNAL("دفتر"), MODELS("مدل‌ها"),
     HEALTH("تنظیمات"), UPDATES("آپدیت"), GUIDE("راهنما")
 }
@@ -204,7 +205,7 @@ private fun NovaApp() {
         }) { statusJson = it }
     }
 
-    val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.HEALTH)
+    val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.TOOLS)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(colorScheme = darkColorScheme(
@@ -287,6 +288,7 @@ private fun NovaApp() {
                                         NovaPage.HOME -> "⌂"
                                         NovaPage.ANALYSIS -> "◈"
                                         NovaPage.NEWS -> "▤"
+                                        NovaPage.TOOLS -> "▦"
                                         else -> "⚙"
                                     }, fontSize = 19.sp)
                                 },
@@ -321,8 +323,10 @@ private fun NovaApp() {
                                 task({
                                     PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
                                 }) { analysisJson = it }
-                            }
+                            },
+                            onOpenTools = { page = NovaPage.TOOLS }
                         )
+                        NovaPage.TOOLS -> ToolsPage(onNavigate = { page = it })
                         NovaPage.ANALYSIS -> AnalysisPage(
                             synthetic, { synthetic = it }, useNews, { useNews = it }, useAi, { useAi = it },
                             useOrderbook, { useOrderbook = it }, record, { record = it },
@@ -412,7 +416,7 @@ private fun NovaApp() {
 @Composable
 private fun HomePage(
     statusJson: String, analysisJson: String, busy: Boolean, aiConfigured: Boolean,
-    refresh: () -> Unit, onAnalyze: () -> Unit
+    refresh: () -> Unit, onAnalyze: () -> Unit, onOpenTools: () -> Unit
 ) {
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
@@ -485,6 +489,11 @@ private fun HomePage(
         InfoCard("هنوز گزارشی تولید نشده است. با اجرای تحلیل، دریافت قیمت واقعی، خبرخوان و کنترل کیفیت منابع آغاز می‌شود؛ در صورت ناقص بودن شواهد، برنامه عدم تصمیم را نشان می‌دهد.")
     }
 
+    OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(14.dp)) {
+        Text("مشاهدهٔ همهٔ امکانات و ابزارهای NOVA  →")
+    }
+
     Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
     Text("SYSTEM STATUS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -504,6 +513,57 @@ private fun HomePage(
     OutlinedButton(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp)) { Text("به‌روزرسانی وضعیت برنامه") }
 }
+
+@Composable
+private fun ToolsPage(onNavigate: (NovaPage) -> Unit) {
+    Text("مرکز امکانات NOVA", style = MaterialTheme.typography.headlineSmall)
+    Text("همهٔ بخش‌های برنامه از این صفحه در دسترس‌اند؛ هیچ ابزار اصلی در منوی مخفی جا نمانده است.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val features = listOf(
+        Triple(NovaPage.ANALYSIS, "تحلیل چهار دارایی", "خروجی چندعاملی، افق‌ها، مدل‌ها و گیت‌های ریسک", "◈"),
+        Triple(NovaPage.NEWS, "مرکز اخبار", "خبرهای ایران، جهان، طلا، نقره و رمزارز", "▤"),
+        Triple(NovaPage.WEB, "جست‌وجوی وب", "پژوهش صفحه‌ها و شواهد بیرونی با Firecrawl", "⌕"),
+        Triple(NovaPage.BACKTEST, "بک‌تست", "آزمون تاریخی، هزینه و گزارش عملکرد", "▥"),
+        Triple(NovaPage.JOURNAL, "دفتر و یادگیری", "تصمیم‌ها، نتیجه‌ها، بازخورد و چرخهٔ یادگیری", "▧"),
+        Triple(NovaPage.MODELS, "مدل‌ها", "وضعیت مدل‌های احتمالی و Champion registry", "⌘"),
+        Triple(NovaPage.PAPER, "پیپر و شبیه‌سازی", "وضعیت محلی و داده‌های فقط‌خواندنی", "◫"),
+        Triple(NovaPage.HEALTH, "اتصال‌ها و تنظیمات", "کلیدهای امن، سلامت providerها و منابع", "⚙"),
+        Triple(NovaPage.UPDATES, "به‌روزرسانی", "بررسی نسخه و دریافت Release", "↻"),
+        Triple(NovaPage.GUIDE, "راهنما", "روش استفاده، محدودیت‌ها و معنی خروجی‌ها", "ⓘ")
+    )
+    features.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pair.forEach { item ->
+                FeatureShortcut(
+                    title = item.second, description = item.third, glyph = item.fourth,
+                    onClick = { onNavigate(item.first) }, modifier = Modifier.weight(1f)
+                )
+            }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun FeatureShortcut(
+    title: String, description: String, glyph: String,
+    onClick: () -> Unit, modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(glyph, color = MaterialTheme.colorScheme.primary, fontSize = 23.sp)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+            Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("ورود به بخش  →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
 @Composable
 private fun AnalysisPage(
     synthetic: Boolean, setSynthetic: (Boolean) -> Unit,

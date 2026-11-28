@@ -1,7 +1,15 @@
-# NOVA Android 15.10.0 — on-device research build
+# NOVA Android 15.10.1 — runtime and news hotfix
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+
+## 15.10.1 — Android runtime and Iranian news hotfix
+
+- Register the bundled NumPy-only estimator compatibility layer under the public and persisted `sklearn.*` module paths used by NOVA champion artifacts. This keeps the Android runtime independent of the unavailable scikit-learn wheel while allowing supported saved estimators to be deserialized.
+- Replace Google News `site:` queries for Iranian publishers with the direct public RSS feeds of IRNA, ISNA and Tasnim. Each publisher is fetched independently; failures and article counts are returned as source health diagnostics.
+- The News page reads general headlines directly from those three publishers. Market-specific Persian relevance filtering remains limited to the analysis/news-factor path.
+- Preserve the historical replay time guard when the direct Iranian RSS helper is called from analysis code.
 
 ## 15.10.0 — usability, source transparency and local analysis
 

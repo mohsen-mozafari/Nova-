@@ -7,7 +7,7 @@ The desktop application continues to use upstream pytse-client.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 from typing import Any
 
@@ -32,7 +32,8 @@ _HEADERS = {
     ),
 }
 _HISTORY_COLUMNS = [
-    "date", "open", "high", "low", "adjClose",
+    "date", "last_trade_at", "last_trade_time",
+    "open", "high", "low", "adjClose",
     "value", "volume", "count", "yesterday", "close",
 ]
 
@@ -141,8 +142,19 @@ class Ticker:
             except ValueError:
                 continue
 
+            raw_time = _to_int(row.get("hEven"), 0)
+            hour, minute, second = raw_time // 10000, (raw_time // 100) % 100, raw_time % 100
+            valid_clock = 0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59
+            last_trade_time = f"{hour:02d}:{minute:02d}:{second:02d}" if valid_clock else ""
+            last_trade_at = (
+                datetime(day.year, day.month, day.day, hour, minute, second,
+                         tzinfo=timezone(timedelta(hours=3, minutes=30))).isoformat()
+                if valid_clock else None
+            )
             records.append({
                 "date": day,
+                "last_trade_at": last_trade_at,
+                "last_trade_time": last_trade_time,
                 "open": _to_int(row.get("priceFirst")),
                 "high": _to_int(row.get("priceMax")),
                 "low": _to_int(row.get("priceMin")),

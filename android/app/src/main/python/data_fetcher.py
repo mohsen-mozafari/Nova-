@@ -44,15 +44,40 @@ def fetch_stock_or_forex(symbol: str, period: str = "1y", interval: str = "1d") 
     except ImportError:
         raise ImportError("yfinance نصب نیست. اجرا کن: pip install yfinance --break-system-packages")
 
-    raw = yf.download(symbol, period=period, interval=interval, progress=False)
-    if raw.empty:
+    try:
+        raw = yf.download(
+            symbol, period=period, interval=interval, progress=False,
+            auto_adjust=False, multi_level_index=False,
+        )
+    except TypeError:
+        raw = yf.download(symbol, period=period, interval=interval, progress=False)
+    if raw is None or raw.empty:
         raise ValueError(f"داده‌ای برای {symbol} پیدا نشد")
 
-    df = raw.reset_index()
-    df.columns = [str(c).lower() for c in df.columns]
-    date_col = "date" if "date" in df.columns else "datetime"
-    df = df.rename(columns={date_col: "date"})
-    return df[["date", "open", "high", "low", "close", "volume"]]
+    df = raw.copy()
+    if isinstance(df.columns, pd.MultiIndex):
+        price_fields = {"open", "high", "low", "close", "volume"}
+        flattened = []
+        for column in df.columns:
+            parts = [
+                str(part).strip().lower().replace(" ", "_")
+                for part in (column if isinstance(column, tuple) else (column,))
+                if str(part).strip()
+            ]
+            flattened.append(next((part for part in parts if part in price_fields), parts[0] if parts else ""))
+        df.columns = flattened
+
+    df = df.reset_index()
+    df.columns = [str(column).strip().lower().replace(" ", "_") for column in df.columns]
+    aliases = {"datetime": "date", "timestamp": "date", "index": "date"}
+    df = df.rename(columns={key: value for key, value in aliases.items() if key in df.columns and value not in df.columns})
+    if "date" not in df.columns:
+        raise ValueError(f"ستون تاریخ در پاسخ Yahoo Finance برای {symbol} موجود نیست: {list(df.columns)}")
+    required = ["date", "open", "high", "low", "close", "volume"]
+    missing = [column for column in required if column not in df.columns]
+    if missing:
+        raise ValueError(f"ستون‌های OHLCV در پاسخ Yahoo Finance برای {symbol} ناقص‌اند: {missing}")
+    return df[required].dropna(subset=["date", "open", "high", "low", "close"]).reset_index(drop=True)
 
 
 def fetch_crypto(symbol: str = "BTC/USDT", exchange_id: str = "binance",
@@ -404,6 +429,33 @@ def estimate_available_depth(orderbook: dict, side: str, max_slippage_bps: float
     return available
 
 
+def fetch_crypto_ticker(symbol: str = "BTC/USDT", exchange_id: str = "binance") -> dict:
+    """Fetch a current public spot quote; candles remain the source for chart history."""
+    exchange_key = (exchange_id or "binance").strip().lower()
+    hosts = {"binance": "https://api.binance.com", "binanceus": "https://api.binance.us"}
+    if exchange_key not in hosts:
+        raise ValueError(f"Unsupported spot ticker exchange: {exchange_id}")
+    pair = (symbol or "").strip().upper().replace("/", "").replace("-", "")
+    if not pair or not pair.isalnum():
+        raise ValueError(f"Invalid spot ticker symbol: {symbol!r}")
+    response = requests.get(
+        f"{hosts[exchange_key]}/api/v3/ticker/price",
+        params={"symbol": pair},
+        timeout=12,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    price = float(payload.get("price") or 0.0) if isinstance(payload, dict) else 0.0
+    if not price > 0:
+        raise ValueError(f"{exchange_key} returned an invalid spot price for {pair}")
+    return {
+        "symbol": pair, "price": price,
+        "provider": exchange_key.title() + " public ticker",
+        "updated_at": pd.Timestamp.now(tz="UTC").isoformat(),
+        "unit": "USDT" if pair.endswith("USDT") else "quote",
+    }
+
+
 def fetch_nobitex_stats(src_currency: str = "btc", dst_currency: str = "usdt") -> dict:
     """
     آمار لحظه‌ای بازار از نوبیتکس (endpoint عمومی /market/stats): آخرین قیمت،
@@ -585,7 +637,10 @@ def fetch_tse(symbol: str) -> pd.DataFrame:
     hist = hist.rename(columns={c: str(c).lower() for c in hist.columns})
     required=["date","open","high","low","close","volume"]; missing=[c for c in required if c not in hist.columns]
     if missing: raise ValueError(f"داده TSE برای {symbol} ستون‌های لازم را ندارد: {missing}")
-    extras=[c for c in hist.columns if c in {"nav","net_asset_value","nav_price","unit_nav","ارزش خالص دارایی"}]
+    extras=[c for c in hist.columns if c in {
+        "nav","net_asset_value","nav_price","unit_nav","ارزش خالص دارایی",
+        "last_trade_at","last_trade_time",
+    }]
     return hist[required+extras].reset_index(drop=True)
 
 

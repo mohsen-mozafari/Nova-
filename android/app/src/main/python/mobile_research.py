@@ -184,8 +184,38 @@ def _balanced_news_records(frames, limit: int, pd, news_analyzer):
             "published_at": str(row.get("published_at") or ""),
             "source": publisher,
             "url": str(row.get("url") or ""),
+            "image_url": str(row.get("image_url") or ""),
         })
     return records, counts
+
+
+def _enrich_missing_article_images(records, *, max_lookup: int = 8) -> None:
+    """Best-effort Open Graph image lookup for RSS items without publisher thumbnails."""
+    candidates = [row for row in records if not row.get("image_url") and str(row.get("url", "")).startswith("https://")]
+    for item in candidates[:max(0, int(max_lookup))]:
+        try:
+            response = requests.get(
+                item["url"], timeout=4,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; NOVA-News/1.0)"},
+                allow_redirects=True,
+            )
+            response.raise_for_status()
+            html = response.text[:500_000]
+            patterns = (
+                r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)["\']',
+                r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\']',
+            )
+            for pattern in patterns:
+                match = re.search(pattern, html, re.IGNORECASE)
+                if match:
+                    url = match.group(1).strip()
+                    if url.startswith("//"):
+                        url = "https:" + url
+                    if url.startswith(("https://", "http://")):
+                        item["image_url"] = url
+                        break
+        except Exception:
+            continue
 
 
 def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
@@ -217,6 +247,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
             errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
     records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer)
+    _enrich_missing_article_images(records, max_lookup=min(8, limit))
     expected_iran = ["IRNA", "ISNA", "Tasnim"]
     expected_global = ["CoinDesk", "Mining.com", "Kitco News"]
     iran_present = sum(1 for name in expected_iran if source_counts.get(name, 0) > 0)

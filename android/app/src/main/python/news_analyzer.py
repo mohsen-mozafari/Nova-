@@ -265,6 +265,7 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
                 rows.append({
                     "title": title, "description": description,
                     "published_at": pub_date, "available_at": ingested_at, "ingested_at": ingested_at, "source": source_name, "url": link,
+                    "image_url": _feed_item_image_url(item) or None,
                 })
         except Exception:
             # یه فید که در دسترس نیست نباید کل تابع رو خراب کنه - از فید بعدی ادامه بده
@@ -557,6 +558,21 @@ def deduplicate_news(df):
     if df is None or df.empty: return pd.DataFrame(columns=["title","description","published_at","source","url"])
     out=df.copy(); out["_key"]=out["title"].map(_normalize_title); out["_hash"]=out["_key"].map(lambda x:hashlib.sha1(x.encode("utf-8")).hexdigest()); out["_w"]=out["source"].map(lambda x:SOURCE_WEIGHTS.get(str(x),.55)); out=out.sort_values(["_hash","_w"],ascending=[True,False]); return out.drop_duplicates("_hash",keep="first").drop(columns=["_key","_hash","_w"]).reset_index(drop=True)
 
+def _feed_item_image_url(item) -> str:
+    """Extract publisher-provided images from RSS/Atom media and enclosure tags."""
+    for child in item.iter():
+        local = _xml_local_name(child.tag)
+        attrs = getattr(child, "attrib", {}) or {}
+        if local in {"thumbnail", "content", "image", "enclosure"}:
+            candidate = attrs.get("url") or attrs.get("href") or attrs.get("src")
+            media_type = str(attrs.get("type") or "").lower()
+            if candidate and (local != "enclosure" or media_type.startswith("image/") or not media_type):
+                value = str(candidate).strip()
+                if value.startswith(("https://", "http://")):
+                    return value
+    return ""
+
+
 def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publisher=None):
     """Fetch one publisher-scoped Google News RSS query and preserve failures."""
     _assert_live_news_allowed(as_of=as_of, source_name="Google News RSS")
@@ -567,7 +583,7 @@ def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publi
         response.raise_for_status()
         root = ET.fromstring(response.content)
     except Exception as exc:
-        frame = pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+        frame = pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url", "image_url"])
         frame.attrs["provider_status"] = [{
             "publisher": label, "status": "failed", "count": 0,
             "error": f"{type(exc).__name__}: {exc}"[:260],
@@ -586,10 +602,11 @@ def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publi
             "source": (item.findtext("source") or publisher or "Google News"),
             "publisher_group": publisher or "",
             "url": item.findtext("link"),
+            "image_url": _feed_item_image_url(item) or None,
         })
     frame = pd.DataFrame(rows, columns=[
         "title", "description", "published_at", "available_at", "ingested_at",
-        "source", "publisher_group", "url",
+        "source", "publisher_group", "url", "image_url",
     ])
     frame.attrs["provider_status"] = [{
         "publisher": label,
@@ -603,7 +620,7 @@ def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publi
 def _empty_news_frame(provider_status):
     frame = pd.DataFrame(columns=[
         "title", "description", "published_at", "available_at",
-        "source", "publisher_group", "url",
+        "source", "publisher_group", "url", "image_url",
     ])
     frame.attrs["provider_status"] = list(provider_status)
     return frame
@@ -625,7 +642,7 @@ def _feed_item_value(item, names: set[str]) -> str:
 
 
 def _fetch_iran_publisher_feed(publisher: str, feed_url: str, limit: int) -> pd.DataFrame:
-    columns = ["title", "description", "published_at", "available_at", "ingested_at", "source", "publisher_group", "url"]
+    columns = ["title", "description", "published_at", "available_at", "ingested_at", "source", "publisher_group", "url", "image_url"]
     try:
         response = get_with_retry(
             feed_url,
@@ -653,6 +670,7 @@ def _fetch_iran_publisher_feed(publisher: str, feed_url: str, limit: int) -> pd.
                 "source": publisher,
                 "publisher_group": publisher,
                 "url": _feed_item_value(item, {"link", "guid"}),
+                "image_url": _feed_item_image_url(item) or None,
             })
         frame = pd.DataFrame(rows, columns=columns)
         frame.attrs["provider_status"] = [{

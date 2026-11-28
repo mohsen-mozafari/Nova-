@@ -90,6 +90,7 @@ private fun NovaApp() {
     var healthJson by remember { mutableStateOf("") }
     var providerStatusJson by remember { mutableStateOf("") }
     var newsJson by remember { mutableStateOf("") }
+    var marketSourcesJson by remember { mutableStateOf("") }
     var webJson by remember { mutableStateOf("") }
     var updateJson by remember { mutableStateOf("") }
 
@@ -212,32 +213,28 @@ private fun NovaApp() {
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(colorScheme = darkColorScheme(
-            primary = Color(0xFF8CEBFF),
-            onPrimary = Color(0xFF071B29),
-            primaryContainer = Color(0xCC17435A),
-            onPrimaryContainer = Color(0xFFDDF8FF),
-            secondary = Color(0xFFC2B7FF),
-            onSecondary = Color(0xFF1B183A),
-            tertiary = Color(0xFFFFD39A),
-            background = Color(0xFF070D19),
-            onBackground = Color(0xFFF0F5FF),
-            surface = Color(0xE61A2B42),
-            onSurface = Color(0xFFF0F5FF),
-            surfaceVariant = Color(0xC92B4059),
-            onSurfaceVariant = Color(0xFFC0CEE0),
-            outline = Color(0x58D8E8FF),
-            error = Color(0xFFFF9CA9),
-            errorContainer = Color(0xC64B2A3C),
-            onErrorContainer = Color(0xFFFFE8ED)
+            primary = Color(0xFF62D5C5),
+            onPrimary = Color(0xFF062B29),
+            primaryContainer = Color(0xFF173D3A),
+            onPrimaryContainer = Color(0xFFD8FFF8),
+            secondary = Color(0xFF9CB2FF),
+            onSecondary = Color(0xFF162449),
+            tertiary = Color(0xFFF1C77B),
+            background = Color(0xFF0A111B),
+            onBackground = Color(0xFFF0F4F8),
+            surface = Color(0xFF121D2A),
+            onSurface = Color(0xFFF0F4F8),
+            surfaceVariant = Color(0xFF1B2A3A),
+            onSurfaceVariant = Color(0xFFB7C4D2),
+            outline = Color(0xFF35495E),
+            error = Color(0xFFFF9A9F),
+            errorContainer = Color(0xFF4A2932),
+            onErrorContainer = Color(0xFFFFE9EB)
         )) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF070D19), Color(0xFF101C31), Color(0xFF090F1E))
-                    )
-                )
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             ) {
-                NovaAmbientBackdrop()
                 Scaffold(
                     containerColor = Color.Transparent,
                 topBar = {
@@ -361,6 +358,7 @@ private fun NovaApp() {
                     }
                     Spacer(Modifier.height(20.dp))
                 }
+            }
             }
             }
         }

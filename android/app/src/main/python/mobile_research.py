@@ -147,21 +147,49 @@ def _sort_news_frame(frame, pd):
     return out.sort_values("_nova_published", ascending=False, na_position="last", kind="stable")
 
 
-def _balanced_news_records(frames, limit: int, pd, news_analyzer):
-    """Keep a fair, deterministic mix across the six configured publishers."""
+def _balanced_news_records(frames, limit: int, pd, news_analyzer, asset: str = "all"):
+    """Filter unrelated stories first, then balance relevant items across publishers."""
     expected = ["IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News"]
+    counts = {name: 0 for name in expected}
     if not frames:
-        return [], {name: 0 for name in expected}
+        return [], counts
     combined = pd.concat(frames, ignore_index=True, sort=False)
     combined = news_analyzer.deduplicate_news(combined)
     combined = _sort_news_frame(combined, pd)
     if combined is None or combined.empty:
-        return [], {name: 0 for name in expected}
+        return [], counts
+
+    target = str(asset or "all").lower()
+    if target not in {"all", "crypto"}:
+        target_key = target
+    elif target == "crypto":
+        target_key = "crypto"
+    else:
+        target_key = ""
+
+    relevance_fn = getattr(news_analyzer, "_economic_news_relevance", None)
+    if callable(relevance_fn):
+        combined["_nova_relevance"] = combined.apply(
+            lambda row: float(relevance_fn(
+                f"{row.get('title', '')} {row.get('description', '')}",
+                target_key,
+            )), axis=1
+        )
+    else:
+        combined["_nova_relevance"] = 1.0
+    combined = combined.loc[combined["_nova_relevance"] > 0].copy()
+    if combined.empty:
+        return [], counts
 
     selected = []
     selected_ids = set()
-    quota = max(1, int(limit) // len(expected))
-    for publisher in expected:
+    # Equal first-pass quota prevents one highly prolific publisher taking over.
+    active_publishers = [
+        publisher for publisher in expected
+        if bool((combined["_nova_publisher"] == publisher).any())
+    ]
+    quota = max(1, int(limit) // max(1, len(active_publishers)))
+    for publisher in active_publishers:
         bucket = combined.loc[combined["_nova_publisher"] == publisher]
         for index, row in bucket.head(quota).iterrows():
             selected.append(row)
@@ -169,11 +197,14 @@ def _balanced_news_records(frames, limit: int, pd, news_analyzer):
 
     if len(selected) < limit:
         remainder = combined.loc[~combined.index.isin(selected_ids)]
+        remainder = remainder.sort_values(
+            ["_nova_relevance", "_nova_published"],
+            ascending=[False, False], na_position="last", kind="stable"
+        )
         for index, row in remainder.head(limit - len(selected)).iterrows():
             selected.append(row)
             selected_ids.add(index)
 
-    counts = {name: 0 for name in expected}
     records = []
     for row in selected[:limit]:
         publisher = str(row.get("_nova_publisher") or "منبع نامشخص")
@@ -186,6 +217,7 @@ def _balanced_news_records(frames, limit: int, pd, news_analyzer):
             "source": publisher,
             "url": str(row.get("url") or ""),
             "image_url": str(row.get("image_url") or ""),
+            "relevance": round(float(row.get("_nova_relevance") or 0.0), 3),
         })
     return records, counts
 
@@ -239,22 +271,45 @@ def _enrich_missing_article_images(records, *, max_lookup: int = 12) -> None:
 
 
 def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
+    """Load finance-relevant stories for the selected asset from six fixed publishers."""
     import pandas as pd
     import news_analyzer
 
+    asset = str(asset or "all").lower().strip()
+    if asset not in {"all", "gold", "silver", "crypto", "btc", "eth"}:
+        asset = "all"
     limit = max(6, min(60, int(limit)))
     errors = []
     source_status = []
     frames = []
-    calls = [
-        ("Iran news", lambda: news_analyzer.fetch_iran_publisher_news(limit=limit)),
-        ("International news", lambda: news_analyzer.fetch_metals_macro_news(
-            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation"], limit=limit
-        )),
-        ("Crypto news", lambda: news_analyzer.fetch_free_crypto_news(
-            ["BTC", "ETH"] if asset in {"all", "crypto", "btc", "eth"} else [asset], limit=limit
-        )),
-    ]
+
+    if asset in {"gold", "silver"}:
+        iran_fetch = lambda: news_analyzer.fetch_iran_market_news(asset=asset, limit=limit)
+        keywords = (
+            ["gold", "bullion", "gold futures", "gold ETF", "Federal Reserve", "real yields", "DXY", "inflation", "طلا", "دلار", "اونس"]
+            if asset == "gold" else
+            ["silver", "silver futures", "solar demand", "industrial demand", "China manufacturing", "نقره", "سیلور", "تقاضای صنعتی"]
+        )
+        calls = [
+            ("Iran market news", iran_fetch),
+            ("International market news", lambda: news_analyzer.fetch_metals_macro_news(keywords, limit=limit)),
+        ]
+    elif asset in {"crypto", "btc", "eth"}:
+        coins = ["BTC", "ETH"] if asset == "crypto" else [asset.upper()]
+        iran_fetch = lambda: news_analyzer.fetch_iran_market_news(asset=asset, limit=limit)
+        calls = [
+            ("Iran crypto market news", iran_fetch),
+            ("International crypto market news", lambda: news_analyzer.fetch_free_crypto_news(coins, limit=limit)),
+        ]
+    else:
+        calls = [
+            ("Iran financial news", lambda: news_analyzer.fetch_iran_publisher_news(limit=limit)),
+            ("International market news", lambda: news_analyzer.fetch_metals_macro_news(
+                ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation", "dollar", "markets"], limit=limit
+            )),
+            ("Crypto market news", lambda: news_analyzer.fetch_free_crypto_news(["BTC", "ETH"], limit=limit)),
+        ]
+
     for group, fn in calls:
         try:
             frame = fn()
@@ -266,7 +321,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
         except Exception as exc:
             errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
-    records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer)
+    records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer, asset=asset)
     _enrich_missing_article_images(records, max_lookup=min(12, limit))
     expected_iran = ["IRNA", "ISNA", "Tasnim"]
     expected_global = ["CoinDesk", "Mining.com", "Kitco News"]

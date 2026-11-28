@@ -418,7 +418,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     if coverage < minimum_coverage:
         limitations.append("partial_evidence_coverage")
     stale_quote = price_age_seconds is not None and price_age_seconds > 24 * 3600
-    unverified_quote = price_timestamp_status == "unverified"
+    unverified_quote = price_timestamp_status is not None and price_timestamp_status != "verified"
     if stale_quote:
         limitations.append("market_price_older_than_24_hours")
     if unverified_quote:
@@ -447,8 +447,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     return {
         "recommendation": recommendation, "label": labels[recommendation],
         "research_status": research_status, "trade_eligible": trade_eligible,
-        "score": round(float(combined), 4),
-        "evidence_strength_pct": round(abs(float(combined)) * 100.0, 1),
+        "score": None if research_blocked else round(float(combined), 4),
+        "evidence_strength_pct": None if research_blocked else round(abs(float(combined)) * 100.0, 1),
         "is_probability": False,
         "chart_score": None if chart_score is None else round(float(chart_score), 4),
         "news_score": None if news_score is None else round(float(news_score), 4),
@@ -879,7 +879,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             data_quality=getattr(r, "data_quality", 0.0),
             price_age_seconds=price_quote.get("age_seconds"),
             price_timestamp_status=price_quote.get("timestamp_status")
-                if price_quote.get("timestamp_status") == "unverified" else None,
+                if price_quote.get("timestamp_status") != "verified" else None,
         )
         r.metadata["internal_research_signal"] = research_signal
 

@@ -16,12 +16,27 @@ def test_hash_deterministic():
     a=pd.DataFrame({"date":["2026-01-01"],"close":[1.0]}); b=a.copy()
     assert dataframe_hash(a)==dataframe_hash(b)
 
-def test_silver_provider_refuses_tse_substitution(monkeypatch):
+def test_silver_provider_uses_local_tsetmc_fund_not_global_futures(monkeypatch):
+    """Default silver history must be the local TSETMC fund, not a SI=F substitute."""
     from commodity_provider import fetch_silver
-    monkeypatch.delenv("TRADINGBOT_SILVER_DATA_PATH",raising=False)
-    try: fetch_silver()
-    except RuntimeError as e: assert "Silver fund provider unavailable" in str(e)
-    else: raise AssertionError("silver provider must fail closed without authoritative provider")
+    import data_fetcher
+
+    monkeypatch.delenv("TRADINGBOT_SILVER_DATA_PATH", raising=False)
+    monkeypatch.delenv("TRADINGBOT_SILVER_PROVIDER", raising=False)
+    frame = data_fetcher.generate_synthetic_data(
+        n=90, start_price=11_500, seed=44, drift=0.0001, vol=0.012
+    )
+    calls = []
+    def fake_tsetmc(symbol):
+        calls.append(symbol)
+        return frame
+
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tsetmc)
+    result = fetch_silver()
+
+    assert calls == ["سیلور"]
+    assert len(result) == 90
+    assert result["close"].iloc[-1] > 0
 
 def test_ai_router_rejects_historical(monkeypatch):
     import runtime_config

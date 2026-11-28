@@ -613,3 +613,55 @@ def test_yfinance_multiindex_download_columns_are_normalized(monkeypatch):
     assert list(result.columns) == ["date", "open", "high", "low", "close", "volume"]
     assert len(result) == 2
     assert result["close"].iloc[-1] == 101.5
+
+
+
+def test_tsetmc_watchlist_quote_prefers_current_quote_over_history(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_tsetmc_live_quote_watchlist_test", "watchlist_analysis.py"
+    )
+    frame = pd.DataFrame([{
+        "date": pd.Timestamp("2026-11-25", tz="UTC"),
+        "last_trade_at": "2026-11-25T14:29:59+00:00",
+        "last_trade_time": "17:59:59",
+        "open": 690000.0, "high": 705000.0, "low": 686000.0,
+        "close": 689188.0, "volume": 1000.0,
+    }])
+    monkeypatch.setattr(
+        watchlist, "fetch_tse_latest_quote",
+        lambda symbol: {
+            "symbol": symbol, "price": 725500.0, "unit": "ریال",
+            "provider": "TSETMC /ClosingPrice/GetClosingPriceInfo",
+            "updated_at": "2026-11-28T08:35:30+00:00",
+            "last_trade_at": "2026-11-28T12:05:30+03:30",
+            "last_trade_time": "12:05:30",
+            "age_seconds": 60.0, "is_live_quote": True,
+            "day_change_pct": 1.8,
+        },
+    )
+
+    price, quote = watchlist._tsetmc_price_quote(frame, "عیار")
+
+    assert price == 725500.0
+    assert quote["is_live_quote"] is True
+    assert quote["provider"] == "TSETMC /ClosingPrice/GetClosingPriceInfo"
+    assert quote["last_trade_time"] == "12:05:30"
+
+
+def test_tsetmc_old_trade_timestamp_blocks_research_buy_recommendation(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_stale_tsetmc_research_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_stale_tsetmc_factor_test", "multi_factor.py"
+    )
+    report = factors.AnalysisReport(symbol="عیار (طلا)")
+    report.data_quality = 0.95
+    report.add(factors.FactorResult("روند تکنیکال", 0.9, 1.0, "trend", {"quality": 1.0}))
+    signal = watchlist._build_internal_research_signal(
+        report, {"results": [], "count": 0},
+        data_quality=0.95, price_age_seconds=36 * 3600,
+    )
+
+    assert signal["recommendation"] == "WAIT"
+    assert "market_price_older_than_24_hours" in signal["limitations"]

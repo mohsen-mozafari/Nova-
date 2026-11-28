@@ -18,10 +18,11 @@ class FakeResponse:
 
 
 class FakeSession:
-    def __init__(self, search_payload, history_payload):
+    def __init__(self, search_payload, history_payload, quote_payload=None):
         self.headers = {}
         self.search_payload = search_payload
         self.history_payload = history_payload
+        self.quote_payload = quote_payload
         self.calls = []
 
     def get(self, url, timeout):
@@ -30,6 +31,10 @@ class FakeSession:
             return FakeResponse(self.search_payload)
         if "GetClosingPriceDailyList" in url:
             return FakeResponse(self.history_payload)
+        if "GetClosingPriceInfo" in url:
+            if self.quote_payload is None:
+                raise AssertionError("No current quote fixture was configured")
+            return FakeResponse(self.quote_payload)
         raise AssertionError(f"Unexpected TSETMC URL: {url}")
 
 
@@ -100,3 +105,39 @@ def test_tsetmc_adapter_rejects_unknown_or_inactive_symbols():
     with pytest.raises(ValueError, match="پیدا نشد"):
         _ = Ticker("ناموجود", session=session).history
     assert len(session.calls) == 1
+
+
+
+def test_tsetmc_latest_quote_prefers_current_price_info_over_daily_history():
+    session = FakeSession(
+        search_payload={
+            "instrumentSearch": [{
+                "insCode": "active-ayar", "lVal18AFC": "عیار", "lastDate": 20261128,
+            }]
+        },
+        history_payload={"closingPriceDaily": []},
+        quote_payload={
+            "closingPriceInfo": {
+                "dEven": 20261128,
+                "hEven": 120530,
+                "pDrCotVal": 712345,
+                "pClosing": 710000,
+                "priceChange": 12345,
+                "priceMin": 700000,
+                "priceMax": 720000,
+                "zTotTran": 100,
+                "qTotTran5J": 123456,
+            }
+        },
+    )
+
+    quote = Ticker("AYAR", adjust=False, session=session).latest_quote
+
+    assert quote["price"] == 712345.0
+    assert quote["provider"] == "TSETMC /ClosingPrice/GetClosingPriceInfo"
+    assert quote["unit"] == "ریال"
+    assert quote["updated_at"] == "2026-11-28T08:35:30+00:00"
+    assert quote["last_trade_time"] == "12:05:30"
+    assert quote["day_change_pct"] == 12345.0
+    assert quote["volume"] == 123456.0
+    assert any("GetClosingPriceInfo/active-ayar" in url for url, _ in session.calls)

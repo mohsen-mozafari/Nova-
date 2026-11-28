@@ -181,8 +181,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     if chart_score is None: limitations.append("chart_evidence_unavailable")
     if news_score is None: limitations.append("news_unavailable")
     if web_score is None: limitations.append("web_unavailable")
-    if price_age_seconds is not None and price_age_seconds>7*86400: limitations.append("market_price_older_than_7_days")
-    if chart_score is None or quality<0.50 or "market_price_older_than_7_days" in limitations: recommendation="WAIT"
+    if price_age_seconds is not None and price_age_seconds>24*3600: limitations.append("market_price_older_than_24_hours")
+    if chart_score is None or quality<0.50 or "market_price_older_than_24_hours" in limitations: recommendation="WAIT"
     elif combined>=0.18: recommendation="BUY"
     elif combined<=-0.18: recommendation="SELL"
     else: recommendation="WAIT"

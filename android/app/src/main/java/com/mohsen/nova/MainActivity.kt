@@ -459,7 +459,7 @@ private fun NovaTopBar(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "15.11.0  ·  ON-DEVICE INTELLIGENCE",
+                        "15.11.1  ·  ON-DEVICE INTELLIGENCE",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFB8CDE2),
                         letterSpacing = 0.4.sp
@@ -640,10 +640,16 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(quote.optString("label", symbol), style = MaterialTheme.typography.bodyMedium)
-                            Text((if (localFund) "آخرین معاملهٔ بورس" else "قیمت لحظه‌ای") +
-                                if (stamp.isNotBlank()) " · $stamp" else "",
+                            val quoteIsLive = quote.optBoolean("is_live_quote")
+                            Text(
+                                (if (localFund) {
+                                    if (quoteIsLive) "آخرین معاملهٔ به‌روز" else "آخرین معاملهٔ قدیمی / بازار بسته"
+                                } else "قیمت لحظه‌ای") +
+                                    if (stamp.isNotBlank()) " · $stamp" else "",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                color = if (localFund && !quoteIsLive) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text("$value ${quote.optString("unit")}", style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary)
@@ -731,7 +737,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.11.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.11.1  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

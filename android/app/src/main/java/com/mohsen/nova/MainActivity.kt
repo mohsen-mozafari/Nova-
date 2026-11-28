@@ -1043,16 +1043,28 @@ private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) 
         border = BorderStroke(1.dp, tint.copy(alpha = 0.36f))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("جهت‌گیری پژوهشی موتور داخلی · نه دستور معامله", style = MaterialTheme.typography.labelLarge, color = tint)
+            val status = signal.optString("research_status", "PRELIMINARY")
+            Text(
+                when (status) {
+                    "SUPPORTED" -> "پژوهش چندمنبعی · قابل بررسی برای گیت معامله"
+                    "UNAVAILABLE" -> "تحلیل جهت‌دار قابل اتکا نیست"
+                    else -> "نظر پژوهشی مقدماتی · ورود معاملاتی هنوز تأیید نشده"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = tint
+            )
             Text(signal.optString("label", "فعلاً صبر / بدون ورود"), style = MaterialTheme.typography.titleLarge, color = tint)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
-                MetricCard("پوشش شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
+                MetricCard("قدرت جهت", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
+                MetricCard("پوشش منابع", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
             }
             if (showDetails) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("نمودار", scoreText("chart_score"), Modifier.weight(1f))
                     MetricCard("خبر", scoreText("news_score"), Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("کلان/ارز", scoreText("macro_score"), Modifier.weight(1f))
                     MetricCard("وب", scoreText("web_score"), Modifier.weight(1f))
                 }
                 Text("قدرت شواهد است، نه احتمال موفقیت یا تضمین سود.",
@@ -1137,7 +1149,12 @@ private fun AssetResearchCard(asset: JSONObject) {
                     priceText,
                     Modifier.weight(1f)
                 )
-                MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
+                MetricCard(
+                    "امتیاز عوامل",
+                    if (asset.isNull("score") || asset.optString("factor_aggregate_status") == "UNAVAILABLE") "محاسبه نشد"
+                    else asset.optString("score", "—"),
+                    Modifier.weight(1f)
+                )
             }
             Text(
                 "منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
@@ -1271,11 +1288,21 @@ private fun AssetResearchCard(asset: JSONObject) {
                     )
                     for (i in 0 until evidenceComponents.length()) {
                         val component = evidenceComponents.optJSONObject(i) ?: continue
+                        val included = component.optBoolean("included_in_score", true)
+                        val componentScore = if (included && !component.isNull("score")) {
+                            String.format(java.util.Locale.US, "%+.0f%%", component.optDouble("score") * 100.0)
+                        } else "محاسبه‌نشده"
+                        val componentKind = when (component.optString("kind")) {
+                            "macro" -> "کلان"
+                            "news" -> "خبر"
+                            "risk" -> "ریسک"
+                            else -> "نمودار"
+                        }
                         Text(
-                            component.optString("name", "عامل") + " · امتیاز " +
-                                String.format(java.util.Locale.US, "%+.0f%%", component.optDouble("score") * 100.0) +
+                            component.optString("name", "عامل") + " · " + componentKind +
+                                " · امتیاز " + componentScore +
                                 " · وزن مؤثر " + String.format(java.util.Locale.US, "%.2f", component.optDouble("effective_weight")) +
-                                if (component.optBoolean("included_in_score", true)) " · لحاظ‌شده" else " · حذف از امتیاز به‌علت کیفیت پایین",
+                                if (included) " · لحاظ‌شده" else " · خارج از امتیاز: " + component.optString("exclusion_reason", "داده معتبر نیست"),
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(
@@ -1862,12 +1889,14 @@ private fun NewsPage(
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
     Text("اخبار بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("خبرخوان عمومی و بدون API Key؛ هر خبر را از منبع اصلی باز کن و به زمان انتشار توجه کن.")
+    InfoCard("خبرهای اقتصادی و بازارمحور؛ تیترهای نامرتبط حذف می‌شوند. در فیلتر هر دارایی، خبرهای مستقیم سه ناشر ایرانی و سه ناشر بین‌المللی با موضوع همان دارایی ترکیب می‌شوند.")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = asset == "all", onClick = { setAsset("all") }, label = { Text("همه") })
         FilterChip(selected = asset == "gold", onClick = { setAsset("gold") }, label = { Text("طلا") })
         FilterChip(selected = asset == "silver", onClick = { setAsset("silver") }, label = { Text("نقره") })
         FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
+        FilterChip(selected = asset == "btc", onClick = { setAsset("btc") }, label = { Text("BTC") })
+        FilterChip(selected = asset == "eth", onClick = { setAsset("eth") }, label = { Text("ETH") })
     }
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }
     if (raw.isBlank()) InfoCard("هنوز خبری بارگیری نشده است.") else {
@@ -1936,7 +1965,7 @@ private fun NewsPage(
                         )
                     }
                     Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
-                    Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")}",
+                    Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")} · ارتباط ${String.format(java.util.Locale.US, "%.0f%%", item.optDouble("relevance") * 100.0)}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                     if (item.optString("description").isNotBlank()) Text(item.optString("description"), style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = { onOpenUrl(item.optString("url")) }, enabled = item.optString("url").startsWith("http")) { Text("بازکردن منبع اصلی") }

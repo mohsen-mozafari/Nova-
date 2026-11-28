@@ -24,10 +24,26 @@ def test_cross_market_rows_are_coherent_and_backward():
     assert len(out)>0 and out["cross_market_coherent"].all()
     assert (out["btc_quote_skew_seconds"] <= 5400).all()
 
-def test_silver_fails_closed_without_authoritative_provider(monkeypatch):
+def test_silver_uses_tsetmc_default_when_no_override_is_configured(monkeypatch):
+    """The Iranian SILVER fund is available from TSETMC by default; no plugin is required."""
+    import data_fetcher
+
     monkeypatch.delenv("TRADINGBOT_SILVER_DATA_PATH", raising=False)
     monkeypatch.delenv("TRADINGBOT_SILVER_PROVIDER", raising=False)
-    with pytest.raises(RuntimeError): fetch_silver()
+    frame = data_fetcher.generate_synthetic_data(
+        n=80, start_price=12_000, seed=43, drift=0.0002, vol=0.01
+    )
+    requested = []
+    def fake_tsetmc(symbol):
+        requested.append(symbol)
+        return frame
+
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tsetmc)
+    result = fetch_silver()
+
+    assert requested == ["سیلور"]
+    assert len(result) == 80
+    assert result["close"].iloc[-1] > 0
 
 def test_orderbook_execution_walks_multiple_levels():
     est=estimate_fill_from_orderbook("BUY",notional=1500,asks=[[100,5],[101,10]])

@@ -1,2 +1,2 @@
-__version__ = "15.9.0"
-RELEASE_CODENAME = "NOVA Engine V2 and Complete Research Reports"
+__version__ = "15.10.1"
+RELEASE_CODENAME = "NOVA 15.10.1 · Android Runtime and Iranian News Hotfix"

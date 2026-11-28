@@ -859,6 +859,36 @@ def test_nobitex_quote_does_not_claim_live_when_exchange_trade_time_is_missing(m
     assert quote["last_trade_at"] is None
     assert quote["timestamp_status"] == "unverified"
 
+
+def test_nobitex_trade_timestamp_survives_payload_without_amount_field(monkeypatch):
+    """Timestamp extraction must not depend on a provider-specific trade-size key."""
+    data_fetcher = _load_android_module(
+        "_nova_nobitex_trade_volume_alias_test", "data_fetcher.py"
+    )
+    latest_ms = 1795861200000
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {
+                "status": "ok",
+                "trades": [
+                    {"time": latest_ms - 1000, "price": "100", "volume": "0.2", "type": "buy"},
+                    {"time": latest_ms, "price": "101", "quantity": "0.3", "type": "sell"},
+                    {"time": latest_ms + 1000, "price": "102", "type": "buy"},
+                ],
+            }
+
+    monkeypatch.setattr(data_fetcher, "get_with_retry", lambda *a, **k: FakeResponse())
+    result = data_fetcher.fetch_nobitex_trades("BTCIRT")
+
+    assert result["last_trade_at"] == pd.to_datetime(
+        latest_ms + 1000, unit="ms", utc=True
+    ).isoformat()
+    assert result["buy_volume"] == pytest.approx(0.2)
+    assert result["sell_volume"] == pytest.approx(0.3)
+
 def test_four_asset_gate_does_not_block_on_optional_macro_feeds():
     from watchlist_analysis import _full_decision_evidence_gate
     from types import SimpleNamespace

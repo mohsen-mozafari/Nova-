@@ -13,6 +13,9 @@ on:
       - "android/app/src/main/python/news_analyzer.py"
       - "android/app/src/main/python/mobile_research.py"
       - "android/app/src/main/python/nova_services.py"
+      - "android/app/src/main/python/multi_factor.py"
+      - "android/app/src/main/python/decision_engine.py"
+      - "android/app/src/main/python/model_service.py"
   workflow_dispatch:
 
 permissions:

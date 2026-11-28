@@ -218,7 +218,9 @@ def run_watchlist_analysis(
         use_orderbook=use_orderbook,
         strict_required_assets=False,
     )
-    serialized = [_serialize_report(report, price, journal_ids or {}) for report, price in reports]
+    journal_ids = dict(journal_ids or {})
+    pipeline_diagnostics = journal_ids.pop("_diagnostics", {})
+    serialized = [_serialize_report(report, price, journal_ids) for report, price in reports]
     validation = validate_required_assets(reports)
     complete = bool(validation.get("ok"))
     note = (
@@ -229,6 +231,13 @@ def run_watchlist_analysis(
     if not complete and not synthetic:
         missing = validation.get("missing") or []
         note = "فهرست چهار‌دارایی ناقص است؛ خروجی فقط عیب‌یابی داده است و هیچ تصمیم خرید/فروش کامل صادر نمی‌شود. موارد ناموجود: " + ", ".join(missing)
+    if not serialized and pipeline_diagnostics:
+        details = []
+        for group in ("market_errors", "macro_errors"):
+            for item in pipeline_diagnostics.get(group, []):
+                details.append(str(item.get("provider", "منبع")) + ": " + str(item.get("error", "خطای نامشخص")))
+        if details:
+            note += " جزئیات خطا: " + " | ".join(details[:5])
 
     quality_values = [float(item.get("data_quality") or 0.0) for item in serialized]
     average_quality = (sum(quality_values) / len(quality_values)) if quality_values else 0.0
@@ -258,7 +267,8 @@ def run_watchlist_analysis(
         "read_only": True,
         "order_execution_enabled": False,
         "recorded": bool(journal_ids),
-        "journal_ids": journal_ids or {},
+        "journal_ids": journal_ids,
+        "diagnostics": _safe_json(pipeline_diagnostics),
         "asset_count": len(serialized),
         "required_asset_count": 4,
         "complete_watchlist": complete,

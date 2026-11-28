@@ -268,3 +268,67 @@ def test_iranian_news_snapshot_reads_three_direct_publisher_feeds(monkeypatch):
     assert all(url.startswith("https://") for url in requested)
     assert all("news.google.com" not in url for url in requested)
 
+
+def test_nobitex_history_uses_the_official_apiv2_endpoint():
+    """Nobitex moved its public API domain; history must use the documented host and path."""
+    engine = _load_android_module("historical_data_engine", "historical_data_engine.py")
+    assert engine.NOBITEX_UDF == "https://apiv2.nobitex.ir/market/udf/history"
+
+
+def test_nobitex_public_market_requests_do_not_use_the_retired_api_host():
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    import inspect
+
+    source = inspect.getsource(data_fetcher)
+    assert "https://api.nobitex.ir/v3/orderbook/" not in source
+    assert "https://api.nobitex.ir/v2/trades/" not in source
+    assert "https://apiv2.nobitex.ir/v3/orderbook/" in source
+    assert "https://apiv2.nobitex.ir/v2/trades/" in source
+
+
+def test_iranian_fund_analysis_remains_available_without_global_metal_context():
+    multi_factor = _load_android_module("multi_factor", "multi_factor.py")
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    fund = data_fetcher.generate_synthetic_data(
+        n=180, start_price=500_000, seed=123, drift=0.0004, vol=0.012
+    )
+
+    report = multi_factor.analyze_gold_silver_fund(
+        "عیار (طلا)", fund, None,
+        usd_index_df=None, usdt_irt_df=None, use_news=False,
+        as_of=fund["date"].iloc[-1], horizon_days=5,
+    )
+
+    assert report.symbol == "عیار (طلا)"
+    assert any("تکنیکال" in factor.name or "روند" in factor.name for factor in report.factors)
+    assert any("داده" in factor.detail for factor in report.factors)
+
+
+def test_crypto_history_falls_back_to_keyless_binance_when_nobitex_is_unavailable(monkeypatch):
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    calls = []
+
+    def fail_nobitex(*args, **kwargs):
+        raise RuntimeError("Nobitex API host unreachable")
+
+    def fake_binance(symbol, exchange_id="binance", timeframe="1d", limit=180):
+        calls.append((symbol, exchange_id, timeframe, limit))
+        frame = data_fetcher.generate_synthetic_data(
+            n=180, start_price=60_000, seed=301, drift=0.0005, vol=0.02
+        )
+        frame.attrs["source"] = "binance_public_rest"
+        return frame
+
+    monkeypatch.setattr(data_fetcher, "fetch_nobitex_dual_quote", fail_nobitex)
+    monkeypatch.setattr(data_fetcher, "fetch_crypto", fake_binance)
+
+    market_data, source = watchlist._fetch_crypto_history("BTC", days_back=180)
+
+    assert "BTCUSDT" in market_data
+    assert "BTCIRT" not in market_data
+    assert market_data["BTCUSDT"].attrs["source"] == "binance_public_rest"
+    assert source["primary_provider"] == "Binance"
+    assert "Nobitex API host unreachable" in source["fallback_reason"]
+    assert calls == [("BTC/USDT", "binance", "1d", 180)]
+

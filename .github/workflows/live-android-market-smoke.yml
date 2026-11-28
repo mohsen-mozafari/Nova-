@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/live-android-market-smoke.yml"
       - "scripts/live_android_market_smoke.py"
+      - "android/app/src/main/python/commodity_provider.py"
   workflow_dispatch:
 
 permissions:

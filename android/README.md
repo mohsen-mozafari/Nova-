@@ -1,9 +1,14 @@
-# NOVA Android 15.11.3 — transparent signals and verified price timestamps
+# NOVA Android 15.11.4 — explicit final decision and TSETMC timestamp
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
 
-## 15.11.3 — transparent signals and verified price timestamps
+## 15.11.4 — explicit final decision and TSETMC timestamp
+
+- The research direction is explicitly labelled as research, not as a trade instruction.
+- The final gated engine decision (BUY / SELL / WAIT), its reason and risk-gate state are now visible directly on the asset card, without opening advanced details.
+- TSETMC live and historical quotes now expose whether the last-trade timestamp is verified, historical-only or unverified.
+- Android package metadata is synchronized to versionCode 169 / versionName 15.11.4.
 
 - BUY/SELL research stances require at least 75% evidence coverage; chart-only output (60%) is WAIT.
 - Web research is queried independently for Ayar, Silver Fund, BTC and ETH. A search packet cannot be reused for a different asset.

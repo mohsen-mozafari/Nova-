@@ -338,7 +338,8 @@ private fun NovaApp() {
                             showCloudflareToken, { showCloudflareToken = it }, showOpenRouterKey, { showOpenRouterKey = it },
                             showFirecrawlKey, { showFirecrawlKey = it },
                             includeGeminiHealth, { includeGeminiHealth = it },
-                            healthTimeout, { healthTimeout = it }, healthJson, providerStatusJson, busy,
+                            healthTimeout, { healthTimeout = it }, healthJson, providerStatusJson,
+                            marketSourcesJson, busy,
                             onSave = ::saveKeysAndInit,
                             onRun = {
                                 val timeout = healthTimeout.toDoubleOrNull() ?: 5.0
@@ -347,6 +348,9 @@ private fun NovaApp() {
                                     providerStatusJson = PythonBridge.call("provider_status_json")
                                     health
                                 }) { healthJson = it }
+                            },
+                            onMarketCheck = {
+                                task({ PythonBridge.call("market_sources_json") }) { marketSourcesJson = it }
                             }
                         )
                         NovaPage.UPDATES -> UpdatesPage(
@@ -1282,16 +1286,22 @@ private fun HealthPage(
     showFirecrawl: Boolean, setShowFirecrawl: (Boolean) -> Unit,
     includeGemini: Boolean, setIncludeGemini: (Boolean) -> Unit,
     timeout: String, setTimeout: (String) -> Unit,
-    health: String, providerStatus: String, busy: Boolean,
-    onSave: () -> Unit, onRun: () -> Unit
+    health: String, providerStatus: String, marketSources: String, busy: Boolean,
+    onSave: () -> Unit, onRun: () -> Unit, onMarketCheck: () -> Unit
 ) {
     Text("اتصال‌ها و تنظیمات", style = MaterialTheme.typography.headlineSmall)
     InfoCard("کلیدها به‌صورت رمزگذاری‌شده با Android Keystore در حافظهٔ خصوصی همین گوشی نگه‌داری می‌شوند. کلیدها وارد مخزن عمومی نمی‌شوند.")
-    Text("برای دریافت قیمت بازار کلید لازم نیست", style = MaterialTheme.typography.titleMedium)
-    InfoCard("نوبیتکس (BTC و ETH با مظنهٔ تتر و تومان/ریال)، TSETMC برای عیار و منبع دادهٔ سیلور از مسیرهای عمومی استفاده می‌کنند. برای این‌ها کلید API وارد نکن.")
+    Text("دادهٔ بازار بدون API Key", style = MaterialTheme.typography.titleMedium)
+    InfoCard("قیمت و تاریخچهٔ بازار از endpointهای عمومی نوبیتکس و TSETMC دریافت می‌شود. برای نوبیتکس و بورس ایران هیچ کلید خصوصی یا API Key وارد نکن. این بخش فقط داده می‌خواند و سفارش ثبت نمی‌کند.")
+    OutlinedButton(onClick = onMarketCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("بررسی زندهٔ نوبیتکس و بورس ایران")
+    }
+    if (marketSources.isNotBlank()) MarketSourcesPanel(marketSources)
     Text("خبرها هم بدون کلید فعال‌اند", style = MaterialTheme.typography.titleMedium)
-    InfoCard("خبرخوان: IRNA، ISNA و Tasnim. خبرهای بین‌المللی: CoinDesk، Mining.com و Kitco News. دریافت از فیدهای عمومی انجام می‌شود.")
+    InfoCard("هدف خبرخوان پوشش شش ناشر است: IRNA، ISNA و Tasnim در ایران؛ CoinDesk، Mining.com و Kitco News در منابع بین‌المللی. هر بار تعداد خبر و وضعیت هر ناشر نمایش داده می‌شود.")
     Divider()
+    Text("هوش مصنوعی اختیاری است", style = MaterialTheme.typography.titleMedium)
+    InfoCard("موتور تحلیل تکنیکال و بررسی داده‌ها روی خود گوشی اجرا می‌شود. کلیدهای هوش مصنوعی فقط برای نظر دوم مستقل استفاده می‌شوند؛ Firecrawl فقط جست‌وجو و پژوهش وب را اضافه می‌کند. خالی بودن این کلیدها نباید تحلیل محلی را متوقف کند.")
     Text("زنجیرهٔ هوش مصنوعی دوم", style = MaterialTheme.typography.titleMedium)
     InfoCard("ترتیب جایگزینی: Gemini ← Grok / xAI ← Cloudflare Workers AI ← OpenRouter. هر سرویسی که کلیدش تنظیم شده باشد در زنجیره امتحان می‌شود.")
     SecretField("Google Gemini API Key", gemini, setGemini, showGemini, setShowGemini)
@@ -1318,6 +1328,74 @@ private fun HealthPage(
     Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
     Text("Developed by mozafari", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun MarketSourcesPanel(raw: String) {
+    val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+    val result = root.optJSONObject("result")
+    if (result == null) {
+        FriendlyJsonPanel("گزارش اتصال بازار", raw)
+        return
+    }
+    val providers = result.optJSONArray("providers") ?: JSONArray()
+    val quotes = result.optJSONArray("quotes") ?: JSONArray()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("وضعیت اتصال منابع بازار", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+            for (index in 0 until providers.length()) {
+                val provider = providers.optJSONObject(index) ?: continue
+                val status = provider.optString("status")
+                val statusLabel = when (status) {
+                    "connected" -> "متصل"
+                    "partial" -> "اتصال ناقص"
+                    else -> "ناموفق"
+                }
+                Text(
+                    provider.optString("name") + " · " + statusLabel + " · " +
+                        provider.optInt("markets_ok") + "/" + provider.optInt("markets_total") + " بازار",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (status == "connected") MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                )
+                val errors = provider.optJSONArray("errors") ?: JSONArray()
+                for (errorIndex in 0 until minOf(errors.length(), 3)) {
+                    Text(errors.optString(errorIndex), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
+            Divider(color = MaterialTheme.colorScheme.outline)
+            Text("آخرین قیمت‌های دریافت‌شده", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface)
+            if (quotes.length() == 0) {
+                Text("قیمتی دریافت نشد؛ خطای منبع بالا را بررسی کن.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            for (index in 0 until quotes.length()) {
+                val quote = quotes.optJSONObject(index) ?: continue
+                val price = quote.optDouble("price", Double.NaN)
+                val priceText = if (price.isFinite()) String.format(java.util.Locale.US, "%,.2f", price) else "—"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(quote.optString("label"), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface)
+                        Text(quote.optString("provider") + " · " + quote.optString("as_of"),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(priceText + " " + quote.optString("unit"),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Text(result.optString("note"), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
 
 @Composable

@@ -27,6 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
+import coil.compose.AsyncImage
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.input.KeyboardType
@@ -169,7 +172,11 @@ private fun NovaApp() {
             initializeLocal()
             val status = PythonBridge.call("status_json")
             val providers = PythonBridge.call("provider_status_json")
-            withContext(Dispatchers.Main) { providerStatusJson = providers }
+            val prices = PythonBridge.call("market_sources_json")
+            withContext(Dispatchers.Main) {
+                providerStatusJson = providers
+                marketSourcesJson = prices
+            }
             status
         }) { statusJson = it }
     }
@@ -196,7 +203,11 @@ private fun NovaApp() {
             initializeLocal()
             val s = PythonBridge.call("status_json")
             val providers = PythonBridge.call("provider_status_json")
-            withContext(Dispatchers.Main) { providerStatusJson = providers }
+            val prices = PythonBridge.call("market_sources_json")
+            withContext(Dispatchers.Main) {
+                providerStatusJson = providers
+                marketSourcesJson = prices
+            }
             val st = PythonBridge.call("strategies_json")
             withContext(Dispatchers.Main) {
                 try {
@@ -222,9 +233,9 @@ private fun NovaApp() {
             tertiary = Color(0xFFF1C77B),
             background = Color(0xFF0A111B),
             onBackground = Color(0xFFF0F4F8),
-            surface = Color(0xFF121D2A),
+            surface = Color(0xC9182436),
             onSurface = Color(0xFFF0F4F8),
-            surfaceVariant = Color(0xFF1B2A3A),
+            surfaceVariant = Color(0xA9253B52),
             onSurfaceVariant = Color(0xFFB7C4D2),
             outline = Color(0xFF35495E),
             error = Color(0xFFFF9A9F),
@@ -235,6 +246,26 @@ private fun NovaApp() {
             Box(
                 Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             ) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color(0x443C6FB5), Color.Transparent),
+                            center = Offset(size.width * 0.12f, size.height * 0.08f),
+                            radius = size.minDimension * 0.82f
+                        ),
+                        radius = size.minDimension * 0.82f,
+                        center = Offset(size.width * 0.12f, size.height * 0.08f)
+                    )
+                    drawCircle(
+                        Brush.radialGradient(
+                            listOf(Color(0x332B8C84), Color.Transparent),
+                            center = Offset(size.width * 0.92f, size.height * 0.58f),
+                            radius = size.minDimension * 0.72f
+                        ),
+                        radius = size.minDimension * 0.72f,
+                        center = Offset(size.width * 0.92f, size.height * 0.58f)
+                    )
+                }
                 Scaffold(
                     containerColor = Color.Transparent,
                 topBar = {
@@ -267,11 +298,17 @@ private fun NovaApp() {
                     }
                     when (page) {
                         NovaPage.HOME -> HomePage(
-                            statusJson, analysisJson, busy, aiConfigured,
+                            statusJson, analysisJson, busy, aiConfigured, marketSourcesJson,
+                            onRefreshPrices = {
+                                task({ PythonBridge.call("market_sources_json") }) { marketSourcesJson = it }
+                            },
                             refresh = ::refreshStatus,
                             onAnalyze = {
                                 task({
-                                    PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
+                                    val report = PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
+                                    val prices = PythonBridge.call("market_sources_json")
+                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
+                                    report
                                 }) { analysisJson = it }
                             },
                             onOpenTools = { page = NovaPage.TOOLS }
@@ -282,7 +319,12 @@ private fun NovaApp() {
                             useOrderbook, { useOrderbook = it }, record, { record = it },
                             aiConfigured, busy, analysisJson,
                             onRun = {
-                                task({ PythonBridge.call("analysis_json", synthetic, useNews, useAi, useOrderbook, record) }) {
+                                task({
+                                    val report = PythonBridge.call("analysis_json", synthetic, useNews, useAi, useOrderbook, record)
+                                    val prices = PythonBridge.call("market_sources_json")
+                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
+                                    report
+                                }) {
                                     analysisJson = it
                                 }
                             }
@@ -387,9 +429,11 @@ private fun NovaTopBar(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = glassShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 4.dp
+            color = Color(0xB817263B),
+            border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+                Color.White.copy(alpha = 0.28f), Color(0x555F9FCA), Color.White.copy(alpha = 0.06f)
+            ))),
+            shadowElevation = 14.dp
         ) {
             Row(
                 Modifier.fillMaxWidth()
@@ -500,9 +544,11 @@ private fun NovaBottomBar(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 4.dp
+            color = Color(0xB817263B),
+            border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+                Color.White.copy(alpha = 0.28f), Color(0x555F9FCA), Color.White.copy(alpha = 0.06f)
+            ))),
+            shadowElevation = 14.dp
         ) {
             NavigationBar(
                 containerColor = Color.Transparent,
@@ -554,8 +600,69 @@ private fun GlassTag(text: String, tint: Color) {
 }
 
 @Composable
+private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit) {
+    val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+    val result = root.optJSONObject("result")
+    val quotes = result?.optJSONArray("quotes") ?: JSONArray()
+    val wanted = listOf("عیار", "سیلور", "BTCIRT", "ETHIRT")
+    val selected = wanted.mapNotNull { symbol ->
+        (0 until quotes.length()).asSequence()
+            .mapNotNull { quotes.optJSONObject(it) }
+            .firstOrNull { it.optString("symbol") == symbol }
+    }
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xA91B2B40)),
+        border = BorderStroke(1.dp, Brush.linearGradient(listOf(
+            Color.White.copy(alpha = 0.25f), Color(0x5557B7C7), Color.White.copy(alpha = 0.06f)
+        )))
+    ) {
+        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("قیمت چهار دارایی", style = MaterialTheme.typography.titleMedium)
+                    Text("نوبیتکس · TSETMC · منبع عمومی", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onRefresh, enabled = !busy) { Text("به‌روزرسانی") }
+            }
+            if (selected.isEmpty()) {
+                Text("هنوز قیمت دریافت نشده است. اتصال شبکه را بررسی و به‌روزرسانی را اجرا کن.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            } else {
+                selected.forEachIndexed { index, quote ->
+                    val price = quote.optDouble("price", Double.NaN)
+                    val value = if (price.isFinite()) String.format(java.util.Locale.US, "%,.2f", price) else "—"
+                    val symbol = quote.optString("symbol")
+                    val stamp = quote.optString("last_trade_at", quote.optString("as_of"))
+                    val localFund = quote.optString("provider_id") == "tsetmc"
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(quote.optString("label", symbol), style = MaterialTheme.typography.bodyMedium)
+                            Text((if (localFund) "آخرین معاملهٔ بورس" else "قیمت لحظه‌ای") +
+                                if (stamp.isNotBlank()) " · $stamp" else "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("$value ${quote.optString("unit")}", style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (index < selected.lastIndex) Divider(color = Color.White.copy(alpha = 0.07f))
+                }
+            }
+            result?.optString("note")?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+
+@Composable
 private fun HomePage(
     statusJson: String, analysisJson: String, busy: Boolean, aiConfigured: Boolean,
+    marketSourcesJson: String, onRefreshPrices: () -> Unit,
     refresh: () -> Unit, onAnalyze: () -> Unit, onOpenTools: () -> Unit
 ) {
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
@@ -589,36 +696,7 @@ private fun HomePage(
         }
     }
 
-    Text("WATCHLIST  /  04 ASSETS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-    val instruments = listOf(
-        Triple("AYAR", "صندوق عیار", "طلای ایران · TSETMC"),
-        Triple("SILVER", "صندوق نقره سیلور", "نقره · دادهٔ عمومی"),
-        Triple("BTC", "بیت‌کوین", "نوبیتکس · تتر و تومان"),
-        Triple("ETH", "اتریوم", "نوبیتکس · تتر و تومان")
-    )
-    instruments.chunked(2).forEach { pair ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pair.forEach { item ->
-                Card(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .padding(13.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                            letterSpacing = 1.sp)
-                        Text(item.second, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-                        Text(item.third, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-    }
+    PriceSnapshotPanel(marketSourcesJson, busy, onRefreshPrices)
 
     Button(
         onClick = onAnalyze,
@@ -827,6 +905,49 @@ private fun AnalysisResults(raw: String) {
 }
 
 @Composable
+private fun ResearchStanceCard(signal: JSONObject) {
+    val stance = signal.optString("recommendation", "WAIT")
+    val tint = when (stance) {
+        "BUY" -> Color(0xFF5FE0B4)
+        "SELL" -> Color(0xFFFF858D)
+        else -> Color(0xFFE4C47B)
+    }
+    fun scoreText(key: String): String {
+        val raw = signal.opt(key)
+        if (raw == null || raw == JSONObject.NULL) return "—"
+        return String.format(java.util.Locale.US, "%+.0f%%", signal.optDouble(key) * 100.0)
+    }
+    val limitations = signal.optJSONArray("limitations") ?: JSONArray()
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.09f)),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.36f))
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("نظر پژوهشی موتور داخلی", style = MaterialTheme.typography.labelLarge, color = tint)
+            Text(signal.optString("label", "فعلاً صبر / بدون ورود"), style = MaterialTheme.typography.titleLarge, color = tint)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
+                MetricCard("پوشش شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MetricCard("نمودار", scoreText("chart_score"), Modifier.weight(1f))
+                MetricCard("خبر", scoreText("news_score"), Modifier.weight(1f))
+                MetricCard("وب", scoreText("web_score"), Modifier.weight(1f))
+            }
+            Text("قدرت شواهد است، نه احتمال موفقیت یا تضمین سود.",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (limitations.length() > 0) {
+                val notes = (0 until limitations.length()).joinToString(" · ") { limitations.optString(it) }
+                Text("محدودیت‌ها: $notes", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+
+@Composable
 private fun AssetResearchCard(asset: JSONObject) {
     val symbol = asset.optString("symbol", "دارایی")
     val factors = asset.optJSONArray("factors") ?: JSONArray()
@@ -854,7 +975,7 @@ private fun AssetResearchCard(asset: JSONObject) {
                 Column(Modifier.weight(1f)) {
                     Text(symbol, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "زمان داده: " + asset.optString("as_of", "نامشخص"),
+                        "زمان آخرین کندل نمودار: " + asset.optString("as_of", "نامشخص"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -875,9 +996,19 @@ private fun AssetResearchCard(asset: JSONObject) {
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("آخرین قیمت", asset.optString("price", "—"), Modifier.weight(1f))
+                MetricCard("آخرین قیمت", asset.optString("price", "—") + " " + asset.optString("price_unit", ""),
+                    Modifier.weight(1f))
                 MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
             }
+            Text("منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
+                " · " + if (asset.optBoolean("price_is_live")) "قیمت لحظه‌ای" else "آخرین قیمت ثبت‌شده",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (asset.optString("price_updated_at").isNotBlank()) Text(
+                "زمان به‌روزرسانی قیمت: " + asset.optString("price_updated_at"),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val research = asset.optJSONObject("internal_research_signal") ?: JSONObject()
+            if (research.length() > 0) ResearchStanceCard(research)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("کیفیت داده", percentText(asset.opt("data_quality")), Modifier.weight(1f))
                 MetricCard("P(up) کالیبره", calibratedProbability, Modifier.weight(1f))
@@ -1437,6 +1568,15 @@ private fun NewsPage(
             val item = articles.optJSONObject(i) ?: continue
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val imageUrl = item.optString("image_url")
+                    if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
+                        AsyncImage(
+                            model = imageUrl,
+                            contentDescription = "تصویر خبر",
+                            modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(12.dp)),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                     Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
                     Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")}",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)

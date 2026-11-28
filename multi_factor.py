@@ -220,6 +220,7 @@ def momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "مومن
         )
 
     close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    close = close[close > 0]
     required_samples = max(1, int(lookback)) + 1
     if len(close) < required_samples:
         available_samples = int(len(close))

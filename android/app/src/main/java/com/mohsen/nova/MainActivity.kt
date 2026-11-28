@@ -665,9 +665,11 @@ private fun HomePage(
     }
 
     if (analysisJson.isNotBlank()) {
+        Text("گزارش آخرین تحلیل · خروجی در همین صفحه", style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary)
         AnalysisResults(analysisJson)
     } else {
-        InfoCard("هنوز گزارشی تولید نشده است. با اجرای تحلیل، دریافت قیمت واقعی، خبرخوان و کنترل کیفیت منابع آغاز می‌شود؛ در صورت ناقص بودن شواهد، برنامه عدم تصمیم را نشان می‌دهد.")
+        InfoCard("خروجی تحلیل پس از زدن دکمهٔ بالا، دقیقاً در همین صفحه و زیر دکمه نمایش داده می‌شود. تحلیل پایه روی گوشی اجرا می‌شود؛ واردکردن کلید هوش مصنوعی یا Firecrawl برای تولید گزارش اولیه لازم نیست.")
     }
 
     OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -781,7 +783,11 @@ private fun AnalysisPage(
     ToggleRow("ثبت تحلیل واقعی در دفتر", record, setRecord, enabled = !synthetic)
     if (synthetic) InfoCard("دادهٔ دمو مصنوعی است؛ در دفتر واقعی ثبت نمی‌شود و نباید مبنای تصمیم مالی باشد.")
     Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("اجرای تحلیل NOVA") }
-    if (result.isNotBlank()) AnalysisResults(result)
+    if (result.isNotBlank()) {
+        Text("نتیجهٔ تحلیل · گزارش کامل در پایین همین صفحه", style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary)
+        AnalysisResults(result)
+    }
 }
 
 @Composable
@@ -838,6 +844,13 @@ private fun AnalysisResults(raw: String) {
     }
     if (payload.optString("note").isNotBlank()) {
         Text(payload.optString("note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val diagnostics = payload.optJSONObject("diagnostics") ?: JSONObject()
+    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+    val macroErrors = diagnostics.optJSONArray("macro_errors") ?: JSONArray()
+    val aiErrors = diagnostics.optJSONArray("ai_errors") ?: JSONArray()
+    if (marketErrors.length() > 0 || macroErrors.length() > 0 || aiErrors.length() > 0) {
+        FriendlyJsonPanel("عیب‌یابی منابع و اتصال‌ها", diagnostics.toString())
     }
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
@@ -1416,6 +1429,45 @@ private fun NewsPage(
         val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
         val articles = payload.optJSONArray("articles") ?: JSONArray()
         Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/۳  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/۳",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
+        )
+        val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
+        val sourceLabels = listOf("IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News")
+        Text(
+            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" },
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
+        if (missingPublishers.length() > 0) {
+            InfoCard("ناشرانی که در این نوبت خبری برنگرداندند: " +
+                (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
+        }
+        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
+        if (sourceStatus.length() > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (index in 0 until sourceStatus.length()) {
+                    val status = sourceStatus.optJSONObject(index) ?: continue
+                    val ok = status.optString("status") == "connected"
+                    Text(
+                        status.optString("publisher") + " · " +
+                            (if (ok) "دریافت شد" else if (status.optString("status") == "empty") "بدون خبر" else "خطا") +
+                            " · " + status.optInt("count") + " خبر",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                    if (status.optString("error").isNotBlank()) {
+                        Text(status.optString("error"), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+        if (payload.optString("message").isNotBlank()) {
+            Text(payload.optString("message"), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         for (i in 0 until articles.length()) {
             val item = articles.optJSONObject(i) ?: continue
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
@@ -1519,18 +1571,16 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)))
-                .padding(14.dp),
+            Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFADC0D5))
-            Text(value, style = MaterialTheme.typography.titleMedium, color = Color(0xFFA1ECFF),
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
     }
@@ -1540,17 +1590,15 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 private fun InfoCard(text: String) {
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xB91D3048)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Text(
             text,
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.055f), Color.Transparent)))
-                .padding(15.dp),
+            Modifier.fillMaxWidth().padding(13.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFFC8D7E8)
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }

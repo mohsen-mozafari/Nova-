@@ -1152,7 +1152,8 @@ private fun AssetResearchCard(asset: JSONObject) {
                         Text(
                             component.optString("name", "عامل") + " · امتیاز " +
                                 String.format(java.util.Locale.US, "%+.0f%%", component.optDouble("score") * 100.0) +
-                                " · وزن مؤثر " + String.format(java.util.Locale.US, "%.2f", component.optDouble("effective_weight")),
+                                " · وزن مؤثر " + String.format(java.util.Locale.US, "%.2f", component.optDouble("effective_weight")) +
+                                if (component.optBoolean("included_in_score", true)) " · لحاظ‌شده" else " · حذف از امتیاز به‌علت کیفیت پایین",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(

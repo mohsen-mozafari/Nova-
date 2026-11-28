@@ -118,54 +118,223 @@ def firecrawl_scrape(url: str) -> dict:
     }
 
 
+def _canonical_publisher(row) -> str:
+    """Resolve the publisher label rather than exposing Google News as the source."""
+    raw = str(row.get("publisher_group") or row.get("source") or "").strip()
+    url = str(row.get("url") or "").lower()
+    haystack = f"{raw} {url}".lower()
+    aliases = (
+        ("IRNA", ("irna",)),
+        ("ISNA", ("isna",)),
+        ("Tasnim", ("tasnim",)),
+        ("CoinDesk", ("coindesk",)),
+        ("Mining.com", ("mining.com", "mining")),
+        ("Kitco News", ("kitco",)),
+    )
+    for label, needles in aliases:
+        if any(needle in haystack for needle in needles):
+            return label
+    return raw or "منبع نامشخص"
+
+
+def _sort_news_frame(frame, pd):
+    if frame is None or frame.empty:
+        return frame
+    out = frame.copy()
+    out["_nova_publisher"] = out.apply(_canonical_publisher, axis=1)
+    out["_nova_published"] = pd.to_datetime(out.get("published_at"), utc=True, errors="coerce")
+    return out.sort_values("_nova_published", ascending=False, na_position="last", kind="stable")
+
+
+def _balanced_news_records(frames, limit: int, pd, news_analyzer):
+    """Keep a fair, deterministic mix across the six configured publishers."""
+    expected = ["IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News"]
+    if not frames:
+        return [], {name: 0 for name in expected}
+    combined = pd.concat(frames, ignore_index=True, sort=False)
+    combined = news_analyzer.deduplicate_news(combined)
+    combined = _sort_news_frame(combined, pd)
+    if combined is None or combined.empty:
+        return [], {name: 0 for name in expected}
+
+    selected = []
+    selected_ids = set()
+    quota = max(1, int(limit) // len(expected))
+    for publisher in expected:
+        bucket = combined.loc[combined["_nova_publisher"] == publisher]
+        for index, row in bucket.head(quota).iterrows():
+            selected.append(row)
+            selected_ids.add(index)
+
+    if len(selected) < limit:
+        remainder = combined.loc[~combined.index.isin(selected_ids)]
+        for index, row in remainder.head(limit - len(selected)).iterrows():
+            selected.append(row)
+            selected_ids.add(index)
+
+    counts = {name: 0 for name in expected}
+    records = []
+    for row in selected[:limit]:
+        publisher = str(row.get("_nova_publisher") or "منبع نامشخص")
+        if publisher in counts:
+            counts[publisher] += 1
+        records.append({
+            "title": str(row.get("title") or "")[:260],
+            "description": re.sub(r"<[^>]+>", " ", str(row.get("description") or ""))[:900],
+            "published_at": str(row.get("published_at") or ""),
+            "source": publisher,
+            "url": str(row.get("url") or ""),
+        })
+    return records, counts
+
+
 def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
     import pandas as pd
     import news_analyzer
 
     limit = max(6, min(60, int(limit)))
     errors = []
+    source_status = []
     frames = []
     calls = [
-        ("Iran news", lambda: news_analyzer.fetch_iran_market_news(asset, limit=limit // 2)),
+        ("Iran news", lambda: news_analyzer.fetch_iran_market_news(asset, limit=limit)),
         ("International news", lambda: news_analyzer.fetch_metals_macro_news(
-            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve"], limit=limit
+            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation"], limit=limit
         )),
         ("Crypto news", lambda: news_analyzer.fetch_free_crypto_news(
             ["BTC", "ETH"] if asset in {"all", "crypto", "btc", "eth"} else [asset], limit=limit
         )),
     ]
-    for name, fn in calls:
+    for group, fn in calls:
         try:
             frame = fn()
-            if frame is not None and not frame.empty:
-                frames.append(frame)
+            if frame is not None:
+                provider_status = list(getattr(frame, "attrs", {}).get("provider_status") or [])
+                source_status.extend(provider_status)
+                if not frame.empty:
+                    frames.append(frame.copy())
         except Exception as exc:
-            errors.append({"source_group": name, "error": f"{type(exc).__name__}: {exc}"[:240]})
-    if not frames:
-        return {
-            "asset": asset, "articles": [], "count": 0, "errors": errors,
-            "message": "فعلاً از هیچ‌کدام از منابع خبر دریافت نشد؛ اتصال اینترنت و دسترسی ناشرها را بررسی کن.",
-        }
-    combined = pd.concat(frames, ignore_index=True, sort=False)
-    combined = news_analyzer.deduplicate_news(combined)
-    combined = combined.head(limit)
-    records = []
-    for row in combined.to_dict("records"):
-        records.append({
-            "title": str(row.get("title") or "")[:260],
-            "description": re.sub(r"<[^>]+>", " ", str(row.get("description") or ""))[:900],
-            "published_at": str(row.get("published_at") or ""),
-            "source": str(row.get("source") or row.get("publisher_group") or "منبع خبری"),
-            "url": str(row.get("url") or ""),
-        })
+            errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
+
+    records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer)
+    expected_iran = ["IRNA", "ISNA", "Tasnim"]
+    expected_global = ["CoinDesk", "Mining.com", "Kitco News"]
+    iran_present = sum(1 for name in expected_iran if source_counts.get(name, 0) > 0)
+    global_present = sum(1 for name in expected_global if source_counts.get(name, 0) > 0)
+    missing = [name for name, count in source_counts.items() if count == 0]
+    message = ""
+    if not records:
+        message = "از هیچ منبعی خبر دریافت نشد. خطاهای هر ناشر را در بخش وضعیت منابع بررسی کن."
+    elif missing:
+        message = "خروجی خبر موجود است، اما یک یا چند ناشر پاسخ نداده‌اند؛ وضعیت هر ناشر در جزئیات زیر آمده است."
+
     return {
-        "asset": asset, "articles": records, "count": len(records),
-        "configured_iran_sources": ["IRNA", "ISNA", "Tasnim"],
-        "configured_global_sources": ["CoinDesk", "Mining.com", "Kitco News"],
+        "asset": asset,
+        "articles": records,
+        "count": len(records),
+        "configured_iran_sources": expected_iran,
+        "configured_global_sources": expected_global,
+        "iranian_sources_present": iran_present,
+        "international_sources_present": global_present,
+        "source_counts": source_counts,
+        "missing_publishers": missing,
+        "source_status": source_status,
         "errors": errors,
+        "message": message,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
 
+
+def market_sources_snapshot() -> dict:
+    """Fetch read-only public market quotes; no private exchange keys are used."""
+    import pandas as pd
+    from data_fetcher import fetch_nobitex_stats, fetch_tse_fund
+
+    generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    quotes = []
+    provider_rows = []
+
+    nobitex_pairs = [
+        ("BTCUSDT", "btc", "usdt", "بیت‌کوین / تتر", "USDT", 1.0),
+        ("BTCIRT", "btc", "rls", "بیت‌کوین / تومان", "تومان", 10.0),
+        ("ETHUSDT", "eth", "usdt", "اتریوم / تتر", "USDT", 1.0),
+        ("ETHIRT", "eth", "rls", "اتریوم / تومان", "تومان", 10.0),
+    ]
+    nobitex_errors = []
+    for symbol, base, quote, label, unit, divisor in nobitex_pairs:
+        try:
+            stats = fetch_nobitex_stats(src_currency=base, dst_currency=quote)
+            price = float(stats.get("latest_price") or 0.0) / divisor
+            if not price > 0:
+                raise ValueError("آخرین قیمت معتبر نیست")
+            quotes.append({
+                "provider": "نوبیتکس",
+                "provider_id": "nobitex",
+                "symbol": symbol,
+                "label": label,
+                "price": price,
+                "unit": unit,
+                "day_change_pct": float(stats.get("day_change_pct") or 0.0),
+                "day_low": float(stats.get("day_low") or 0.0) / divisor,
+                "day_high": float(stats.get("day_high") or 0.0) / divisor,
+                "as_of": generated_at,
+            })
+        except Exception as exc:
+            nobitex_errors.append(f"{symbol}: {type(exc).__name__}: {exc}"[:260])
+    provider_rows.append({
+        "id": "nobitex",
+        "name": "نوبیتکس",
+        "status": "connected" if len(nobitex_pairs) == len(nobitex_pairs) - len(nobitex_errors)
+                  else "partial" if len(nobitex_pairs) > len(nobitex_errors) else "failed",
+        "markets_ok": len(nobitex_pairs) - len(nobitex_errors),
+        "markets_total": len(nobitex_pairs),
+        "api_key_required": False,
+        "errors": nobitex_errors,
+    })
+
+    tse_symbols = [("عیار", "صندوق طلای عیار"), ("سیلور", "صندوق نقره سیلور")]
+    tse_errors = []
+    for symbol, label in tse_symbols:
+        try:
+            frame = fetch_tse_fund(symbol)
+            if frame is None or frame.empty:
+                raise ValueError("تاریخچهٔ نماد خالی است")
+            last = frame.iloc[-1]
+            price = float(pd.to_numeric(last.get("close"), errors="coerce"))
+            if not price > 0:
+                raise ValueError("قیمت پایانی معتبر نیست")
+            quotes.append({
+                "provider": "TSETMC",
+                "provider_id": "tsetmc",
+                "symbol": symbol,
+                "label": label,
+                "price": price,
+                "unit": "ریال",
+                "day_change_pct": None,
+                "volume": float(pd.to_numeric(last.get("volume"), errors="coerce") or 0.0),
+                "as_of": str(last.get("date") or generated_at),
+            })
+        except Exception as exc:
+            tse_errors.append(f"{symbol}: {type(exc).__name__}: {exc}"[:260])
+    provider_rows.append({
+        "id": "tsetmc",
+        "name": "بورس ایران · TSETMC",
+        "status": "connected" if len(tse_symbols) == len(tse_symbols) - len(tse_errors)
+                  else "partial" if len(tse_symbols) > len(tse_errors) else "failed",
+        "markets_ok": len(tse_symbols) - len(tse_errors),
+        "markets_total": len(tse_symbols),
+        "api_key_required": False,
+        "errors": tse_errors,
+    })
+
+    return {
+        "generated_at": generated_at,
+        "api_key_required": False,
+        "read_only": True,
+        "providers": provider_rows,
+        "quotes": quotes,
+        "note": "دریافت قیمت‌ها از endpointهای عمومی انجام می‌شود؛ ورود API Key نوبیتکس یا TSETMC لازم نیست. قیمت‌های IRT نوبیتکس از ریال به تومان تبدیل شده‌اند.",
+    }
 
 def latest_app_release() -> dict:
     response = requests.get(

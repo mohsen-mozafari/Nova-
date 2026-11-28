@@ -556,18 +556,60 @@ def deduplicate_news(df):
     if df is None or df.empty: return pd.DataFrame(columns=["title","description","published_at","source","url"])
     out=df.copy(); out["_key"]=out["title"].map(_normalize_title); out["_hash"]=out["_key"].map(lambda x:hashlib.sha1(x.encode("utf-8")).hexdigest()); out["_w"]=out["source"].map(lambda x:SOURCE_WEIGHTS.get(str(x),.55)); out=out.sort_values(["_hash","_w"],ascending=[True,False]); return out.drop_duplicates("_hash",keep="first").drop(columns=["_key","_hash","_w"]).reset_index(drop=True)
 
-def _google_news_rss(query,lang="fa",country="IR",limit=20,as_of=None):
+def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publisher=None):
+    """Fetch one publisher-scoped Google News RSS query and preserve failures."""
     _assert_live_news_allowed(as_of=as_of, source_name="Google News RSS")
-    url=f"https://news.google.com/rss/search?q={quote_plus(query)}&hl={lang}&gl={country}&ceid={country}:{lang}"
-    try: r=get_with_retry(url,timeout=15,headers={"User-Agent":"TradingBot/2.0"}); root=ET.fromstring(r.content)
-    except Exception: return pd.DataFrame()
-    rows=[]
+    url = f"https://news.google.com/rss/search?q={quote_plus(query)}&hl={lang}&gl={country}&ceid={country}:{lang}"
+    label = str(publisher or query)
+    try:
+        response = get_with_retry(url, timeout=15, headers={"User-Agent": "NOVA/15.10 Android Research"})
+        response.raise_for_status()
+        root = ET.fromstring(response.content)
+    except Exception as exc:
+        frame = pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
+        frame.attrs["provider_status"] = [{
+            "publisher": label, "status": "failed", "count": 0,
+            "error": f"{type(exc).__name__}: {exc}"[:260],
+        }]
+        return frame
+
+    rows = []
     ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
-    for item in root.findall(".//item")[:limit]: rows.append({"title":(item.findtext("title") or "").strip(),"description":(item.findtext("description") or "").strip(),"published_at":item.findtext("pubDate"),"available_at":ingested_at,"ingested_at":ingested_at,"source":(item.findtext("source") or "Google News"),"url":item.findtext("link")})
-    return pd.DataFrame(rows)
+    for item in root.findall(".//item")[:max(0, int(limit))]:
+        rows.append({
+            "title": (item.findtext("title") or "").strip(),
+            "description": (item.findtext("description") or "").strip(),
+            "published_at": item.findtext("pubDate"),
+            "available_at": ingested_at,
+            "ingested_at": ingested_at,
+            "source": (item.findtext("source") or publisher or "Google News"),
+            "publisher_group": publisher or "",
+            "url": item.findtext("link"),
+        })
+    frame = pd.DataFrame(rows, columns=[
+        "title", "description", "published_at", "available_at", "ingested_at",
+        "source", "publisher_group", "url",
+    ])
+    frame.attrs["provider_status"] = [{
+        "publisher": label,
+        "status": "connected" if rows else "empty",
+        "count": len(rows),
+        "error": None if rows else "RSS پاسخ داد، اما برای عبارت فعلی خبری پیدا نشد.",
+    }]
+    return frame
+
+
+def _empty_news_frame(provider_status):
+    frame = pd.DataFrame(columns=[
+        "title", "description", "published_at", "available_at",
+        "source", "publisher_group", "url",
+    ])
+    frame.attrs["provider_status"] = list(provider_status)
+    return frame
+
 
 def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
-    """خواندن خبرهای بازار ایران از سه ناشر مشخص؛ بدون NewsAPI یا کلید."""
+    """خواندن خبرهای بازار ایران از IRNA، ISNA و Tasnim؛ بدون API key."""
     _assert_live_news_allowed(as_of=as_of, source_name="Iran publisher RSS")
     terms = {
         "gold": "طلا سکه صندوق طلا عیار دلار تورم",
@@ -578,37 +620,47 @@ def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
         "all": "طلا نقره بیت کوین اتریوم بورس دلار تتر",
     }.get(str(asset or "all").lower(), str(asset))
     frames = []
-    per_source = max(5, int(limit) // max(1, len(IRAN_NEWS_PUBLISHERS)))
+    statuses = []
+    per_source = max(8, int(limit) // max(1, len(IRAN_NEWS_PUBLISHERS)))
     for name, domain in IRAN_NEWS_PUBLISHERS.items():
-        frame = _google_news_rss(f"({terms}) site:{domain}", "fa", "IR", per_source)
+        frame = _google_news_rss(
+            f"({terms}) site:{domain}", "fa", "IR", per_source, as_of=as_of, publisher=name
+        )
+        statuses.extend(frame.attrs.get("provider_status") or [])
         if not frame.empty:
-            # Google News RSS retains the publisher as the <source> field.
             frame["publisher_group"] = name
             frames.append(frame)
     if not frames:
-        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
-    combined = deduplicate_news(pd.concat(frames, ignore_index=True))
+        return _empty_news_frame(statuses)
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+    combined = combined.head(int(limit)).reset_index(drop=True)
     combined.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
-    return combined.head(int(limit)).reset_index(drop=True)
+    combined.attrs["provider_status"] = statuses
+    return combined
 
 
 def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
-    """News coverage across three named international publishers, no API key."""
+    """News coverage across CoinDesk, Mining.com and Kitco News, no API key."""
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
     keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))
     frames = []
-    per_source = max(5, int(limit) // max(1, len(FOREIGN_NEWS_PUBLISHERS)))
+    statuses = []
+    per_source = max(8, int(limit) // max(1, len(FOREIGN_NEWS_PUBLISHERS)))
     for name, domain in FOREIGN_NEWS_PUBLISHERS.items():
-        frame = _google_news_rss(f"({keywords}) site:{domain}", "en", "US", per_source)
+        frame = _google_news_rss(
+            f"({keywords}) site:{domain}", "en", "US", per_source, as_of=as_of, publisher=name
+        )
+        statuses.extend(frame.attrs.get("provider_status") or [])
         if not frame.empty:
             frame["publisher_group"] = name
             frames.append(frame)
     if not frames:
-        return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
-    combined = deduplicate_news(pd.concat(frames, ignore_index=True))
+        return _empty_news_frame(statuses)
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+    combined = combined.head(int(limit)).reset_index(drop=True)
     combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
-    return combined.head(int(limit)).reset_index(drop=True)
-
+    combined.attrs["provider_status"] = statuses
+    return combined
 def news_event_score(df,target="",as_of=None):
     if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}
     df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]

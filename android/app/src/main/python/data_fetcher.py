@@ -122,6 +122,22 @@ def fetch_crypto(symbol: str = "BTC/USDT", exchange_id: str = "binance",
     return df[["date", "open", "high", "low", "close", "volume"]]
 
 
+def _nobitex_chunk_days(resolution: str, requested_days: int) -> int:
+    """Choose the largest conservative request window under Nobitex's 500-bar cap.
+
+    The history adapter enforces a hard 499-bar ceiling itself. This outer
+    chunk size prevents needless 7-day requests: hourly history can use 20-day
+    windows (480 bars), while daily data can often be fetched in one request.
+    """
+    requested = int(requested_days)
+    if requested <= 0:
+        raise ValueError("requested_days must be positive")
+    from historical_data_engine import _resolution_seconds
+    interval_seconds = _resolution_seconds(str(resolution))
+    safe_days = max(1, int((480 * interval_seconds) // 86400))
+    return min(requested, safe_days)
+
+
 def fetch_nobitex(symbol: str = "BTCUSDT", resolution: str = "60", days_back: int = 180,
                    to_toman: bool = True) -> pd.DataFrame:
     """
@@ -152,7 +168,7 @@ def fetch_nobitex(symbol: str = "BTCUSDT", resolution: str = "60", days_back: in
     start_ts = end_ts - pd.Timedelta(days=int(days_back))
     df = fetch_nobitex_range(
         symbol, start_ts, end_ts, resolution=str(resolution),
-        to_toman=to_toman, chunk_days=min(7, int(days_back)),
+        to_toman=to_toman, chunk_days=_nobitex_chunk_days(str(resolution), int(days_back)),
         request_timeout=15, max_retries=3, resume=False, sleep_seconds=0.0,
     )
     if df is None or df.empty:

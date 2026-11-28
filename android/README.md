@@ -1,6 +1,17 @@
-# NOVA Android 15.9.0 — on-device build
+# NOVA Android 15.10.0 — on-device research build
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
+
+
+## 15.10.0 — usability, source transparency and local analysis
+
+- Replaced the translucent/glowing dashboard treatment with a flatter, consistent dark palette, stronger text contrast, smaller navigation and feature glyphs, and simpler cards.
+- The latest report is shown directly below the run button on both Home and Analysis. When providers fail, the report retains the provider name and error instead of returning an unexplained empty watchlist.
+- BTC and ETH history requests are isolated per asset. One failed pair no longer discards the other asset's usable observations. Incomplete watchlists remain observation-only and cannot pass the full decision gate.
+- Nobitex hourly history now uses conservative 20-day windows (480 bars) instead of fixed 7-day windows; a 180-day daily series can be requested in one window. The underlying adapter still enforces its 499-bar ceiling.
+- Settings includes an on-demand live diagnostic for BTC/ETH USDT and IRT quotes from Nobitex, plus the عیار and سیلور TSETMC paths. These are public read-only endpoints and require no exchange API key.
+- The news reader balances results across IRNA, ISNA, Tasnim, CoinDesk, Mining.com and Kitco News. It shows per-publisher article counts, missing publishers and connection errors; a failed publisher is not reported as connected.
+- The deterministic on-device analysis remains independent of AI-provider and Firecrawl keys. AI services provide an optional second opinion; Firecrawl adds optional web research.
 
 ## Complete research report and on-device engine V2
 
@@ -57,6 +68,6 @@ The Android app now uses a dark Material 3 dashboard, compact bottom navigation 
 - Uninstalling the app removes private app state and locally stored keys.
 
 
-## 15.9.0 interface refresh
+## Earlier 15.9.0 interface direction (superseded by 15.10.0)
 
 The Android Compose interface uses an iOS/iPadOS 27 Liquid Glass-inspired visual language: translucent layered surfaces, softly highlighted edges, ambient gradient lighting, a floating bottom navigation dock, and improved contrast for data-dense research screens. This is a native Android implementation, not Apple's platform UI, and it preserves RTL Persian text and the existing NOVA research modules.

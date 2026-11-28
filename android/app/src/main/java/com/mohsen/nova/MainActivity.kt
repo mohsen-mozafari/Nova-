@@ -90,6 +90,7 @@ private fun NovaApp() {
     var healthJson by remember { mutableStateOf("") }
     var providerStatusJson by remember { mutableStateOf("") }
     var newsJson by remember { mutableStateOf("") }
+    var marketSourcesJson by remember { mutableStateOf("") }
     var webJson by remember { mutableStateOf("") }
     var updateJson by remember { mutableStateOf("") }
 
@@ -212,32 +213,28 @@ private fun NovaApp() {
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(colorScheme = darkColorScheme(
-            primary = Color(0xFF8CEBFF),
-            onPrimary = Color(0xFF071B29),
-            primaryContainer = Color(0xCC17435A),
-            onPrimaryContainer = Color(0xFFDDF8FF),
-            secondary = Color(0xFFC2B7FF),
-            onSecondary = Color(0xFF1B183A),
-            tertiary = Color(0xFFFFD39A),
-            background = Color(0xFF070D19),
-            onBackground = Color(0xFFF0F5FF),
-            surface = Color(0xE61A2B42),
-            onSurface = Color(0xFFF0F5FF),
-            surfaceVariant = Color(0xC92B4059),
-            onSurfaceVariant = Color(0xFFC0CEE0),
-            outline = Color(0x58D8E8FF),
-            error = Color(0xFFFF9CA9),
-            errorContainer = Color(0xC64B2A3C),
-            onErrorContainer = Color(0xFFFFE8ED)
+            primary = Color(0xFF62D5C5),
+            onPrimary = Color(0xFF062B29),
+            primaryContainer = Color(0xFF173D3A),
+            onPrimaryContainer = Color(0xFFD8FFF8),
+            secondary = Color(0xFF9CB2FF),
+            onSecondary = Color(0xFF162449),
+            tertiary = Color(0xFFF1C77B),
+            background = Color(0xFF0A111B),
+            onBackground = Color(0xFFF0F4F8),
+            surface = Color(0xFF121D2A),
+            onSurface = Color(0xFFF0F4F8),
+            surfaceVariant = Color(0xFF1B2A3A),
+            onSurfaceVariant = Color(0xFFB7C4D2),
+            outline = Color(0xFF35495E),
+            error = Color(0xFFFF9A9F),
+            errorContainer = Color(0xFF4A2932),
+            onErrorContainer = Color(0xFFFFE9EB)
         )) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF070D19), Color(0xFF101C31), Color(0xFF090F1E))
-                    )
-                )
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             ) {
-                NovaAmbientBackdrop()
                 Scaffold(
                     containerColor = Color.Transparent,
                 topBar = {
@@ -341,7 +338,8 @@ private fun NovaApp() {
                             showCloudflareToken, { showCloudflareToken = it }, showOpenRouterKey, { showOpenRouterKey = it },
                             showFirecrawlKey, { showFirecrawlKey = it },
                             includeGeminiHealth, { includeGeminiHealth = it },
-                            healthTimeout, { healthTimeout = it }, healthJson, providerStatusJson, busy,
+                            healthTimeout, { healthTimeout = it }, healthJson, providerStatusJson,
+                            marketSourcesJson, busy,
                             onSave = ::saveKeysAndInit,
                             onRun = {
                                 val timeout = healthTimeout.toDoubleOrNull() ?: 5.0
@@ -350,6 +348,9 @@ private fun NovaApp() {
                                     providerStatusJson = PythonBridge.call("provider_status_json")
                                     health
                                 }) { healthJson = it }
+                            },
+                            onMarketCheck = {
+                                task({ PythonBridge.call("market_sources_json") }) { marketSourcesJson = it }
                             }
                         )
                         NovaPage.UPDATES -> UpdatesPage(
@@ -363,45 +364,11 @@ private fun NovaApp() {
                 }
             }
             }
+            }
         }
     }
 }
 
-
-@Composable
-private fun NovaAmbientBackdrop() {
-    Canvas(Modifier.fillMaxSize()) {
-        val width = size.width
-        val height = size.height
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x4058D9F4), Color(0x1458D9F4), Color.Transparent),
-                center = Offset(width * 0.86f, height * 0.08f),
-                radius = size.minDimension * 0.72f
-            ),
-            radius = size.minDimension * 0.72f,
-            center = Offset(width * 0.86f, height * 0.08f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x302D68D7), Color(0x102D68D7), Color.Transparent),
-                center = Offset(width * 0.08f, height * 0.56f),
-                radius = size.minDimension * 0.62f
-            ),
-            radius = size.minDimension * 0.62f,
-            center = Offset(width * 0.08f, height * 0.56f)
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x18A98CFF), Color.Transparent),
-                center = Offset(width * 0.75f, height * 0.82f),
-                radius = size.minDimension * 0.54f
-            ),
-            radius = size.minDimension * 0.54f,
-            center = Offset(width * 0.75f, height * 0.82f)
-        )
-    }
-}
 
 @Composable
 private fun NovaTopBar(
@@ -416,35 +383,27 @@ private fun NovaTopBar(
         Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        val glassShape = RoundedCornerShape(27.dp)
+        val glassShape = RoundedCornerShape(20.dp)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = glassShape,
-            color = Color(0xD615263D),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            shadowElevation = 18.dp
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 4.dp
         ) {
             Row(
                 Modifier.fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.White.copy(alpha = 0.075f), Color.White.copy(alpha = 0.015f))
-                        )
-                    )
-                    .padding(horizontal = 15.dp, vertical = 13.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
-                    Modifier.size(48.dp)
-                        .background(
-                            Brush.linearGradient(listOf(Color(0xFF9AF1FF), Color(0xFF398BBF), Color(0xFF5E62B6))),
-                            RoundedCornerShape(18.dp)
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.48f), RoundedCornerShape(18.dp)),
+                    Modifier.size(40.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("N", color = Color(0xFF081B2C), fontSize = 28.sp,
+                    Text("N", color = MaterialTheme.colorScheme.onPrimary, fontSize = 22.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -456,7 +415,7 @@ private fun NovaTopBar(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "15.9.0  ·  ON-DEVICE INTELLIGENCE",
+                        "15.10.0  ·  ON-DEVICE INTELLIGENCE",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFB8CDE2),
                         letterSpacing = 0.4.sp
@@ -540,10 +499,10 @@ private fun NovaBottomBar(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            color = Color(0xE6111F34),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.17f)),
-            shadowElevation = 20.dp
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 4.dp
         ) {
             NavigationBar(
                 containerColor = Color.Transparent,
@@ -563,11 +522,11 @@ private fun NovaBottomBar(
                                     NovaPage.TOOLS -> "▦"
                                     else -> "◈"
                                 },
-                                fontSize = if (selected) 21.sp else 19.sp,
+                                fontSize = if (selected) 17.sp else 15.sp,
                                 color = if (selected) Color(0xFF9AF0FF) else Color(0xFF93A7BD)
                             )
                         },
-                        label = { Text(item.label, fontSize = 11.sp) },
+                        label = { Text(item.label, fontSize = 12.sp) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color(0xFF9AF0FF),
                             selectedTextColor = Color(0xFFBCEFFF),
@@ -602,56 +561,30 @@ private fun HomePage(
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
 
-    val heroShape = RoundedCornerShape(30.dp)
+    val heroShape = RoundedCornerShape(20.dp)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = heroShape,
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC13283F)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.19f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Box {
-            Canvas(Modifier.matchParentSize()) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x6657D9F4), Color(0x1457D9F4), Color.Transparent),
-                        center = Offset(size.width * 0.10f, size.height * 0.02f),
-                        radius = size.maxDimension * 0.90f
-                    ),
-                    radius = size.maxDimension * 0.90f,
-                    center = Offset(size.width * 0.10f, size.height * 0.02f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0x365B74D9), Color.Transparent),
-                        center = Offset(size.width * 0.95f, size.height * 0.88f),
-                        radius = size.maxDimension * 0.75f
-                    ),
-                    radius = size.maxDimension * 0.75f,
-                    center = Offset(size.width * 0.95f, size.height * 0.88f)
-                )
-            }
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)),
-                        heroShape
-                    )
-                    .padding(21.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp)
-            ) {
-                Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9BEFFF), letterSpacing = 1.1.sp)
-                Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                Text(
-                    "دادهٔ بازار، خبرها، عمق سفارش و شواهد وب در یک مسیر پژوهشی یکپارچه",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFD0DDEC)
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassTag("ON-DEVICE ENGINE", Color(0xFF9DEFE3))
-                    GlassTag("READ ONLY", Color(0xFFC6D6FF))
-                }
+        Column(
+            Modifier.fillMaxWidth().padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary, letterSpacing = 0.8.sp)
+            Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(
+                "دادهٔ بازار، خبرها و شواهد پژوهشی در یک گزارش قابل‌پیگیری",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                GlassTag("هستهٔ محلی", MaterialTheme.colorScheme.primary)
+                GlassTag("فقط‌خواندنی", MaterialTheme.colorScheme.secondary)
             }
         }
     }
@@ -668,14 +601,13 @@ private fun HomePage(
             pair.forEach { item ->
                 Card(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(21.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.065f), Color.Transparent)))
-                            .padding(15.dp),
+                            .padding(13.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
@@ -691,16 +623,18 @@ private fun HomePage(
     Button(
         onClick = onAnalyze,
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth().height(54.dp),
-        shape = RoundedCornerShape(16.dp)
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(14.dp)
     ) {
         Text(if (analysisJson.isBlank()) "اجرای تحلیل یکپارچه" else "به‌روزرسانی تحلیل چهار دارایی")
     }
 
     if (analysisJson.isNotBlank()) {
+        Text("گزارش آخرین تحلیل · خروجی در همین صفحه", style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary)
         AnalysisResults(analysisJson)
     } else {
-        InfoCard("هنوز گزارشی تولید نشده است. با اجرای تحلیل، دریافت قیمت واقعی، خبرخوان و کنترل کیفیت منابع آغاز می‌شود؛ در صورت ناقص بودن شواهد، برنامه عدم تصمیم را نشان می‌دهد.")
+        InfoCard("خروجی تحلیل پس از زدن دکمهٔ بالا، دقیقاً در همین صفحه و زیر دکمه نمایش داده می‌شود. تحلیل پایه روی گوشی اجرا می‌شود؛ واردکردن کلید هوش مصنوعی یا Firecrawl برای تولید گزارش اولیه لازم نیست.")
     }
 
     OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(48.dp),
@@ -719,7 +653,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.9.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.10.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -772,23 +706,22 @@ private fun FeatureShortcut(
 ) {
     Card(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)))
-                .padding(15.dp),
+                .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(15.dp),
-                color = Color(0x263FCAE9),
-                border = BorderStroke(1.dp, Color(0x4D8BE7FF))
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Text(glyph, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                    color = MaterialTheme.colorScheme.primary, fontSize = 21.sp)
+                    color = MaterialTheme.colorScheme.primary, fontSize = 16.sp)
             }
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -815,7 +748,11 @@ private fun AnalysisPage(
     ToggleRow("ثبت تحلیل واقعی در دفتر", record, setRecord, enabled = !synthetic)
     if (synthetic) InfoCard("دادهٔ دمو مصنوعی است؛ در دفتر واقعی ثبت نمی‌شود و نباید مبنای تصمیم مالی باشد.")
     Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("اجرای تحلیل NOVA") }
-    if (result.isNotBlank()) AnalysisResults(result)
+    if (result.isNotBlank()) {
+        Text("نتیجهٔ تحلیل · گزارش کامل در پایین همین صفحه", style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary)
+        AnalysisResults(result)
+    }
 }
 
 @Composable
@@ -872,6 +809,13 @@ private fun AnalysisResults(raw: String) {
     }
     if (payload.optString("note").isNotBlank()) {
         Text(payload.optString("note"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val diagnostics = payload.optJSONObject("diagnostics") ?: JSONObject()
+    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+    val macroErrors = diagnostics.optJSONArray("macro_errors") ?: JSONArray()
+    val aiErrors = diagnostics.optJSONArray("ai_errors") ?: JSONArray()
+    if (marketErrors.length() > 0 || macroErrors.length() > 0 || aiErrors.length() > 0) {
+        FriendlyJsonPanel("عیب‌یابی منابع و اتصال‌ها", diagnostics.toString())
     }
     for (index in 0 until assets.length()) {
         val asset = assets.optJSONObject(index) ?: continue
@@ -1320,16 +1264,22 @@ private fun HealthPage(
     showFirecrawl: Boolean, setShowFirecrawl: (Boolean) -> Unit,
     includeGemini: Boolean, setIncludeGemini: (Boolean) -> Unit,
     timeout: String, setTimeout: (String) -> Unit,
-    health: String, providerStatus: String, busy: Boolean,
-    onSave: () -> Unit, onRun: () -> Unit
+    health: String, providerStatus: String, marketSources: String, busy: Boolean,
+    onSave: () -> Unit, onRun: () -> Unit, onMarketCheck: () -> Unit
 ) {
     Text("اتصال‌ها و تنظیمات", style = MaterialTheme.typography.headlineSmall)
     InfoCard("کلیدها به‌صورت رمزگذاری‌شده با Android Keystore در حافظهٔ خصوصی همین گوشی نگه‌داری می‌شوند. کلیدها وارد مخزن عمومی نمی‌شوند.")
-    Text("برای دریافت قیمت بازار کلید لازم نیست", style = MaterialTheme.typography.titleMedium)
-    InfoCard("نوبیتکس (BTC و ETH با مظنهٔ تتر و تومان/ریال)، TSETMC برای عیار و منبع دادهٔ سیلور از مسیرهای عمومی استفاده می‌کنند. برای این‌ها کلید API وارد نکن.")
+    Text("دادهٔ بازار بدون API Key", style = MaterialTheme.typography.titleMedium)
+    InfoCard("قیمت و تاریخچهٔ بازار از endpointهای عمومی نوبیتکس و TSETMC دریافت می‌شود. برای نوبیتکس و بورس ایران هیچ کلید خصوصی یا API Key وارد نکن. این بخش فقط داده می‌خواند و سفارش ثبت نمی‌کند.")
+    OutlinedButton(onClick = onMarketCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("بررسی زندهٔ نوبیتکس و بورس ایران")
+    }
+    if (marketSources.isNotBlank()) MarketSourcesPanel(marketSources)
     Text("خبرها هم بدون کلید فعال‌اند", style = MaterialTheme.typography.titleMedium)
-    InfoCard("خبرخوان: IRNA، ISNA و Tasnim. خبرهای بین‌المللی: CoinDesk، Mining.com و Kitco News. دریافت از فیدهای عمومی انجام می‌شود.")
+    InfoCard("هدف خبرخوان پوشش شش ناشر است: IRNA، ISNA و Tasnim در ایران؛ CoinDesk، Mining.com و Kitco News در منابع بین‌المللی. هر بار تعداد خبر و وضعیت هر ناشر نمایش داده می‌شود.")
     Divider()
+    Text("هوش مصنوعی اختیاری است", style = MaterialTheme.typography.titleMedium)
+    InfoCard("موتور تحلیل تکنیکال و بررسی داده‌ها روی خود گوشی اجرا می‌شود. کلیدهای هوش مصنوعی فقط برای نظر دوم مستقل استفاده می‌شوند؛ Firecrawl فقط جست‌وجو و پژوهش وب را اضافه می‌کند. خالی بودن این کلیدها نباید تحلیل محلی را متوقف کند.")
     Text("زنجیرهٔ هوش مصنوعی دوم", style = MaterialTheme.typography.titleMedium)
     InfoCard("ترتیب جایگزینی: Gemini ← Grok / xAI ← Cloudflare Workers AI ← OpenRouter. هر سرویسی که کلیدش تنظیم شده باشد در زنجیره امتحان می‌شود.")
     SecretField("Google Gemini API Key", gemini, setGemini, showGemini, setShowGemini)
@@ -1359,6 +1309,74 @@ private fun HealthPage(
 }
 
 @Composable
+private fun MarketSourcesPanel(raw: String) {
+    val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+    val result = root.optJSONObject("result")
+    if (result == null) {
+        FriendlyJsonPanel("گزارش اتصال بازار", raw)
+        return
+    }
+    val providers = result.optJSONArray("providers") ?: JSONArray()
+    val quotes = result.optJSONArray("quotes") ?: JSONArray()
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("وضعیت اتصال منابع بازار", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+            for (index in 0 until providers.length()) {
+                val provider = providers.optJSONObject(index) ?: continue
+                val status = provider.optString("status")
+                val statusLabel = when (status) {
+                    "connected" -> "متصل"
+                    "partial" -> "اتصال ناقص"
+                    else -> "ناموفق"
+                }
+                Text(
+                    provider.optString("name") + " · " + statusLabel + " · " +
+                        provider.optInt("markets_ok") + "/" + provider.optInt("markets_total") + " بازار",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (status == "connected") MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                )
+                val errors = provider.optJSONArray("errors") ?: JSONArray()
+                for (errorIndex in 0 until minOf(errors.length(), 3)) {
+                    Text(errors.optString(errorIndex), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
+            Divider(color = MaterialTheme.colorScheme.outline)
+            Text("آخرین قیمت‌های دریافت‌شده", style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface)
+            if (quotes.length() == 0) {
+                Text("قیمتی دریافت نشد؛ خطای منبع بالا را بررسی کن.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            for (index in 0 until quotes.length()) {
+                val quote = quotes.optJSONObject(index) ?: continue
+                val price = quote.optDouble("price", Double.NaN)
+                val priceText = if (price.isFinite()) String.format(java.util.Locale.US, "%,.2f", price) else "—"
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(quote.optString("label"), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface)
+                        Text(quote.optString("provider") + " · " + quote.optString("as_of"),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(priceText + " " + quote.optString("unit"),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Text(result.optString("note"), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
@@ -1376,6 +1394,45 @@ private fun NewsPage(
         val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
         val articles = payload.optJSONArray("articles") ?: JSONArray()
         Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/۳  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/۳",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
+        )
+        val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
+        val sourceLabels = listOf("IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News")
+        Text(
+            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" },
+            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
+        if (missingPublishers.length() > 0) {
+            InfoCard("ناشرانی که در این نوبت خبری برنگرداندند: " +
+                (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
+        }
+        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
+        if (sourceStatus.length() > 0) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (index in 0 until sourceStatus.length()) {
+                    val status = sourceStatus.optJSONObject(index) ?: continue
+                    val ok = status.optString("status") == "connected"
+                    Text(
+                        status.optString("publisher") + " · " +
+                            (if (ok) "دریافت شد" else if (status.optString("status") == "empty") "بدون خبر" else "خطا") +
+                            " · " + status.optInt("count") + " خبر",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                    if (status.optString("error").isNotBlank()) {
+                        Text(status.optString("error"), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+        if (payload.optString("message").isNotBlank()) {
+            Text(payload.optString("message"), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         for (i in 0 until articles.length()) {
             val item = articles.optJSONObject(i) ?: continue
             Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
@@ -1479,18 +1536,16 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)))
-                .padding(14.dp),
+            Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFADC0D5))
-            Text(value, style = MaterialTheme.typography.titleMedium, color = Color(0xFFA1ECFF),
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
     }
@@ -1500,17 +1555,15 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 private fun InfoCard(text: String) {
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xB91D3048)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+        shape = RoundedCornerShape(15.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Text(
             text,
-            Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.055f), Color.Transparent)))
-                .padding(15.dp),
+            Modifier.fillMaxWidth().padding(13.dp),
             style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFFC8D7E8)
+            color = MaterialTheme.colorScheme.onSurface
         )
     }
 }
@@ -1614,14 +1667,13 @@ private fun FriendlyJsonPanel(title: String, raw: String) {
     }
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xCC192B43)),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)))
-                .padding(15.dp),
+                .padding(13.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)

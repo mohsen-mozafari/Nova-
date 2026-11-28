@@ -261,36 +261,117 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         from runtime_config import MEDIUM_HORIZON_DAYS
         horizon_days = MEDIUM_HORIZON_DAYS
     reports=[]
-    try: usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else fetch_usd_index()
-    except Exception as e: print("DXY رد شد:",e); usd=None
-    try: fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usd_irr_proxy()
-    except Exception as e: print("USDTIRT رد شد:",e); fx=None
+    from cost_model import round_trip_cost_bps
     required_failures=[]
+    macro_failures=[]
+    ai_failures=[]
+    try:
+        usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else fetch_usd_index()
+    except Exception as e:
+        macro_failures.append({"provider":"DXY","error":f"{type(e).__name__}: {e}"[:320]})
+        print("DXY رد شد:",e); usd=None
+    try:
+        fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usd_irr_proxy()
+    except Exception as e:
+        macro_failures.append({"provider":"USDTIRT / نوبیتکس","error":f"{type(e).__name__}: {e}"[:320]})
+        print("USDTIRT رد شد:",e); fx=None
     try:
         fund=generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار"); metal=generate_synthetic_data(seed=102,drift=.0006,vol=.008,start_price=2000) if use_synthetic else fetch_global_metal("GC=F"); r=analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False); _attach_source_quality(r,market="عیار",fund=fund,global_metal=metal,usd=usd,fx=fx); r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1])}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
     except Exception as e:
-        required_failures.append(f"عیار:{e}"); print("عیار رد شد:",e)
+        required_failures.append({"provider":"TSETMC · صندوق عیار","error":f"{type(e).__name__}: {e}"[:320]}); print("عیار رد شد:",e)
     try:
         fund=generate_synthetic_data(seed=201,drift=.0018,vol=.018,start_price=30000) if use_synthetic else _fetch_silver(silver_fund_symbol); metal=generate_synthetic_data(seed=202,drift=.0005,vol=.014,start_price=25) if use_synthetic else fetch_global_metal("SI=F"); r=analyze_gold_silver_fund(f"{silver_fund_symbol} (نقره)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("سیلور"),research_fit=False); _attach_source_quality(r,market="iran_silver",fund=fund,global_metal=metal,usd=usd,fx=fx); r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1])}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
     except Exception as e:
-        required_failures.append(f"{silver_fund_symbol}:{e}"); print("سیلور رد شد:",e)
+        required_failures.append({"provider":"TSETMC · صندوق سیلور","error":f"{type(e).__name__}: {e}"[:320]}); print("سیلور رد شد:",e)
     try:
         if use_synthetic:
-            btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000); btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000); eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000); eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+            btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000)
+            btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000)
+            eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000)
+            eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+            d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
         else:
-            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=d["USDTIRT"]
-        d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
-        cross=build_cross_market_features(d)
-        for asset,usdt,irt in (("BTC",btc_usdt,btc_irt),("ETH",eth_usdt,eth_irt)):
-            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
-    except Exception as e: print("کریپتو دو-قیمتی رد شد:",e)
+            # Fetch BTC and ETH independently. A failure in one pair must not
+            # discard usable data for the other asset.
+            from data_fetcher import fetch_nobitex_dual_quote
+            d={}
+            for asset in ("BTC","ETH"):
+                try:
+                    d.update(fetch_nobitex_dual_quote(asset, resolution="60", days_back=180))
+                except Exception as exc:
+                    required_failures.append({
+                        "provider": f"نوبیتکس · {asset}",
+                        "error": f"{type(exc).__name__}: {exc}"[:420],
+                    })
+            try:
+                d["USDTIRT"] = fetch_nobitex("USDTIRT", resolution="60", days_back=180, to_toman=True)
+            except Exception as exc:
+                macro_failures.append({
+                    "provider": "نوبیتکس · USDTIRT ساعتی",
+                    "error": f"{type(exc).__name__}: {exc}"[:420],
+                })
+        crypto_fx=d.get("USDTIRT") if d.get("USDTIRT") is not None else fx
+        if crypto_fx is not None:
+            fx=crypto_fx
+        required_cross={"BTCUSDT","BTCIRT","ETHUSDT","ETHIRT","USDTIRT"}
+        cross=pd.DataFrame()
+        if required_cross.issubset(d):
+            try:
+                cross=build_cross_market_features(d)
+            except Exception as exc:
+                macro_failures.append({
+                    "provider":"نوبیتکس · هم‌ترازی بین‌بازاری",
+                    "error":f"{type(exc).__name__}: {exc}"[:360],
+                })
+        for asset in ("BTC","ETH"):
+            usdt=d.get(f"{asset}USDT")
+            irt=d.get(f"{asset}IRT")
+            if usdt is None or irt is None:
+                continue
+            try:
+                report=analyze_crypto(
+                    f"{asset}/Nobitex", usdt, use_news,
+                    use_orderbook and not use_synthetic and f"{asset}USDT",
+                    irt, crypto_fx,
+                    as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),
+                    horizon_days=horizon_days,
+                )
+                extras=_cross_features_for_price(irt,cross,asset) if not cross.empty else None
+                _attach_probability(report,irt,horizon_days,extra_features=extras,
+                                    cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False)
+                _attach_source_quality(report,market="nobitex",usdt=usdt,irt=irt,fx=crypto_fx)
+                report.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}
+                report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}
+                report.metadata["_ai_price_history"]=irt.tail(168).copy()
+                report.metadata["_ai_cross_history"]=cross.tail(120).copy() if not cross.empty else None
+                reports.append((report,float(irt.close.iloc[-1])))
+            except Exception as exc:
+                required_failures.append({
+                    "provider":f"نوبیتکس · تحلیل {asset}",
+                    "error":f"{type(exc).__name__}: {exc}"[:420],
+                })
+    except Exception as e:
+        required_failures.append({
+            "provider":"نوبیتکس · دریافت یا تحلیل دادهٔ کریپتو",
+            "error":f"{type(e).__name__}: {e}"[:420],
+        })
+        print("کریپتو دو-قیمتی رد شد:",e)
     validation = validate_required_assets(reports)
     if strict_required_assets and not validation["ok"]:
         raise RuntimeError(f"mandatory watchlist incomplete: missing={validation['missing']}, count={validation['count']}")
     if not strict_required_assets and not validation["ok"]:
-        # Degraded observation mode is explicitly non-trading: partial watchlists
-        # may be inspected but must never reach the decision/journal layers.
-        return reports, ids if 'ids' in locals() else {}
+        # Keep partial observations visible, but retain the exact provider failures
+        # so Android can explain why a requested asset did not arrive.
+        diagnostics = {
+            "watchlist": validation,
+            "market_errors": required_failures,
+            "macro_errors": macro_failures,
+            "successful_assets": [str(getattr(report, "symbol", "")) for report, _ in reports],
+            "analysis_available": bool(reports),
+            "decision_status": "NOT_EVALUATED_INCOMPLETE_WATCHLIST",
+            "message": "دادهٔ یک یا چند دارایی دریافت نشد؛ گزارش ناقص فقط برای عیب‌یابی است و تصمیم معاملاتی صادر نشده است.",
+        }
+        return reports, {"_diagnostics": diagnostics}
     # Optional web evidence is searched once per full-watchlist run, then
     # attached to the independent AI evidence packet for each instrument.
     web_research = {}
@@ -318,7 +399,9 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                         cross_df=r.metadata.get("_ai_cross_history"),
                     )
                 )
-            except Exception as e: print("AI رد شد:",e)
+            except Exception as e:
+                ai_failures.append({"provider":"AI second opinion","symbol":str(r.symbol),"error":f"{type(e).__name__}: {e}"[:320]})
+                print("AI رد شد:",e)
     ids={}
     gate = _full_decision_evidence_gate(use_synthetic=use_synthetic, use_news=use_news, use_ai=use_ai, use_orderbook=use_orderbook, reports=reports, fx=fx, usd=usd, ai_results=ai_results)
     if not gate["ok"]:
@@ -372,6 +455,21 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         try:
             from telegram_notifier import send_watchlist_summary; send_watchlist_summary(decisions)
         except Exception as e: print("Telegram رد شد:",e)
+    ids["_diagnostics"] = {
+        "watchlist": validation,
+        "market_errors": required_failures,
+        "macro_errors": macro_failures,
+        "ai_errors": ai_failures,
+        "successful_assets": [str(getattr(report, "symbol", "")) for report, _ in reports],
+        "analysis_available": bool(reports),
+        "decision_gate": gate,
+        "decision_status": "READY" if gate["ok"] else "NO_TRADE",
+        "message": (
+            "تحلیل محلی اجرا شد؛ نظر هوش مصنوعی خارجی اختیاری است."
+            if not ai_failures else
+            "تحلیل محلی اجرا شد، اما یک یا چند سرویس هوش مصنوعی پاسخ نداد."
+        ),
+    }
     return reports,ids
 def check_journal_and_learn(use_synthetic=False):
     trade_journal.auto_check_outcomes(lambda s:_current_price_for_journal(s,use_synthetic),history_fetcher_fn=lambda s:_history_for_journal(s,use_synthetic)); print(trade_journal.learn_from_journal()); print(trade_journal.learn_source_trust())

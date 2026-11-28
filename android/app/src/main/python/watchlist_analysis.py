@@ -217,40 +217,82 @@ def _web_result_sentiment(item):
 
 def _build_internal_research_signal(report, web_research=None, *, data_quality=None,
                                   price_age_seconds=None, price_timestamp_status=None):
-    """Build a source-attributed research stance; this is not a calibrated probability."""
-    chart_values, news_values, evidence_components = [], [], []
+    """Build a transparent provisional research view; never confuse it with trade eligibility."""
+    chart_values, news_values, macro_values, evidence_components = [], [], [], []
     minimum_component_quality = 0.35
+    symbol = str(getattr(report, "symbol", "") or "")
+    normalized_symbol = symbol.lower()
+    target_asset = (
+        "silver" if "سیلور" in symbol or "نقره" in symbol.lower() else
+        "gold" if "عیار" in symbol or "طلا" in symbol.lower() else
+        "btc" if "btc" in symbol.lower() else
+        "eth" if "eth" in symbol.lower() else "crypto"
+    )
+    macro_tokens = (
+        "dxy", "usd", "دلار", "ریال", "تتر", "فلز جهانی", "قدرت نسبی",
+        "nav", "صرف/کسر", "واگرایی", "cross-market", "premium", "ارزش ریال",
+    )
+    risk_tokens = ("نوسان", "ریسک", "volatility", "drawdown")
+
     for factor in list(getattr(report, "factors", []) or []):
         name = str(getattr(factor, "name", "عامل"))
         normalized_name = name.lower()
         meta = getattr(factor, "metadata", {}) or {}
-        quality = max(0.0, min(1.0, float(meta.get("quality", 0.75) or 0.0)))
-        raw_weight = max(0.0, float(getattr(factor, "weight", 0.0) or 0.0))
-        if raw_weight <= 0:
-            continue
-        effective_weight = raw_weight * quality
+        try:
+            quality = float(meta.get("quality", 1.0))
+        except (TypeError, ValueError):
+            quality = 0.0
+        quality = max(0.0, min(1.0, quality)) if pd.notna(quality) else 0.0
+        raw_weight = max(0.0, float(meta.get("raw_weight", getattr(factor, "weight", 0.0)) or 0.0))
+        effective_weight = max(
+            0.0,
+            float(meta.get("effective_weight", getattr(factor, "weight", raw_weight * quality)) or 0.0),
+        )
         score = max(-1.0, min(1.0, float(getattr(factor, "score", 0.0) or 0.0)))
         is_news = any(token in normalized_name for token in ("خبر", "اخبار", "news"))
-        eligible = quality >= minimum_component_quality and effective_weight > 0
+        is_risk = bool(meta.get("directional") is False) or any(token in normalized_name for token in risk_tokens)
+        kind = (
+            "news" if is_news else
+            "risk" if is_risk else
+            "macro" if any(token in normalized_name for token in macro_tokens) else
+            "chart"
+        )
+        eligible = (
+            kind != "risk"
+            and raw_weight > 0
+            and quality >= minimum_component_quality
+            and effective_weight > 0
+        )
         if eligible:
-            (news_values if is_news else chart_values).append((score, effective_weight))
+            target_values = news_values if kind == "news" else macro_values if kind == "macro" else chart_values
+            target_values.append((score, effective_weight))
 
         report_meta = getattr(report, "metadata", {}) or {}
         source_map = report_meta.get("data_sources") or {}
         crypto_source = report_meta.get("data_source") or {}
         if is_news:
-            default_provider = "ماژول تحلیل خبر · فیدهای RSS"
-        elif "BTC" in str(getattr(report, "symbol", "")).upper() or "ETH" in str(getattr(report, "symbol", "")).upper():
+            default_provider = "RSS اقتصادی · ناشران ایرانی و بین‌المللی"
+        elif "btc" in normalized_symbol or "eth" in normalized_symbol:
             default_provider = str(crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
         else:
             default_provider = str(source_map.get("fund") or "منبع تاریخچهٔ دارایی")
+        if kind == "risk":
+            exclusion_reason = "non_directional_risk_context"
+        elif raw_weight <= 0:
+            exclusion_reason = "factor_disabled_by_design"
+        elif quality < minimum_component_quality:
+            exclusion_reason = "component_quality_below_0.35"
+        elif effective_weight <= 0:
+            exclusion_reason = "non_positive_effective_weight"
+        else:
+            exclusion_reason = None
         evidence_components.append({
-            "name": name, "kind": "news" if is_news else "chart",
+            "name": name, "kind": kind,
             "score": round(score, 4), "raw_weight": round(raw_weight, 4),
             "quality": round(quality, 4),
             "effective_weight": round(effective_weight if eligible else 0.0, 4),
             "included_in_score": bool(eligible),
-            "exclusion_reason": None if eligible else "component_quality_below_0.35",
+            "exclusion_reason": exclusion_reason,
             "provider": str(meta.get("provider") or meta.get("source") or default_provider),
             "source": str(meta.get("source") or meta.get("data_source") or ""),
             "detail": str(getattr(factor, "detail", "") or "")[:500],
@@ -260,85 +302,137 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         total = sum(weight for _, weight in items)
         return sum(score * weight for score, weight in items) / total if total else None
 
-    chart_score, news_score = weighted(chart_values), weighted(news_values)
+    chart_score = weighted(chart_values)
+    news_score = weighted(news_values)
+    macro_score = weighted(macro_values)
+
     research = web_research if isinstance(web_research, dict) else {}
-    requested_asset = str(getattr(report, "symbol", "") or "")
+    requested_asset = symbol
     web_asset = str(research.get("asset") or "")
     web_matches_asset = bool(web_asset and (
         web_asset.lower() in requested_asset.lower() or requested_asset.lower() in web_asset.lower()
     ))
-    web_items = (research.get("results") or [])[:20] if web_matches_asset else []
+    web_items = (research.get("results") or [])[:30] if web_matches_asset else []
     web_scores, web_evidence = [], []
+    try:
+        from news_analyzer import _economic_news_relevance, score_text_sentiment
+    except Exception:
+        _economic_news_relevance = None
+        score_text_sentiment = _web_result_sentiment
     for item in web_items:
         if not isinstance(item, dict):
             continue
+        title = str(item.get("title") or "")
+        description = str(item.get("description") or "")
+        preview = str(item.get("content_preview") or item.get("markdown") or "")
+        text = f"{title} {description} {preview[:1800]}"
         try:
-            sentiment = _web_result_sentiment(item)
+            relevance = (
+                float(_economic_news_relevance(text, target_asset))
+                if callable(_economic_news_relevance) else 1.0
+            )
         except Exception:
+            relevance = 0.0
+        if relevance <= 0:
             continue
-        web_scores.append(sentiment)
+        try:
+            sentiment = float(score_text_sentiment(text))
+        except Exception:
+            sentiment = _web_result_sentiment(item)
+        web_scores.append((max(-1.0, min(1.0, sentiment)), relevance))
+        url = str(item.get("url") or "")
+        source = str(item.get("source") or item.get("domain") or "")
+        if source.lower() in {"web", "news"}:
+            try:
+                from urllib.parse import urlparse
+                source = urlparse(url).netloc or source
+            except Exception:
+                pass
         web_evidence.append({
-            "title": str(item.get("title") or "")[:260],
-            "source": str(item.get("source") or item.get("domain") or "وب"),
-            "url": str(item.get("url") or ""),
+            "title": title[:260],
+            "source": source or "وب",
+            "url": url,
             "published_at": str(item.get("published_at") or ""),
             "sentiment": round(float(sentiment), 4),
+            "relevance": round(float(relevance), 3),
         })
-    web_score = sum(web_scores) / len(web_scores) if web_scores else None
+    web_total = sum(weight for _, weight in web_scores)
+    web_score = (
+        sum(score * weight for score, weight in web_scores) / web_total
+        if web_total else None
+    )
 
-    available, coverage = [], 0.0
-    for score, weight in ((chart_score, 0.60), (news_score, 0.25), (web_score, 0.15)):
-        if score is not None:
-            available.append((score, weight))
-            coverage += weight
+    category_weights = (
+        (chart_score, 0.45),
+        (news_score, 0.25),
+        (macro_score, 0.15),
+        (web_score, 0.15),
+    )
+    available = [(score, weight) for score, weight in category_weights if score is not None]
+    coverage = sum(weight for _, weight in available)
     total = sum(weight for _, weight in available)
     combined = sum(score * weight for score, weight in available) / total if total else 0.0
     quality = float(data_quality if data_quality is not None else getattr(report, "data_quality", 0.0) or 0.0)
+    quality = max(0.0, min(1.0, quality))
     limitations = []
-    if chart_score is None: limitations.append("chart_evidence_unavailable_or_low_quality")
-    if news_score is None: limitations.append("news_unavailable_or_low_quality")
-    if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
+    if chart_score is None:
+        limitations.append("chart_evidence_unavailable_or_low_quality")
+    if news_score is None:
+        limitations.append("news_unavailable_or_low_quality")
+    if macro_score is None:
+        limitations.append("macro_evidence_unavailable_or_low_quality")
+    if web_score is None:
+        limitations.append("web_unavailable_or_asset_mismatch")
     minimum_coverage = 0.75
-    if coverage < minimum_coverage: limitations.append("partial_evidence_coverage")
-    if price_age_seconds is not None and price_age_seconds > 24 * 3600:
+    if coverage < minimum_coverage:
+        limitations.append("partial_evidence_coverage")
+    stale_quote = price_age_seconds is not None and price_age_seconds > 24 * 3600
+    unverified_quote = price_timestamp_status == "unverified"
+    if stale_quote:
         limitations.append("market_price_older_than_24_hours")
-    if price_timestamp_status == "unverified":
+    if unverified_quote:
         limitations.append("quote_timestamp_unverified")
-    # Missing optional news/web must not silence a valid chart-based assessment.
-    # Instead, it reduces the displayed evidence confidence. Only stale/unverified
-    # quotes or missing/poor core chart quality suppress a directional stance.
-    blocked = (
-        chart_score is None or quality < 0.50
-        or "market_price_older_than_24_hours" in limitations
-        or "quote_timestamp_unverified" in limitations
-    )
-    recommendation = "WAIT" if blocked else (
+
+    # Give an initial research opinion from valid chart/economic evidence where
+    # possible. This is deliberately separate from the stricter trade-eligibility gate.
+    research_blocked = chart_score is None or quality < 0.35
+    recommendation = "WAIT" if research_blocked else (
         "BUY" if combined >= 0.12 else "SELL" if combined <= -0.12 else "WAIT"
     )
+    supported = (
+        not research_blocked
+        and coverage >= minimum_coverage
+        and quality >= 0.65
+        and not stale_quote
+        and not unverified_quote
+    )
+    research_status = "UNAVAILABLE" if research_blocked else "SUPPORTED" if supported else "PRELIMINARY"
+    trade_eligible = bool(supported)
     labels = {
-        "BUY": "تمایل صعودی · تحلیل شواهد موجود",
-        "SELL": "تمایل نزولی · تحلیل شواهد موجود",
+        "BUY": "تمایل صعودی · نظر مقدماتی" if not supported else "تمایل صعودی · شواهد چندمنبعی",
+        "SELL": "تمایل نزولی · نظر مقدماتی" if not supported else "تمایل نزولی · شواهد چندمنبعی",
         "WAIT": "خنثی یا متعارض · شواهد موجود",
     }
     return {
         "recommendation": recommendation, "label": labels[recommendation],
+        "research_status": research_status, "trade_eligible": trade_eligible,
         "score": round(float(combined), 4),
         "evidence_strength_pct": round(abs(float(combined)) * 100.0, 1),
         "is_probability": False,
         "chart_score": None if chart_score is None else round(float(chart_score), 4),
         "news_score": None if news_score is None else round(float(news_score), 4),
+        "macro_score": None if macro_score is None else round(float(macro_score), 4),
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),
         "minimum_directional_coverage": minimum_coverage,
         "minimum_component_quality": minimum_component_quality,
-        "data_quality": round(max(0.0, min(1.0, quality)), 3),
+        "data_quality": round(quality, 3),
         "limitations": limitations,
-        "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; directional output requires >=75% coverage",
+        "method": "chart 45% · asset-relevant economic news 25% · macro/FX/cross-market 15% · asset-specific web 15%; factors below quality 0.35 excluded; available evidence renormalized; trade eligibility requires >=75% coverage and quality >=0.65",
         "evidence_components": evidence_components,
         "web_asset": web_asset if web_matches_asset else None,
         "web_evidence": web_evidence,
     }
-
 
 def _attach_source_quality(report, market=None, **sources):
     """Record source timestamps/ages and conservative quality metadata.

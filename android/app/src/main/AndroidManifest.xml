@@ -3,7 +3,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <application
         android:name="com.chaquo.python.android.PyApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:label="NOVA"
         android:icon="@drawable/ic_nova_icon"
         android:roundIcon="@drawable/ic_nova_icon"

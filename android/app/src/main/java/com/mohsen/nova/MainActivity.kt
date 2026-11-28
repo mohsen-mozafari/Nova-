@@ -1,10 +1,13 @@
 package com.mohsen.nova
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
@@ -39,14 +42,25 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class NovaPage(val label: String) {
-    HOME("نمای کلی"), ANALYSIS("تحلیل"), BACKTEST("بک‌تست"), PAPER("پیپر"),
-    JOURNAL("دفتر و یادگیری"), MODELS("مدل‌ها"), HEALTH("اتصال و تنظیمات"), GUIDE("راهنما")
+    HOME("خانه"), ANALYSIS("تحلیل"), NEWS("اخبار"), WEB("جست‌وجوی وب"),
+    BACKTEST("بک‌تست"), PAPER("پیپر"), JOURNAL("دفتر"), MODELS("مدل‌ها"),
+    HEALTH("تنظیمات"), UPDATES("آپدیت"), GUIDE("راهنما")
 }
 
 private object PythonBridge {
     private fun module() = Python.getInstance().getModule("android_bridge")
-    fun initialize(stateDir: String, geminiKey: String, newsKey: String): String =
-        module().callAttr("initialize", stateDir, geminiKey, newsKey, true).toString()
+    fun initialize(
+        stateDir: String,
+        geminiKey: String,
+        xaiKey: String,
+        cloudflareToken: String,
+        cloudflareAccount: String,
+        openRouterKey: String,
+        firecrawlKey: String
+    ): String = module().callAttr(
+        "initialize", stateDir, geminiKey, "", true,
+        xaiKey, cloudflareToken, cloudflareAccount, openRouterKey, firecrawlKey
+    ).toString()
     fun call(name: String, vararg args: Any): String = module().callAttr(name, *args).toString()
 }
 
@@ -66,11 +80,24 @@ private fun NovaApp() {
     var learningJson by remember { mutableStateOf("") }
     var modelsJson by remember { mutableStateOf("") }
     var healthJson by remember { mutableStateOf("") }
+    var providerStatusJson by remember { mutableStateOf("") }
+    var newsJson by remember { mutableStateOf("") }
+    var webJson by remember { mutableStateOf("") }
+    var updateJson by remember { mutableStateOf("") }
 
     var geminiKey by remember { mutableStateOf(SecretVault.get(context, "gemini") ?: "") }
-    var newsKey by remember { mutableStateOf(SecretVault.get(context, "newsapi") ?: "") }
+    var xaiKey by remember { mutableStateOf(SecretVault.get(context, "xai") ?: "") }
+    var cloudflareToken by remember { mutableStateOf(SecretVault.get(context, "cloudflare_token") ?: "") }
+    var cloudflareAccount by remember { mutableStateOf(SecretVault.get(context, "cloudflare_account") ?: "") }
+    var openRouterKey by remember { mutableStateOf(SecretVault.get(context, "openrouter") ?: "") }
+    var firecrawlKey by remember { mutableStateOf(SecretVault.get(context, "firecrawl") ?: "") }
     var showGeminiKey by remember { mutableStateOf(false) }
-    var showNewsKey by remember { mutableStateOf(false) }
+    var showXaiKey by remember { mutableStateOf(false) }
+    var showCloudflareToken by remember { mutableStateOf(false) }
+    var showOpenRouterKey by remember { mutableStateOf(false) }
+    var showFirecrawlKey by remember { mutableStateOf(false) }
+    var newsAsset by remember { mutableStateOf("all") }
+    var webQuery by remember { mutableStateOf("تحلیل بازار طلا نقره بیت کوین اتریوم") }
 
     var synthetic by remember { mutableStateOf(false) }
     var useNews by remember { mutableStateOf(false) }
@@ -117,27 +144,46 @@ private fun NovaApp() {
     fun refreshStatus() {
         task({ PythonBridge.call("status_json") }) { statusJson = it }
     }
+    fun initializeLocal(): String = PythonBridge.initialize(
+        context.filesDir.resolve("nova_state").absolutePath,
+        geminiKey, xaiKey, cloudflareToken, cloudflareAccount, openRouterKey, firecrawlKey
+    )
+
     fun saveKeysAndInit() {
         SecretVault.put(context, "gemini", geminiKey)
-        SecretVault.put(context, "newsapi", newsKey)
+        SecretVault.put(context, "xai", xaiKey)
+        SecretVault.put(context, "cloudflare_token", cloudflareToken)
+        SecretVault.put(context, "cloudflare_account", cloudflareAccount)
+        SecretVault.put(context, "openrouter", openRouterKey)
+        SecretVault.put(context, "firecrawl", firecrawlKey)
         task({
-            PythonBridge.initialize(
-                context.filesDir.resolve("nova_state").absolutePath,
-                geminiKey,
-                newsKey
-            )
-            PythonBridge.call("status_json")
+            initializeLocal()
+            val status = PythonBridge.call("status_json")
+            val providers = PythonBridge.call("provider_status_json")
+            withContext(Dispatchers.Main) { providerStatusJson = providers }
+            status
         }) { statusJson = it }
     }
 
+    fun openExternal(url: String) {
+        try {
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            } else error = "نشانی معتبر برای بازکردن وجود ندارد."
+        } catch (e: Exception) {
+            error = "بازکردن پیوند انجام نشد: ${e.message ?: "خطای نامشخص"}"
+        }
+    }
+
+    val aiConfigured = geminiKey.isNotBlank() || xaiKey.isNotBlank() ||
+        (cloudflareToken.isNotBlank() && cloudflareAccount.isNotBlank()) || openRouterKey.isNotBlank()
+
     LaunchedEffect(Unit) {
         task({
-            PythonBridge.initialize(
-                context.filesDir.resolve("nova_state").absolutePath,
-                geminiKey,
-                newsKey
-            )
+            initializeLocal()
             val s = PythonBridge.call("status_json")
+            val providers = PythonBridge.call("provider_status_json")
+            withContext(Dispatchers.Main) { providerStatusJson = providers }
             val st = PythonBridge.call("strategies_json")
             withContext(Dispatchers.Main) {
                 try {
@@ -152,23 +198,28 @@ private fun NovaApp() {
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(colorScheme = lightColorScheme(
-            primary = MaterialTheme.colorScheme.primary,
-            background = MaterialTheme.colorScheme.background,
-            surface = MaterialTheme.colorScheme.surface
+            primary = Color(0xFF4359C7),
+            onPrimary = Color.White,
+            secondary = Color(0xFF087F8C),
+            tertiary = Color(0xFF8064C8),
+            background = Color(0xFFF3F5FA),
+            surface = Color(0xFFFFFFFF),
+            surfaceVariant = Color(0xFFE8ECF5),
+            error = Color(0xFFB3261E)
         )) {
             Scaffold(
                 topBar = {
-                    Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
-                                Text("NOVA", style = MaterialTheme.typography.headlineSmall)
-                                Text("V15.5.0 · اجرای محلی روی گوشی", style = MaterialTheme.typography.labelSmall)
+                                Text("NOVA", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary)
+                                Text("15.6.0 · پژوهش محلی روی گوشی", style = MaterialTheme.typography.labelSmall)
                             }
-                            AssistChip(onClick = {}, label = { Text("PAPER ONLY · بدون سفارش واقعی") })
+                            AssistChip(onClick = { page = NovaPage.HEALTH }, label = { Text("حالت پژوهشی · بدون سفارش واقعی") })
                         }
                         ScrollableTabRow(selectedTabIndex = NovaPage.values().indexOf(page)) {
                             NovaPage.values().forEach { item ->
@@ -179,7 +230,7 @@ private fun NovaApp() {
                 }
             ) { inner ->
                 Column(
-                    Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(16.dp),
+                    Modifier.fillMaxSize().padding(inner).navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -189,11 +240,19 @@ private fun NovaApp() {
                         }
                     }
                     when (page) {
-                        NovaPage.HOME -> HomePage(statusJson, busy, ::refreshStatus)
+                        NovaPage.HOME -> HomePage(
+                            statusJson, analysisJson, busy, aiConfigured,
+                            refresh = ::refreshStatus,
+                            onAnalyze = {
+                                task({
+                                    PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
+                                }) { analysisJson = it }
+                            }
+                        )
                         NovaPage.ANALYSIS -> AnalysisPage(
                             synthetic, { synthetic = it }, useNews, { useNews = it }, useAi, { useAi = it },
                             useOrderbook, { useOrderbook = it }, record, { record = it },
-                            geminiKey.isNotBlank(), busy, analysisJson,
+                            aiConfigured, busy, analysisJson,
                             onRun = {
                                 task({ PythonBridge.call("analysis_json", synthetic, useNews, useAi, useOrderbook, record) }) {
                                     analysisJson = it
@@ -210,7 +269,17 @@ private fun NovaApp() {
                                 task({ PythonBridge.call("backtest_json", btSymbol, btStrategy, balance, risk, btSynthetic) }) { backtestJson = it }
                             }
                         )
-                        NovaPage.PAPER -> DataPage("وضعیت Paper Trading · فقط خواندنی", paperJson, busy, {
+                        NovaPage.NEWS -> NewsPage(
+                            newsAsset, { newsAsset = it }, newsJson, busy,
+                            onLoad = { task({ PythonBridge.call("news_json", newsAsset, 40) }) { newsJson = it } },
+                            onOpenUrl = ::openExternal
+                        )
+                        NovaPage.WEB -> WebPage(
+                            webQuery, { webQuery = it }, webJson, busy,
+                            onSearch = { task({ PythonBridge.call("web_search_json", webQuery, 6) }) { webJson = it } },
+                            onOpenUrl = ::openExternal
+                        )
+                        NovaPage.PAPER -> DataPage("وضعیت شبیه‌سازی · فقط خواندنی", paperJson, busy, {
                             task({ PythonBridge.call("paper_json") }) { paperJson = it }
                         }, "بارگذاری وضعیت")
                         NovaPage.JOURNAL -> JournalPage(
@@ -234,14 +303,28 @@ private fun NovaApp() {
                             task({ PythonBridge.call("models_json") }) { modelsJson = it }
                         }, "بارگذاری مدل‌ها")
                         NovaPage.HEALTH -> HealthPage(
-                            geminiKey, { geminiKey = it }, newsKey, { newsKey = it }, showGeminiKey, { showGeminiKey = it },
-                            showNewsKey, { showNewsKey = it }, includeGeminiHealth, { includeGeminiHealth = it },
-                            healthTimeout, { healthTimeout = it }, healthJson, busy,
+                            geminiKey, { geminiKey = it }, xaiKey, { xaiKey = it },
+                            cloudflareToken, { cloudflareToken = it }, cloudflareAccount, { cloudflareAccount = it },
+                            openRouterKey, { openRouterKey = it }, firecrawlKey, { firecrawlKey = it },
+                            showGeminiKey, { showGeminiKey = it }, showXaiKey, { showXaiKey = it },
+                            showCloudflareToken, { showCloudflareToken = it }, showOpenRouterKey, { showOpenRouterKey = it },
+                            showFirecrawlKey, { showFirecrawlKey = it },
+                            includeGeminiHealth, { includeGeminiHealth = it },
+                            healthTimeout, { healthTimeout = it }, healthJson, providerStatusJson, busy,
                             onSave = ::saveKeysAndInit,
                             onRun = {
                                 val timeout = healthTimeout.toDoubleOrNull() ?: 5.0
-                                task({ PythonBridge.call("health_json", includeGeminiHealth, timeout) }) { healthJson = it }
+                                task({
+                                    val health = PythonBridge.call("health_json", includeGeminiHealth, timeout)
+                                    providerStatusJson = PythonBridge.call("provider_status_json")
+                                    health
+                                }) { healthJson = it }
                             }
+                        )
+                        NovaPage.UPDATES -> UpdatesPage(
+                            updateJson, busy,
+                            onCheck = { task({ PythonBridge.call("app_update_json") }) { updateJson = it } },
+                            onOpenUrl = ::openExternal
                         )
                         NovaPage.GUIDE -> GuidePage()
                     }
@@ -253,21 +336,44 @@ private fun NovaApp() {
 }
 
 @Composable
-private fun HomePage(statusJson: String, busy: Boolean, refresh: () -> Unit) {
+private fun HomePage(
+    statusJson: String, analysisJson: String, busy: Boolean, aiConfigured: Boolean,
+    refresh: () -> Unit, onAnalyze: () -> Unit
+) {
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
-    Text("نمای کلی سیستم", style = MaterialTheme.typography.titleLarge)
+    Text("چهار دارایی اصلی", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("NOVA داده‌های بازار را می‌خواند و خروجی پژوهشی می‌سازد. این نسخه سفارشی ارسال نمی‌کند.")
+    Button(onClick = onAnalyze, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text(if (analysisJson.isBlank()) "تحلیل چهار دارایی" else "به‌روزرسانی تحلیل")
+    }
+    if (analysisJson.isNotBlank()) {
+        AnalysisResults(analysisJson)
+    } else {
+        Text("برای نمایش قیمت، کیفیت داده و جهت بررسی، تحلیل را اجرا کن.", style = MaterialTheme.typography.bodyMedium)
+        listOf("صندوق عیار", "صندوق/دادهٔ نقره سیلور", "بیت‌کوین · نوبیتکس", "اتریوم · نوبیتکس").forEach { name ->
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(name, style = MaterialTheme.typography.titleMedium)
+                    AssistChip(onClick = {}, label = { Text("در انتظار تحلیل") })
+                }
+            }
+        }
+    }
+    Divider()
+    Text("وضعیت برنامه", style = MaterialTheme.typography.titleMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("تحلیل‌های ثبت‌شده", s.optString("journal_entries", "—"), Modifier.weight(1f))
-        MetricCard("نتایج ارزیابی‌شده", s.optString("resolved_entries", "—"), Modifier.weight(1f))
+        MetricCard("ثبت‌شده", s.optString("journal_entries", "۰"), Modifier.weight(1f))
+        MetricCard("ارزیابی‌شده", s.optString("resolved_entries", "۰"), Modifier.weight(1f))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("مدل‌های Champion", s.optString("champion_manifests", "—"), Modifier.weight(1f))
-        MetricCard("حالت اجرا", s.optString("mode", "paper").uppercase(), Modifier.weight(1f))
+        MetricCard("مدل‌ها", s.optString("champion_manifests", "۰"), Modifier.weight(1f))
+        MetricCard("سرویس AI", if (aiConfigured) "پیکربندی‌شده" else "نیاز به کلید", Modifier.weight(1f))
     }
-    InfoCard("نسخه ${s.optString("version", "15.5.0")} · حالت ایمن PAPER ONLY")
-    InfoCard(summary.optString("note", "برای مشاهدهٔ عملکرد، ابتدا تحلیل‌ها باید ثبت و پس از افق ارزیابی نتیجه‌گیری شوند."))
-    Button(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی وضعیت") }
+    Text("نسخه ${s.optString("version", "15.6.0")} · حالت پژوهشی/شبیه‌سازی", style = MaterialTheme.typography.labelSmall)
+    if (summary.optString("note").isNotBlank()) Text(summary.optString("note"), style = MaterialTheme.typography.bodySmall)
+    OutlinedButton(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی وضعیت") }
 }
 
 @Composable
@@ -462,24 +568,133 @@ private fun JournalPage(
 
 @Composable
 private fun HealthPage(
-    gemini: String, setGemini: (String) -> Unit, news: String, setNews: (String) -> Unit,
+    gemini: String, setGemini: (String) -> Unit,
+    xai: String, setXai: (String) -> Unit,
+    cloudflareToken: String, setCloudflareToken: (String) -> Unit,
+    cloudflareAccount: String, setCloudflareAccount: (String) -> Unit,
+    openrouter: String, setOpenrouter: (String) -> Unit,
+    firecrawl: String, setFirecrawl: (String) -> Unit,
     showGemini: Boolean, setShowGemini: (Boolean) -> Unit,
-    showNews: Boolean, setShowNews: (Boolean) -> Unit,
+    showXai: Boolean, setShowXai: (Boolean) -> Unit,
+    showCloudflare: Boolean, setShowCloudflare: (Boolean) -> Unit,
+    showOpenrouter: Boolean, setShowOpenrouter: (Boolean) -> Unit,
+    showFirecrawl: Boolean, setShowFirecrawl: (Boolean) -> Unit,
     includeGemini: Boolean, setIncludeGemini: (Boolean) -> Unit,
     timeout: String, setTimeout: (String) -> Unit,
-    health: String, busy: Boolean, onSave: () -> Unit, onRun: () -> Unit
+    health: String, providerStatus: String, busy: Boolean,
+    onSave: () -> Unit, onRun: () -> Unit
 ) {
-    Text("سلامت اتصال و تنظیمات", style = MaterialTheme.typography.titleLarge)
-    InfoCard("هسته و محاسبات روی گوشی اجرا می‌شوند. بررسی زیر فقط درخواست‌های read-only به providerها می‌فرستد؛ هیچ سفارش معاملاتی ایجاد نمی‌کند.")
-    Text("کلیدهای API · به‌صورت رمزگذاری‌شده در حافظهٔ خصوصی گوشی ذخیره می‌شوند", style = MaterialTheme.typography.titleMedium)
-    SecretField("Gemini API Key", gemini, setGemini, showGemini, setShowGemini)
-    SecretField("NewsAPI Key", news, setNews, showNews, setShowNews)
-    Button(onClick = onSave, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ امن کلیدها") }
+    Text("اتصال‌ها و تنظیمات", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("کلیدها به‌صورت رمزگذاری‌شده با Android Keystore در حافظهٔ خصوصی همین گوشی نگه‌داری می‌شوند. کلیدها وارد مخزن عمومی نمی‌شوند.")
+    Text("برای دریافت قیمت بازار کلید لازم نیست", style = MaterialTheme.typography.titleMedium)
+    InfoCard("نوبیتکس (BTC و ETH با مظنهٔ تتر و تومان/ریال)، TSETMC برای عیار و منبع دادهٔ سیلور از مسیرهای عمومی استفاده می‌کنند. برای این‌ها کلید API وارد نکن.")
+    Text("خبرها هم بدون کلید فعال‌اند", style = MaterialTheme.typography.titleMedium)
+    InfoCard("خبرخوان: IRNA، ISNA و Tasnim. خبرهای بین‌المللی: CoinDesk، Mining.com و Kitco News. دریافت از فیدهای عمومی انجام می‌شود.")
     Divider()
-    ToggleRow("بررسی Gemini در Health Check", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
-    OutlinedTextField(timeout, setTimeout, label = { Text("Timeout (ثانیه، ۳ تا ۱۵)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-    Button(onClick = onRun, enabled = !busy && (timeout.toDoubleOrNull() ?: 0.0) in 3.0..15.0, modifier = Modifier.fillMaxWidth()) { Text("اجرای Read-only Health Check") }
-    if (health.isNotBlank()) JsonPanel("گزارش سلامت providerها", health)
+    Text("زنجیرهٔ هوش مصنوعی دوم", style = MaterialTheme.typography.titleMedium)
+    InfoCard("ترتیب جایگزینی: Gemini ← Grok / xAI ← Cloudflare Workers AI ← OpenRouter. هر سرویسی که کلیدش تنظیم شده باشد در زنجیره امتحان می‌شود.")
+    SecretField("Google Gemini API Key", gemini, setGemini, showGemini, setShowGemini)
+    SecretField("xAI / Grok API Key", xai, setXai, showXai, setShowXai)
+    SecretField("Cloudflare API Token", cloudflareToken, setCloudflareToken, showCloudflare, setShowCloudflare)
+    OutlinedTextField(value = cloudflareAccount, onValueChange = setCloudflareAccount,
+        label = { Text("Cloudflare Account ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    SecretField("OpenRouter API Key", openrouter, setOpenrouter, showOpenrouter, setShowOpenrouter)
+    Divider()
+    Text("جست‌وجوی عمومی وب با Firecrawl", style = MaterialTheme.typography.titleMedium)
+    InfoCard("Firecrawl برای جست‌وجو و خواندن متن صفحه‌ها استفاده می‌شود؛ خبرخوان RSS به Firecrawl یا API Key نیاز ندارد. استفاده از Firecrawl ممکن است اعتبار حساب را مصرف کند.")
+    SecretField("Firecrawl API Key", firecrawl, setFirecrawl, showFirecrawl, setShowFirecrawl)
+    Button(onClick = onSave, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ امن تنظیمات") }
+    Divider()
+    Text("وضعیت پیکربندی", style = MaterialTheme.typography.titleMedium)
+    if (providerStatus.isNotBlank()) JsonPanel("سرویس‌های آماده و منابع خبری", providerStatus)
+    ToggleRow("بررسی Gemini در تست اتصال", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
+    OutlinedTextField(value = timeout, onValueChange = setTimeout,
+        label = { Text("Timeout تست اتصال (۳ تا ۱۵ ثانیه)") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+    Button(onClick = onRun, enabled = !busy && (timeout.toDoubleOrNull() ?: 0.0) in 3.0..15.0,
+        modifier = Modifier.fillMaxWidth()) { Text("بررسی اتصال‌ها") }
+    if (health.isNotBlank()) JsonPanel("نتیجهٔ تست اتصال", health)
+}
+
+@Composable
+private fun NewsPage(
+    asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
+    onLoad: () -> Unit, onOpenUrl: (String) -> Unit
+) {
+    Text("اخبار بازار", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("خبرخوان عمومی و بدون API Key؛ هر خبر را از منبع اصلی باز کن و به زمان انتشار توجه کن.")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = asset == "all", onClick = { setAsset("all") }, label = { Text("همه") })
+        FilterChip(selected = asset == "gold", onClick = { setAsset("gold") }, label = { Text("طلا") })
+        FilterChip(selected = asset == "silver", onClick = { setAsset("silver") }, label = { Text("نقره") })
+        FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
+    }
+    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }
+    if (raw.isBlank()) InfoCard("هنوز خبری بارگیری نشده است.") else {
+        val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
+        val articles = payload.optJSONArray("articles") ?: JSONArray()
+        Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
+        for (i in 0 until articles.length()) {
+            val item = articles.optJSONObject(i) ?: continue
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
+                    Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    if (item.optString("description").isNotBlank()) Text(item.optString("description"), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { onOpenUrl(item.optString("url")) }, enabled = item.optString("url").startsWith("http")) { Text("بازکردن منبع اصلی") }
+                }
+            }
+        }
+        if (articles.length() == 0) FriendlyJsonPanel("پیام خبرخوان", raw)
+    }
+}
+
+@Composable
+private fun WebPage(
+    query: String, setQuery: (String) -> Unit, raw: String, busy: Boolean,
+    onSearch: () -> Unit, onOpenUrl: (String) -> Unit
+) {
+    Text("جست‌وجوی وب", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("Firecrawl برای جست‌وجو و خواندن محتوای صفحه‌ها استفاده می‌شود. کلید Firecrawl را در تنظیمات وارد کن؛ هر درخواست ممکن است از اعتبار حساب استفاده کند.")
+    OutlinedTextField(value = query, onValueChange = setQuery, label = { Text("موضوع پژوهش") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+    Button(onClick = onSearch, enabled = !busy && query.trim().length >= 2, modifier = Modifier.fillMaxWidth()) { Text("جست‌وجو در وب") }
+    if (raw.isBlank()) InfoCard("موضوع موردنظر را بنویس و جست‌وجو را اجرا کن.") else {
+        val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
+        val results = payload.optJSONArray("results") ?: JSONArray()
+        Text("${payload.optInt("count", results.length())} نتیجه", style = MaterialTheme.typography.titleMedium)
+        for (i in 0 until results.length()) {
+            val item = results.optJSONObject(i) ?: continue
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
+                    Text(item.optString("source", "وب"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    if (item.optString("description").isNotBlank()) Text(item.optString("description"), style = MaterialTheme.typography.bodySmall)
+                    if (item.optString("content_preview").isNotBlank()) Text(item.optString("content_preview").take(600), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { onOpenUrl(item.optString("url")) }, enabled = item.optString("url").startsWith("http")) { Text("بازکردن صفحه") }
+                }
+            }
+        }
+        if (results.length() == 0) FriendlyJsonPanel("پیام جست‌وجوی وب", raw)
+    }
+}
+
+@Composable
+private fun UpdatesPage(raw: String, busy: Boolean, onCheck: () -> Unit, onOpenUrl: (String) -> Unit) {
+    Text("به‌روزرسانی برنامه", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("نسخه‌های پایدار پس از امضای Release در GitHub منتشر می‌شوند. برای نصب به‌روزرسانی، نسخهٔ جدید باید با همان کلید امضای قبلی ساخته شده باشد.")
+    Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بررسی نسخهٔ جدید") }
+    if (raw.isBlank()) InfoCard("هنوز نسخه‌ای بررسی نشده است.") else {
+        val result = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
+        Text(result.optString("name", result.optString("tag", "وضعیت نسخه")), style = MaterialTheme.typography.titleMedium)
+        Text(result.optString("message", "وضعیت به‌روزرسانی"), style = MaterialTheme.typography.bodyMedium)
+        if (result.optString("published_at").isNotBlank()) Text("تاریخ انتشار: ${result.optString("published_at")}", style = MaterialTheme.typography.labelSmall)
+        val apk = result.optString("apk_url")
+        if (apk.startsWith("https://")) Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) { Text("دریافت APK جدید") }
+        val release = result.optString("release_url")
+        if (release.startsWith("https://")) TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
+    }
+    InfoCard("مهاجرت اولیه از نسخهٔ Debug به Release با شناسه/امضای متفاوت ممکن است به حذف نسخهٔ قبلی نیاز داشته باشد؛ حذف برنامه داده‌های محلی را پاک می‌کند. پس از نصب Release امضاشده، نسخه‌های بعدی با همان کلید قابل نصب خواهند بود.")
 }
 
 @Composable
@@ -520,24 +735,119 @@ private fun InfoCard(text: String) {
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) { Text(text, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium) }
 }
 
-@Composable
-private fun JsonPanel(title: String, raw: String) {
-    val pretty = remember(raw) {
-        try {
-            val t = raw.trim()
-            if (t.startsWith("{")) JSONObject(t).toString(2)
-            else if (t.startsWith("[")) JSONArray(t).toString(2)
-            else raw
-        } catch (_: Exception) { raw }
+private val FRIENDLY_FIELDS = mapOf(
+    "symbol" to "دارایی", "price" to "آخرین قیمت", "score" to "امتیاز جهت بازار",
+    "recommendation" to "جهت پژوهشی", "factor_recommendation" to "جمع‌بندی عوامل",
+    "probability_up" to "احتمال برآوردی صعود", "probability_status" to "وضعیت مدل احتمال",
+    "confidence_pct" to "میزان اطمینان تحلیل‌گر", "horizon" to "افق زمانی",
+    "data_quality" to "کیفیت داده", "regime" to "وضعیت بازار", "as_of" to "زمان تحلیل",
+    "generated_at" to "زمان تولید گزارش", "source" to "منبع", "summary" to "خلاصه",
+    "note" to "توضیح", "message" to "پیام", "error" to "خطا", "status" to "وضعیت",
+    "state" to "وضعیت", "provider" to "سرویس", "provider_label" to "نام سرویس",
+    "configured" to "کلید تنظیم شده", "ready_count" to "تعداد سرویس آماده",
+    "firecrawl_configured" to "Firecrawl آماده", "news_sources" to "منابع خبری",
+    "risk_gate" to "کنترل ریسک", "decision_gate" to "دروازه تصمیم", "final_decision" to "جمع‌بندی نهایی",
+    "label" to "نتیجه", "reasoning" to "دلیل", "reasons" to "دلایل", "attempts" to "تلاش‌های سرویس جایگزین",
+    "assets" to "دارایی‌ها", "asset_count" to "تعداد دارایی‌ها", "complete_watchlist" to "کامل بودن فهرست",
+    "articles" to "خبرها", "count" to "تعداد", "title" to "عنوان", "description" to "خلاصه خبر",
+    "published_at" to "زمان انتشار", "url" to "پیوند منبع", "content_preview" to "بخشی از متن صفحه",
+    "data_mode" to "نوع داده", "is_synthetic" to "داده آزمایشی", "recorded" to "در دفتر ثبت شده",
+    "trades" to "معاملات شبیه‌سازی‌شده", "results" to "نتایج", "total_entries" to "تعداد رکوردها",
+    "resolved" to "نتایج ثبت‌شده", "journal_entries" to "تعداد ثبت‌ها", "resolved_entries" to "نتایج ارزیابی‌شده",
+    "champion_manifests" to "مدل‌های منتخب", "mode" to "حالت اجرا", "paper_only" to "فقط شبیه‌سازی",
+    "read_only" to "فقط خواندنی", "key_evidence" to "شواهد موافق", "contradicting_evidence" to "شواهد مخالف",
+    "factors" to "عوامل تحلیل", "detail" to "شرح عامل", "weight" to "وزن عامل", "available" to "در دسترس",
+    "tag" to "نسخه", "name" to "نام", "release_url" to "صفحه انتشار", "apk_url" to "پیوند APK"
+)
+
+private fun humanLabel(key: String): String =
+    FRIENDLY_FIELDS[key.substringAfterLast(".")] ?: key.substringAfterLast(".").replace("_", " ")
+
+private fun humanValue(value: Any?): String {
+    if (value == null || value == JSONObject.NULL) return "در دسترس نیست"
+    return when (value.toString().uppercase()) {
+        "BUY" -> "تمایل پژوهشی به صعود"
+        "SELL" -> "تمایل پژوهشی به نزول"
+        "HOLD" -> "خنثی / نیاز به بررسی بیشتر"
+        "NO_TRADE" -> "فعلاً تصمیمی صادر نشد"
+        "TRUE" -> "بله"
+        "FALSE" -> "خیر"
+        "LIVE_PROVIDER_DATA" -> "داده از منابع زنده"
+        "SYNTHETIC_DEMO" -> "دموی مصنوعی"
+        "CALIBRATED" -> "کالیبره‌شده"
+        "UNCALIBRATED" -> "کالیبره‌نشده"
+        "PAPER" -> "فقط شبیه‌سازی"
+        "SUCCESS" -> "موفق"
+        "FAILED" -> "ناموفق"
+        "SKIPPED" -> "رد شده"
+        "UNKNOWN" -> "نامشخص"
+        "AVAILABLE" -> "در دسترس"
+        "UNAVAILABLE" -> "در دسترس نیست"
+        else -> value.toString()
     }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
+}
+
+private fun flattenFriendly(value: Any?, prefix: String, depth: Int, rows: MutableList<Pair<String, String>>) {
+    if (rows.size >= 36) return
+    when (value) {
+        is JSONObject -> {
+            val keys = value.keys()
+            while (keys.hasNext() && rows.size < 36) {
+                val key = keys.next()
+                if (key.startsWith("_") || key in setOf("state_dir", "traceback", "raw", "debug")) continue
+                val child = value.opt(key)
+                val path = if (prefix.isBlank()) key else "$prefix.$key"
+                if (child is JSONObject || child is JSONArray) {
+                    if (depth < 2) flattenFriendly(child, path, depth + 1, rows)
+                    else rows.add(humanLabel(path) to if (child is JSONArray) "تعداد: ${child.length()}" else "جزئیات بیشتر")
+                } else rows.add(humanLabel(path) to humanValue(child))
+            }
+        }
+        is JSONArray -> {
+            for (index in 0 until minOf(value.length(), 5)) {
+                val child = value.opt(index)
+                val label = "${humanLabel(prefix)} · ${index + 1}"
+                if (child is JSONObject || child is JSONArray) flattenFriendly(child, label, depth + 1, rows)
+                else rows.add(label to humanValue(child))
+            }
+            if (value.length() > 5 && rows.size < 36) rows.add(humanLabel(prefix) to "${value.length() - 5} مورد دیگر")
+        }
+        else -> rows.add(humanLabel(prefix) to humanValue(value))
+    }
+}
+
+@Composable
+private fun FriendlyJsonPanel(title: String, raw: String) {
+    val rows = remember(raw) {
+        val output = mutableListOf<Pair<String, String>>()
+        try {
+            val trimmed = raw.trim()
+            when {
+                trimmed.startsWith("{") -> flattenFriendly(JSONObject(trimmed), "", 0, output)
+                trimmed.startsWith("[") -> flattenFriendly(JSONArray(trimmed), "جزئیات", 0, output)
+                else -> output.add("نتیجه" to raw.take(800))
+            }
+        } catch (_: Exception) {
+            output.add("پیام" to "پاسخ در قالب قابل نمایش نبود.")
+        }
+        output
+    }
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(pretty, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+            if (rows.isEmpty()) Text("اطلاعاتی برای نمایش ثبت نشده است.", style = MaterialTheme.typography.bodySmall)
+            rows.forEach { (label, value) ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+                    Text(label, Modifier.weight(0.42f), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(value, Modifier.weight(0.58f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun JsonPanel(title: String, raw: String) = FriendlyJsonPanel(title, raw)
 
 private object SecretVault {
     private const val PREFS = "nova_secure_settings"

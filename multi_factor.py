@@ -617,7 +617,12 @@ def _market_news_frame(frames):
     if not frames:
         return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "publisher_group", "url"])
     from news_analyzer import deduplicate_news
-    return deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+    statuses = []
+    for frame in frames:
+        statuses.extend(list(getattr(frame, "attrs", {}).get("provider_status") or []))
+    combined.attrs["provider_status"] = statuses
+    return combined
 
 
 def _news_factor_from_frame(frame, target: str, label: str, *, source_name: str, as_of=None) -> FactorResult:
@@ -629,6 +634,7 @@ def _news_factor_from_frame(frame, target: str, label: str, *, source_name: str,
     eligible = count >= 2 and len(publishers) >= 2 and score is not None
     quality = min(1.0, 0.35 + 0.10 * min(count, 4) + 0.10 * min(len(publishers), 3)) if eligible else 0.0
     result["publisher_count"] = len(publishers)
+    source_status = list(getattr(frame, "attrs", {}).get("provider_status") or [])
     detail = (
         f"{result.get('label', 'بدون خبر مرتبط')} · {count} خبر اقتصادی مرتبط "
         f"از {len(publishers)} ناشر · منابع: {', '.join(publishers) if publishers else 'هیچ ناشر مرتبطی'}"
@@ -637,7 +643,8 @@ def _news_factor_from_frame(frame, target: str, label: str, *, source_name: str,
         label, float(score or 0.0), 1.0 if eligible else 0.0, detail,
         {"quality": quality, "news": result, "source": source_name,
          "status": "eligible" if eligible else "insufficient_relevant_news",
-         "publisher_groups": publishers, "article_count": count},
+         "publisher_groups": publishers, "article_count": count,
+         "source_status": source_status},
     )
 
 

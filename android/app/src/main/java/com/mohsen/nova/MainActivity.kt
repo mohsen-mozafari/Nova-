@@ -1054,8 +1054,10 @@ private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) 
                 color = tint
             )
             Text(signal.optString("label", "فعلاً صبر / بدون ورود"), style = MaterialTheme.typography.titleLarge, color = tint)
+            val strengthText = if (signal.isNull("evidence_strength_pct")) "—"
+                else String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("قدرت جهت", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
+                MetricCard("قدرت جهت", strengthText, Modifier.weight(1f))
                 MetricCard("پوشش منابع", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
             }
             if (showDetails) {

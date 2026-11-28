@@ -219,18 +219,22 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
                                   price_age_seconds=None, price_timestamp_status=None):
     """Build a source-attributed research stance; this is not a calibrated probability."""
     chart_values, news_values, evidence_components = [], [], []
+    minimum_component_quality = 0.35
     for factor in list(getattr(report, "factors", []) or []):
         name = str(getattr(factor, "name", "عامل"))
         normalized_name = name.lower()
         meta = getattr(factor, "metadata", {}) or {}
         quality = max(0.0, min(1.0, float(meta.get("quality", 0.75) or 0.0)))
         raw_weight = max(0.0, float(getattr(factor, "weight", 0.0) or 0.0))
-        effective_weight = raw_weight * quality
-        if effective_weight <= 0:
+        if raw_weight <= 0:
             continue
+        effective_weight = raw_weight * quality
         score = max(-1.0, min(1.0, float(getattr(factor, "score", 0.0) or 0.0)))
         is_news = any(token in normalized_name for token in ("خبر", "اخبار", "news"))
-        (news_values if is_news else chart_values).append((score, effective_weight))
+        eligible = quality >= minimum_component_quality and effective_weight > 0
+        if eligible:
+            (news_values if is_news else chart_values).append((score, effective_weight))
+
         report_meta = getattr(report, "metadata", {}) or {}
         source_map = report_meta.get("data_sources") or {}
         crypto_source = report_meta.get("data_source") or {}
@@ -243,7 +247,10 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         evidence_components.append({
             "name": name, "kind": "news" if is_news else "chart",
             "score": round(score, 4), "raw_weight": round(raw_weight, 4),
-            "quality": round(quality, 4), "effective_weight": round(effective_weight, 4),
+            "quality": round(quality, 4),
+            "effective_weight": round(effective_weight if eligible else 0.0, 4),
+            "included_in_score": bool(eligible),
+            "exclusion_reason": None if eligible else "component_quality_below_0.35",
             "provider": str(meta.get("provider") or meta.get("source") or default_provider),
             "source": str(meta.get("source") or meta.get("data_source") or ""),
             "detail": str(getattr(factor, "detail", "") or "")[:500],
@@ -288,8 +295,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     combined = sum(score * weight for score, weight in available) / total if total else 0.0
     quality = float(data_quality if data_quality is not None else getattr(report, "data_quality", 0.0) or 0.0)
     limitations = []
-    if chart_score is None: limitations.append("chart_evidence_unavailable")
-    if news_score is None: limitations.append("news_unavailable")
+    if chart_score is None: limitations.append("chart_evidence_unavailable_or_low_quality")
+    if news_score is None: limitations.append("news_unavailable_or_low_quality")
     if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
     minimum_coverage = 0.75
     if coverage < minimum_coverage: limitations.append("insufficient_evidence_coverage")
@@ -305,7 +312,11 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     recommendation = "WAIT" if blocked else (
         "BUY" if combined >= 0.18 else "SELL" if combined <= -0.18 else "WAIT"
     )
-    labels = {"BUY": "تمایل صعودی مشروط · شواهد پژوهشی", "SELL": "تمایل نزولی مشروط · شواهد پژوهشی", "WAIT": "شواهد کافی برای جهت‌گیری وجود ندارد"}
+    labels = {
+        "BUY": "تمایل صعودی مشروط · شواهد پژوهشی",
+        "SELL": "تمایل نزولی مشروط · شواهد پژوهشی",
+        "WAIT": "شواهد کافی برای جهت‌گیری وجود ندارد",
+    }
     return {
         "recommendation": recommendation, "label": labels[recommendation],
         "score": round(float(combined), 4),
@@ -316,9 +327,10 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),
         "minimum_directional_coverage": minimum_coverage,
+        "minimum_component_quality": minimum_component_quality,
         "data_quality": round(max(0.0, min(1.0, quality)), 3),
         "limitations": limitations,
-        "method": "chart 60% · news 25% · asset-specific web 15%; available evidence renormalized; directional output requires >=75% coverage",
+        "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; directional output requires >=75% coverage",
         "evidence_components": evidence_components,
         "web_asset": web_asset if web_matches_asset else None,
         "web_evidence": web_evidence,

@@ -404,3 +404,212 @@ def test_silver_normalizer_rejects_only_when_no_valid_ohlcv_rows_remain():
 
     with pytest.raises(ValueError, match="no valid OHLCV bars"):
         commodity._normalize(frame)
+
+
+
+def test_internal_research_signal_combines_chart_news_and_web(monkeypatch):
+    """The on-device research stance must combine chart, RSS and web evidence."""
+    watchlist = _load_android_module(
+        "_nova_internal_research_signal_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_internal_research_signal_factors_test", "multi_factor.py"
+    )
+    report = factors.AnalysisReport(symbol="BTC/Nobitex")
+    report.add(factors.FactorResult(
+        "روند تکنیکال", 0.65, 1.0, "روند و مومنتوم صعودی", {"quality": 0.95}
+    ))
+    report.add(factors.FactorResult(
+        "اخبار/احساسات بازار", 0.55, 0.8, "خبرهای مثبت", {
+            "quality": 0.85, "news": {"total_articles": 5, "articles": [{}] * 5}
+        }
+    ))
+    monkeypatch.setattr(watchlist, "_web_result_sentiment", lambda item: 0.70)
+
+    signal = watchlist._build_internal_research_signal(
+        report,
+        {"count": 2, "results": [
+            {"title": "positive market research", "description": "positive"},
+            {"title": "positive market research 2", "description": "positive"},
+        ]},
+        data_quality=0.92,
+        price_age_seconds=90,
+    )
+
+    assert signal["recommendation"] == "BUY"
+    assert signal["chart_score"] > 0.5
+    assert signal["news_score"] > 0.4
+    assert signal["web_score"] > 0.6
+    assert signal["evidence_coverage"] == 1.0
+    assert signal["is_probability"] is False
+
+
+def test_internal_research_signal_keeps_available_sources_when_web_is_missing(monkeypatch):
+    """A missing optional web key must not suppress an otherwise supported chart/news view."""
+    watchlist = _load_android_module(
+        "_nova_internal_research_web_optional_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_internal_research_signal_factors_optional_test", "multi_factor.py"
+    )
+    report = factors.AnalysisReport(symbol="عیار (طلا)")
+    report.add(factors.FactorResult(
+        "تکنیکال و روند", 0.58, 1.2, "روند صعودی", {"quality": 0.9}
+    ))
+    report.add(factors.FactorResult(
+        "اخبار طلا/نقره و کلان", 0.35, 0.6, "اخبار نسبتاً مثبت", {
+            "quality": 0.7, "news": {"article_count": 3, "articles": [{}, {}, {}]}
+        }
+    ))
+
+    signal = watchlist._build_internal_research_signal(
+        report, {"count": 0, "results": []}, data_quality=0.9, price_age_seconds=1800
+    )
+
+    assert signal["recommendation"] == "BUY"
+    assert signal["web_score"] is None
+    assert signal["evidence_coverage"] < 1.0
+    assert "web_unavailable" in signal["limitations"]
+
+
+def test_latest_crypto_quote_uses_live_nobitex_stats_not_last_historical_candle(monkeypatch):
+    """Current display price must use the spot stats endpoint, while candles remain chart history."""
+    watchlist = _load_android_module(
+        "_nova_live_spot_quote_watchlist_test", "watchlist_analysis.py"
+    )
+    data_fetcher = _load_android_module(
+        "_nova_live_spot_quote_fetcher_test", "data_fetcher.py"
+    )
+    monkeypatch.setattr(
+        data_fetcher, "fetch_nobitex_stats",
+        lambda src_currency, dst_currency: {
+            "pair": f"{src_currency}-{dst_currency}",
+            "latest_price": 177_750_001_060.0,
+            "day_change_pct": -2.34,
+        },
+    )
+
+    price, quote = watchlist._latest_crypto_quote(
+        "BTC",
+        fallback_price=1_784_626_866.3,
+        provider="Nobitex",
+        synthetic=False,
+    )
+
+    assert price == pytest.approx(17_775_000_106.0)
+    assert quote["provider"] == "Nobitex /market/stats"
+    assert quote["unit"] == "تومان"
+    assert quote["day_change_pct"] == pytest.approx(-2.34)
+    assert quote["is_live_quote"] is True
+
+
+def test_balanced_news_records_preserve_feed_image_urls():
+    mobile_research = _load_android_module(
+        "_nova_news_image_records_test", "mobile_research.py"
+    )
+    news_analyzer = _load_android_module(
+        "_nova_news_image_analyzer_test", "news_analyzer.py"
+    )
+    frame = pd.DataFrame([{
+        "title": "Market report with image",
+        "description": "Publisher summary",
+        "published_at": "2026-11-28T10:00:00Z",
+        "source": "IRNA",
+        "publisher_group": "IRNA",
+        "url": "https://news.example/story",
+        "image_url": "https://cdn.example/story.jpg",
+    }])
+
+    records, _ = mobile_research._balanced_news_records(
+        [frame], 6, pd, news_analyzer
+    )
+
+    assert len(records) == 1
+    assert records[0]["image_url"] == "https://cdn.example/story.jpg"
+
+
+def test_google_news_rss_extracts_media_thumbnail(monkeypatch):
+    news_analyzer = _load_android_module(
+        "_nova_google_news_thumbnail_test", "news_analyzer.py"
+    )
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+      <channel><item>
+        <title>Market report</title><description>Summary</description>
+        <link>https://news.example/story</link>
+        <pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate>
+        <media:thumbnail url="https://cdn.example/thumbnail.jpg" />
+      </item></channel>
+    </rss>"""
+
+    class FakeResponse:
+        content = xml
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(news_analyzer, "get_with_retry", lambda *a, **k: FakeResponse())
+    frame = news_analyzer._google_news_rss("gold", limit=5)
+
+    assert len(frame) == 1
+    assert frame.iloc[0]["image_url"] == "https://cdn.example/thumbnail.jpg"
+
+
+def test_tsetmc_android_adapter_preserves_last_trade_timestamp():
+    adapter = _load_android_module(
+        "_nova_tsetmc_trade_timestamp_test", "nova_tse_adapter.py"
+    )
+
+    class FakeResponse:
+        def __init__(self, payload):
+            self._payload = payload
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return self._payload
+
+    class FakeSession:
+        def __init__(self):
+            self.headers = {}
+        def get(self, url, timeout):
+            if "GetInstrumentSearch" in url:
+                return FakeResponse({"instrumentSearch": [{
+                    "lVal18AFC": "سیلور", "lastDate": 1, "insCode": "18156575395080321"
+                }]})
+            return FakeResponse({"closingPriceDaily": [{
+                "dEven": 20261125, "hEven": 175959, "priceFirst": 11470,
+                "priceMax": 11600, "priceMin": 11000, "pClosing": 11331,
+                "qTotCap": 1000000, "qTotTran5J": 100000, "zTotTran": 100,
+                "priceYesterday": 11532, "pDrCotVal": 11246,
+            }]})
+
+    history = adapter.Ticker("سیلور", session=FakeSession()).history
+
+    assert "last_trade_at" in history.columns
+    assert str(history.iloc[0]["last_trade_at"]).endswith("+03:30")
+    assert history.iloc[0]["last_trade_time"] == "17:59:59"
+
+
+def test_yfinance_multiindex_download_columns_are_normalized(monkeypatch):
+    import types
+    data_fetcher = _load_android_module(
+        "_nova_yfinance_multiindex_test", "data_fetcher.py"
+    )
+    index = pd.DatetimeIndex(["2026-11-27", "2026-11-28"], name="Date")
+    columns = pd.MultiIndex.from_tuples([
+        ("Open", "DX-Y.NYB"), ("High", "DX-Y.NYB"),
+        ("Low", "DX-Y.NYB"), ("Close", "DX-Y.NYB"),
+        ("Volume", "DX-Y.NYB"),
+    ])
+    raw = pd.DataFrame(
+        [[100, 101, 99, 100.5, 1000], [100.5, 102, 100, 101.5, 1200]],
+        index=index, columns=columns
+    )
+    fake_yf = types.ModuleType("yfinance")
+    fake_yf.download = lambda *args, **kwargs: raw.copy()
+    monkeypatch.setitem(sys.modules, "yfinance", fake_yf)
+
+    result = data_fetcher.fetch_stock_or_forex("DX-Y.NYB")
+
+    assert list(result.columns) == ["date", "open", "high", "low", "close", "volume"]
+    assert len(result) == 2
+    assert result["close"].iloc[-1] == 101.5

@@ -416,40 +416,94 @@ private fun HomePage(
 ) {
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
-    Text("چهار دارایی اصلی", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("NOVA داده‌های بازار را می‌خواند و خروجی پژوهشی می‌سازد. این نسخه سفارشی ارسال نمی‌کند.")
-    Button(onClick = onAnalyze, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text(if (analysisJson.isBlank()) "تحلیل چهار دارایی" else "به‌روزرسانی تحلیل")
-    }
-    if (analysisJson.isNotBlank()) {
-        AnalysisResults(analysisJson)
-    } else {
-        Text("برای نمایش قیمت، کیفیت داده و جهت بررسی، تحلیل را اجرا کن.", style = MaterialTheme.typography.bodyMedium)
-        listOf("صندوق عیار", "صندوق/دادهٔ نقره سیلور", "بیت‌کوین · نوبیتکس", "اتریوم · نوبیتکس").forEach { name ->
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    AssistChip(onClick = {}, label = { Text("در انتظار تحلیل") })
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF102A35)),
+        border = BorderStroke(1.dp, Color(0xFF2A5B61))
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = Color(0xFF83E9D7))
+            Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Text(
+                "دادهٔ بازار، خبرها، عمق سفارش و شواهد وب در یک مسیر پژوهشی یکپارچه",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFC5D8E0)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(shape = RoundedCornerShape(50), color = Color(0xFF1B4648)) {
+                    Text("REAL PROVIDER DATA", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = Color(0xFF9CF2E2), style = MaterialTheme.typography.labelSmall)
+                }
+                Surface(shape = RoundedCornerShape(50), color = Color(0xFF263A53)) {
+                    Text("READ ONLY", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        color = Color(0xFFB7CBFF), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
     }
-    Divider()
-    Text("وضعیت برنامه", style = MaterialTheme.typography.titleMedium)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("ثبت‌شده", s.optString("journal_entries", "۰"), Modifier.weight(1f))
-        MetricCard("ارزیابی‌شده", s.optString("resolved_entries", "۰"), Modifier.weight(1f))
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("مدل‌ها", s.optString("champion_manifests", "۰"), Modifier.weight(1f))
-        MetricCard("سرویس AI", if (aiConfigured) "پیکربندی‌شده" else "نیاز به کلید", Modifier.weight(1f))
-    }
-    Text("نسخه ${s.optString("version", "15.6.0")} · حالت پژوهشی/شبیه‌سازی", style = MaterialTheme.typography.labelSmall)
-    if (summary.optString("note").isNotBlank()) Text(summary.optString("note"), style = MaterialTheme.typography.bodySmall)
-    OutlinedButton(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("به‌روزرسانی وضعیت") }
-}
 
+    Text("WATCHLIST  /  04 ASSETS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    val instruments = listOf(
+        Triple("AYAR", "صندوق عیار", "طلای ایران · TSETMC"),
+        Triple("SILVER", "صندوق نقره سیلور", "نقره · دادهٔ عمومی"),
+        Triple("BTC", "بیت‌کوین", "نوبیتکس · تتر و تومان"),
+        Triple("ETH", "اتریوم", "نوبیتکس · تتر و تومان")
+    )
+    instruments.chunked(2).forEach { pair ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pair.forEach { item ->
+                Card(
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text(item.second, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(item.third, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+
+    Button(
+        onClick = onAnalyze,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().height(54.dp),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Text(if (analysisJson.isBlank()) "اجرای تحلیل یکپارچه" else "به‌روزرسانی تحلیل چهار دارایی")
+    }
+
+    if (analysisJson.isNotBlank()) {
+        AnalysisResults(analysisJson)
+    } else {
+        InfoCard("هنوز گزارشی تولید نشده است. با اجرای تحلیل، دریافت قیمت واقعی، خبرخوان و کنترل کیفیت منابع آغاز می‌شود؛ در صورت ناقص بودن شواهد، برنامه عدم تصمیم را نشان می‌دهد.")
+    }
+
+    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+    Text("SYSTEM STATUS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("ثبت‌ها", s.optString("journal_entries", "۰"), Modifier.weight(1f))
+        MetricCard("ارزیابی‌ها", s.optString("resolved_entries", "۰"), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("مدل‌های محلی", s.optString("champion_manifests", "۰"), Modifier.weight(1f))
+        MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
+    }
+    Text(
+        "NOVA 15.7.0  ·  تحلیل با دادهٔ واقعی  ·  بدون سفارش‌گذاری",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    if (summary.optString("note").isNotBlank()) InfoCard(summary.optString("note"))
+    OutlinedButton(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp)) { Text("به‌روزرسانی وضعیت برنامه") }
+}
 @Composable
 private fun AnalysisPage(
     synthetic: Boolean, setSynthetic: (Boolean) -> Unit,

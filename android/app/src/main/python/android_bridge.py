@@ -43,6 +43,70 @@ def _error(exc: Exception) -> str:
     return _dump({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
 
 
+def _install_android_ml_compat() -> None:
+    """Register the bundled NumPy estimator subset under sklearn import paths.
+
+    Some older NOVA modules and persisted model helpers still import sklearn
+    namespaces directly. Chaquopy does not ship scikit-learn for this target;
+    route the supported estimator API to android_ml_compat before any NOVA
+    module is imported so the Android app never tries to load a desktop wheel.
+    """
+    if os.environ.get("NOVA_USE_NUMPY_ML", "0").strip().lower() not in {"1", "true", "yes"}:
+        return
+
+    import sys
+    import types
+    from android_ml_compat import (
+        LogisticRegression,
+        Pipeline,
+        StandardScaler,
+        CalibratedClassifierCV,
+        FrozenEstimator,
+        accuracy_score,
+        brier_score_loss,
+        log_loss,
+        roc_auc_score,
+    )
+
+    root = types.ModuleType("sklearn")
+    root.__path__ = []
+    root.__version__ = "android-numpy-compat"
+
+    def register(name: str, values: dict[str, Any]):
+        module = types.ModuleType(name)
+        module.__package__ = name.rpartition(".")[0]
+        module.__dict__.update(values)
+        module.__path__ = []
+        sys.modules[name] = module
+        return module
+
+    linear_model = register("sklearn.linear_model", {"LogisticRegression": LogisticRegression})
+    pipeline = register("sklearn.pipeline", {"Pipeline": Pipeline})
+    preprocessing = register("sklearn.preprocessing", {"StandardScaler": StandardScaler})
+    calibration = register(
+        "sklearn.calibration",
+        {
+            "CalibratedClassifierCV": CalibratedClassifierCV,
+            "FrozenEstimator": FrozenEstimator,
+        },
+    )
+    metrics = register(
+        "sklearn.metrics",
+        {
+            "accuracy_score": accuracy_score,
+            "brier_score_loss": brier_score_loss,
+            "log_loss": log_loss,
+            "roc_auc_score": roc_auc_score,
+        },
+    )
+    root.linear_model = linear_model
+    root.pipeline = pipeline
+    root.preprocessing = preprocessing
+    root.calibration = calibration
+    root.metrics = metrics
+    sys.modules["sklearn"] = root
+
+
 def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", mobile_runtime: bool = False, xai_api_key: str = "", cloudflare_token: str = "", cloudflare_account_id: str = "", openrouter_api_key: str = "", firecrawl_api_key: str = "", cloudflare_gateway_id: str = "default") -> str:
     """Configure the app-private state location before importing NOVA modules."""
     global _INITIALIZED
@@ -51,6 +115,7 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", 
     os.environ["TRADINGBOT_STATE_DIR"] = str(path)
     # Android uses the bundled NumPy-only estimators because Chaquopy does not provide all sklearn/SciPy wheels for this target.
     os.environ["NOVA_USE_NUMPY_ML"] = "1"
+    _install_android_ml_compat()
     os.environ["TRADINGBOT_PIT_DATA_DIR"] = str(path / "pit_data")
     os.environ["TRADINGBOT_RAW_MARKET_DATA_DIR"] = str(path / "raw_market_data")
     os.environ["TRADINGBOT_DECISION_MODE"] = "paper"

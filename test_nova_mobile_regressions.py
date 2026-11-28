@@ -665,3 +665,116 @@ def test_tsetmc_old_trade_timestamp_blocks_research_buy_recommendation(monkeypat
 
     assert signal["recommendation"] == "WAIT"
     assert "market_price_older_than_24_hours" in signal["limitations"]
+
+
+def test_yfinance_multiindex_columns_are_normalized_for_macro_feeds(monkeypatch):
+    """Current yfinance versions can return (field, ticker) MultiIndex columns."""
+    from types import SimpleNamespace
+
+    data_fetcher = _load_android_module(
+        "_nova_yfinance_multiindex_test", "data_fetcher.py"
+    )
+    dates = pd.date_range("2026-11-24", periods=3, freq="D")
+    frame = pd.DataFrame(
+        [
+            [100, 101, 99, 100.5, 1000],
+            [101, 102, 100, 101.5, 1200],
+            [102, 103, 101, 102.5, 1400],
+        ],
+        index=dates,
+        columns=pd.MultiIndex.from_tuples(
+            [(name, "DX-Y.NYB") for name in ("Open", "High", "Low", "Close", "Volume")]
+        ),
+    )
+    fake_yfinance = SimpleNamespace(download=lambda *args, **kwargs: frame)
+    monkeypatch.setitem(sys.modules, "yfinance", fake_yfinance)
+
+    result = data_fetcher.fetch_stock_or_forex("DX-Y.NYB", period="1mo", interval="1d")
+
+    assert list(result.columns) == ["date", "open", "high", "low", "close", "volume"]
+    assert len(result) == 3
+    assert float(result["close"].iloc[-1]) == 102.5
+
+
+def test_nobitex_trade_adapter_exposes_exchange_timestamp(monkeypatch):
+    """Never label a stats request's local receipt time as the exchange trade time."""
+    data_fetcher = _load_android_module(
+        "_nova_nobitex_trade_timestamp_test", "data_fetcher.py"
+    )
+    latest_ms = 1795861200000
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {
+                "status": "ok",
+                "trades": [
+                    {"time": latest_ms - 60000, "price": "100", "amount": "0.1", "type": "buy"},
+                    {"time": latest_ms, "price": "101", "amount": "0.2", "type": "sell"},
+                ],
+            }
+
+    monkeypatch.setattr(data_fetcher, "get_with_retry", lambda *args, **kwargs: FakeResponse())
+
+    result = data_fetcher.fetch_nobitex_trades("BTCIRT")
+
+    expected = pd.to_datetime(latest_ms, unit="ms", utc=True).isoformat()
+    assert result["last_trade_at"] == expected
+    assert result["latest_trade_time_ms"] == latest_ms
+
+
+def test_four_asset_gate_does_not_block_on_optional_macro_feeds():
+    from watchlist_analysis import _full_decision_evidence_gate
+    from types import SimpleNamespace
+
+    reports = [
+        (SimpleNamespace(symbol=symbol), 100.0)
+        for symbol in ("عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "ETH/Nobitex")
+    ]
+
+    result = _full_decision_evidence_gate(
+        use_synthetic=False,
+        use_news=True,
+        use_ai=False,
+        use_orderbook=True,
+        reports=reports,
+        fx=None,
+        usd=None,
+    )
+
+    assert result["ok"] is True
+    assert "macro_fx_missing" in result.get("optional_missing", [])
+
+
+def test_internal_research_signal_combines_chart_news_and_web_without_claiming_probability():
+    from types import SimpleNamespace
+    watchlist = _load_android_module(
+        "_nova_combined_research_signal_test", "watchlist_analysis.py"
+    )
+    FactorResult = _load_android_module(
+        "_nova_combined_research_signal_factors_test", "multi_factor.py"
+    ).FactorResult
+    report = SimpleNamespace(
+        factors=[
+            FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}),
+            FactorResult("اخبار طلا", 0.7, 1.0, "news", {"quality": 1.0}),
+        ],
+        data_quality=0.95,
+    )
+
+    signal = watchlist._build_internal_research_signal(
+        report,
+        {"results": [
+            {"title": "Market rally and bullish momentum", "description": "positive breakout", "published_at": "2026-11-28T12:00:00Z"},
+        ]},
+        data_quality=0.95,
+        price_age_seconds=60,
+    )
+
+    assert signal["recommendation"] == "BUY"
+    assert signal["chart_score"] == 0.8
+    assert signal["news_score"] == 0.7
+    assert signal["web_score"] is not None
+    assert signal["is_probability"] is False

@@ -967,6 +967,14 @@ private fun AssetResearchCard(asset: JSONObject) {
     val event = asset.optJSONObject("event_risk") ?: JSONObject()
     val ai = asset.optJSONObject("ai_second_opinion") ?: JSONObject()
     val research = asset.optJSONObject("internal_research_signal") ?: JSONObject()
+    val priceQuote = asset.optJSONObject("price_quote") ?: JSONObject()
+    val displayedPrice = asset.optDouble("price", Double.NaN)
+    val displayedUnit = asset.optString("price_unit", "")
+    val priceText = if (displayedUnit == "ریال" && displayedPrice.isFinite()) {
+        String.format(java.util.Locale.US, "%,.0f ریال · %,.0f تومان", displayedPrice, displayedPrice / 10.0)
+    } else {
+        asset.optString("price", "—") + " " + displayedUnit
+    }
     val calibratedProbability = if (model.optBoolean("calibrated")) {
         percentText(asset.opt("probability_up"))
     } else {
@@ -1013,14 +1021,14 @@ private fun AssetResearchCard(asset: JSONObject) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard(
                     "آخرین قیمت",
-                    asset.optString("price", "—") + " " + asset.optString("price_unit", ""),
+                    priceText,
                     Modifier.weight(1f)
                 )
                 MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
             }
             Text(
                 "منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
-                    " · " + if (asset.optBoolean("price_is_live")) "قیمت لحظه‌ای" else "آخرین قیمت ثبت‌شده",
+                    " · " + if (asset.optBoolean("price_is_live")) "آخرین معامله با زمان تأییدشده" else "زمان معامله زنده/تأییدشده نیست",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1044,11 +1052,28 @@ private fun AssetResearchCard(asset: JSONObject) {
 
             if (detailsExpanded) {
                 Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-                if (asset.optString("price_updated_at").isNotBlank()) {
+                Text(
+                    "واحد قیمت: " + displayedUnit +
+                        if (displayedUnit == "ریال") " · تبدیل نمایشی: تقسیم بر ۱۰ برای تومان" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "زمان آخرین معامله: " + priceQuote.optString("last_trade_at", "ثبت/تأیید نشده"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "زمان دریافت پاسخ: " + priceQuote.optString("fetched_at", "نامشخص") +
+                        " · وضعیت زمان صرافی: " + priceQuote.optString("timestamp_status", "نامشخص"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (priceQuote.optString("fallback_reason").isNotBlank()) {
                     Text(
-                        "زمان به‌روزرسانی قیمت: " + asset.optString("price_updated_at"),
+                        "علت استفاده از منبع جایگزین/عدم تأیید زمان: " + priceQuote.optString("fallback_reason"),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.error
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1092,6 +1117,54 @@ private fun AssetResearchCard(asset: JSONObject) {
                     JsonPanel("نظر دوم مستقل هوش مصنوعی", ai.toString())
                 }
                 SourceQualitySummary(asset)
+                val evidenceComponents = research.optJSONArray("evidence_components") ?: JSONArray()
+                if (evidenceComponents.length() > 0) {
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Text("مبنای دقیق پیشنهاد موتور داخلی", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "روش: " + research.optString("method", "نامشخص") +
+                            " · پوشش لازم برای BUY/SELL: " +
+                            String.format(java.util.Locale.US, "%.0f%%", research.optDouble("minimum_directional_coverage") * 100.0),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    for (i in 0 until evidenceComponents.length()) {
+                        val component = evidenceComponents.optJSONObject(i) ?: continue
+                        Text(
+                            component.optString("name", "عامل") + " · امتیاز " +
+                                String.format(java.util.Locale.US, "%+.0f%%", component.optDouble("score") * 100.0) +
+                                " · وزن مؤثر " + String.format(java.util.Locale.US, "%.2f", component.optDouble("effective_weight")),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            "منبع: " + component.optString("provider", "نامشخص") +
+                                if (component.optString("source").isNotBlank()) " · " + component.optString("source") else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (component.optString("detail").isNotBlank()) {
+                            Text(component.optString("detail"), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                val webEvidence = research.optJSONArray("web_evidence") ?: JSONArray()
+                if (webEvidence.length() > 0) {
+                    Text("منابع وب اختصاصی این دارایی", style = MaterialTheme.typography.titleSmall)
+                    for (i in 0 until webEvidence.length()) {
+                        val item = webEvidence.optJSONObject(i) ?: continue
+                        Text(item.optString("title", "نتیجه وب"), style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            item.optString("source", "وب") + " · " + item.optString("published_at", "") +
+                                " · احساس متن " + String.format(java.util.Locale.US, "%+.0f%%", item.optDouble("sentiment") * 100.0),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (item.optString("url").isNotBlank()) {
+                            Text(item.optString("url"), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
             }
         }
     }

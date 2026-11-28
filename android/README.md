@@ -31,7 +31,7 @@ The tag workflow `.github/workflows/android-release.yml` publishes a signed APK 
 - `NOVA_ANDROID_KEY_ALIAS`: key alias
 - `NOVA_ANDROID_KEY_PASSWORD`: key password
 
-Never commit the keystore or passwords. Keep a secure backup; losing the key prevents future releases from updating installations signed with it. The existing debug build uses a separate debug package/signature. Moving from that debug install to the first stable release may require uninstalling the debug app; uninstalling clears private app data. After the first signed Release installation, later releases with the same key can be installed as updates.
+Never commit the keystore or passwords. Keep a secure backup; losing the key prevents future releases from updating installations signed with it. Debug and Release use different application IDs, so they can be installed side-by-side. Their private app data is separate and is not migrated automatically. Removing the Debug app later deletes its local data. After the first stable Release installation, later releases signed with the same key can be installed as updates.
 
 ## Safety and limitations
 

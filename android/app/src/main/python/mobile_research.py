@@ -279,7 +279,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
 def market_sources_snapshot() -> dict:
     """Fetch read-only public market quotes; no private exchange keys are used."""
     import pandas as pd
-    from data_fetcher import fetch_nobitex_stats, fetch_tse_fund
+    from data_fetcher import fetch_nobitex_stats, fetch_tse_fund, fetch_tse_latest_quote
 
     generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     quotes = []
@@ -331,21 +331,42 @@ def market_sources_snapshot() -> dict:
             if frame is None or frame.empty:
                 raise ValueError("تاریخچهٔ نماد خالی است")
             last = frame.iloc[-1]
-            price = float(pd.to_numeric(last.get("close"), errors="coerce"))
+            fallback_price = float(pd.to_numeric(last.get("close"), errors="coerce"))
+            try:
+                live_quote = fetch_tse_latest_quote(symbol)
+                price = float(live_quote.get("price") or fallback_price)
+                price_meta = live_quote
+            except Exception as quote_exc:
+                price = fallback_price
+                raw_time = last.get("last_trade_at")
+                stamp = pd.to_datetime(raw_time, utc=True, errors="coerce")
+                age = max(0.0, (pd.Timestamp.now(tz="UTC") - stamp).total_seconds()) if pd.notna(stamp) else None
+                price_meta = {
+                    "provider": "TSETMC · تاریخچهٔ روزانه",
+                    "updated_at": stamp.isoformat() if pd.notna(stamp) else None,
+                    "last_trade_at": str(raw_time or ""),
+                    "last_trade_time": str(last.get("last_trade_time") or ""),
+                    "age_seconds": age,
+                    "is_live_quote": bool(age is not None and age <= 6 * 3600),
+                    "fallback_reason": f"{type(quote_exc).__name__}: {quote_exc}"[:300],
+                }
             if not price > 0:
-                raise ValueError("قیمت پایانی معتبر نیست")
+                raise ValueError("قیمت معتبر از TSETMC دریافت نشد")
             quotes.append({
-                "provider": "TSETMC",
+                "provider": price_meta.get("provider", "TSETMC"),
                 "provider_id": "tsetmc",
                 "symbol": symbol,
                 "label": label,
                 "price": price,
                 "unit": "ریال",
-                "day_change_pct": None,
-                "volume": float(pd.to_numeric(last.get("volume"), errors="coerce") or 0.0),
-                "as_of": str(last.get("last_trade_at") or last.get("date") or generated_at),
-                "last_trade_at": str(last.get("last_trade_at") or ""),
-                "last_trade_time": str(last.get("last_trade_time") or ""),
+                "day_change_pct": price_meta.get("day_change_pct"),
+                "volume": float(price_meta.get("volume") or pd.to_numeric(last.get("volume"), errors="coerce") or 0.0),
+                "as_of": str(price_meta.get("last_trade_at") or price_meta.get("updated_at") or last.get("date") or generated_at),
+                "last_trade_at": str(price_meta.get("last_trade_at") or ""),
+                "last_trade_time": str(price_meta.get("last_trade_time") or ""),
+                "is_live_quote": bool(price_meta.get("is_live_quote")),
+                "age_seconds": price_meta.get("age_seconds"),
+                "fallback_reason": price_meta.get("fallback_reason"),
                 "price_timestamp_type": "last_exchange_trade",
             })
         except Exception as exc:

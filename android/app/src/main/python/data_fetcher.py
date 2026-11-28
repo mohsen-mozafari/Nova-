@@ -659,6 +659,15 @@ def fetch_usd_index(period: str = "6mo", interval: str = "1d") -> pd.DataFrame:
     return fetch_stock_or_forex("DX-Y.NYB", period=period, interval=interval)
 
 
+def fetch_tse_latest_quote(symbol: str) -> dict:
+    """Fetch the current last-traded quote for an Iranian listed instrument."""
+    try:
+        import nova_tse_adapter as tse
+    except ImportError as exc:
+        raise ImportError("آداپتور اندروید TSETMC در بسته موجود نیست") from exc
+    return dict(tse.Ticker(symbol, adjust=False).latest_quote)
+
+
 def fetch_tse_fund(symbol: str) -> pd.DataFrame:
     return enrich_fund_nav(fetch_tse(symbol))
 

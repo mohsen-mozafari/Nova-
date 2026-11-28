@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -102,16 +102,38 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
     return float(fallback_price), {"provider":str(provider)+" historical candle","unit":"تومان" if str(provider).lower().startswith("nobitex") else "USDT","updated_at":None,"is_live_quote":False,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:420]}
 
 
-def _tsetmc_price_quote(frame):
+def _tsetmc_price_quote(frame, symbol=None):
     import pandas as pd
     last=frame.iloc[-1]
+    fallback_price=float(pd.to_numeric(last.get("close"),errors="coerce") or 0.0)
     updated=pd.to_datetime(last.get("last_trade_at"),utc=True,errors="coerce")
     if pd.isna(updated):
         day=pd.to_datetime(last.get("date"),utc=True,errors="coerce")
         updated=day if pd.notna(day) else pd.NaT
     age=max(0.0,(pd.Timestamp.now(tz="UTC")-updated).total_seconds()) if pd.notna(updated) else None
-    return {"provider":"TSETMC · آخرین معامله","unit":"ریال","updated_at":updated.isoformat() if pd.notna(updated) else None,"last_trade_time":str(last.get("last_trade_time") or ""),"age_seconds":age,"is_live_quote":bool(age is not None and age<=6*3600),"day_change_pct":None}
-
+    fallback={
+        "provider":"TSETMC · آخرین تاریخچه",
+        "unit":"ریال",
+        "updated_at":updated.isoformat() if pd.notna(updated) else None,
+        "last_trade_time":str(last.get("last_trade_time") or ""),
+        "age_seconds":age,
+        "is_live_quote":bool(age is not None and age<=6*3600),
+        "day_change_pct":None,
+        "fallback_reason":None,
+    }
+    if symbol:
+        try:
+            quote=fetch_tse_latest_quote(symbol)
+            price=float(quote.get("price") or 0.0)
+            if price>0:
+                return price,{
+                    **quote,
+                    "provider":quote.get("provider","TSETMC /ClosingPrice/GetClosingPriceInfo"),
+                    "unit":"ریال",
+                }
+        except Exception as exc:
+            fallback["fallback_reason"]=f"{type(exc).__name__}: {exc}"[:360]
+    return fallback_price,fallback
 
 def _web_result_sentiment(item):
     from news_analyzer import score_text_sentiment
@@ -374,10 +396,11 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if fx is not None: sources["fx"]=fx
             _attach_source_quality(r,market="عیار",**sources)
             r.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance" if usd is not None else None,"usdt_irt":"Nobitex" if fx is not None else None}
-            r.metadata["price_quote"]=_tsetmc_price_quote(fund)
-            r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
+            fund_price,price_quote=_tsetmc_price_quote(fund,"عیار")
+            r.metadata["price_quote"]=price_quote
+            r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
             r.metadata["_ai_price_history"]=fund.tail(168).copy()
-            reports.append((r,float(fund.close.iloc[-1])))
+            reports.append((r,float(fund_price)))
         except Exception as exc:
             required_failures.append({"provider":"تحلیل صندوق عیار","error":f"{type(exc).__name__}: {exc}"[:360]})
     try:
@@ -402,10 +425,11 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if fx is not None: sources["fx"]=fx
             _attach_source_quality(report,market="iran_silver",**sources)
             report.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance" if usd is not None else None,"usdt_irt":"Nobitex" if fx is not None else None}
-            report.metadata["price_quote"]=_tsetmc_price_quote(fund)
-            report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
+            fund_price,price_quote=_tsetmc_price_quote(fund,silver_fund_symbol)
+            report.metadata["price_quote"]=price_quote
+            report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
             report.metadata["_ai_price_history"]=fund.tail(168).copy()
-            reports.append((report,float(fund.close.iloc[-1])))
+            reports.append((report,float(fund_price)))
         except Exception as exc:
             required_failures.append({"provider":"تحلیل صندوق سیلور","error":f"{type(exc).__name__}: {exc}"[:360]})
     try:

@@ -18,6 +18,7 @@ import requests
 _API = "https://cdn.tsetmc.com/api"
 _SEARCH_URL = _API + "/Instrument/GetInstrumentSearch/{}"
 _HISTORY_URL = _API + "/ClosingPrice/GetClosingPriceDailyList/{}/0"
+_LATEST_INFO_URL = _API + "/ClosingPrice/GetClosingPriceInfo/{}"
 _HEADERS = {
     "Accept": "application/json, text/plain, */*",
     "Accept-Language": "en-US,en;q=0.9,fa-IR;q=0.8,fa;q=0.7",
@@ -120,6 +121,66 @@ class Ticker:
     @property
     def index(self) -> str:
         return self._resolve_instrument_code()
+
+    @property
+    def latest_quote(self) -> dict[str, Any]:
+        """Fetch the current TSETMC quote independently from daily history.
+
+        When the market is open this endpoint can expose a fresher last-traded
+        price than GetClosingPriceDailyList. A stale/closed-market response is
+        explicitly marked rather than being presented as a live quote.
+        """
+        ins_code = self._resolve_instrument_code()
+        payload = self._get_json(_LATEST_INFO_URL.format(ins_code))
+        info = payload.get("closingPriceInfo")
+        if not isinstance(info, dict):
+            raise ValueError("TSETMC current quote response has no closingPriceInfo object")
+
+        price = _to_int(
+            info.get("pDrCotVal")
+            or info.get("lastPrice")
+            or info.get("pl")
+            or info.get("pClosing")
+        )
+        if price <= 0:
+            raise ValueError("TSETMC current quote contains no positive last price")
+
+        raw_date = str(info.get("dEven") or info.get("date") or "").strip()
+        if len(raw_date) < 8 or not raw_date[:8].isdigit():
+            raise ValueError("TSETMC current quote has no valid Gregorian trade date")
+        day = datetime.strptime(raw_date[:8], "%Y%m%d")
+        raw_time = _to_int(info.get("hEven") or info.get("lastTradeTime"), 0)
+        hour, minute, second = raw_time // 10000, (raw_time // 100) % 100, raw_time % 100
+        valid_clock = 0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59
+        local_tz = timezone(timedelta(hours=3, minutes=30))
+        updated = (
+            datetime(day.year, day.month, day.day, hour, minute, second, tzinfo=local_tz)
+            if valid_clock else datetime(day.year, day.month, day.day, tzinfo=local_tz)
+        )
+        now = datetime.now(timezone.utc)
+        updated_utc = updated.astimezone(timezone.utc)
+        delta = (now - updated_utc).total_seconds()
+        # A timestamp more than five minutes in the future is not trusted.
+        age_seconds = delta if delta >= -300 else None
+        if age_seconds is not None:
+            age_seconds = max(0.0, age_seconds)
+        return {
+            "symbol": self.symbol,
+            "instrument_code": ins_code,
+            "price": float(price),
+            "unit": "ریال",
+            "provider": "TSETMC /ClosingPrice/GetClosingPriceInfo",
+            "updated_at": updated_utc.isoformat() if age_seconds is not None else None,
+            "last_trade_at": updated.isoformat() if age_seconds is not None else None,
+            "last_trade_time": f"{hour:02d}:{minute:02d}:{second:02d}" if valid_clock else "",
+            "age_seconds": age_seconds,
+            "is_live_quote": bool(age_seconds is not None and age_seconds <= 6 * 3600),
+            "day_change_pct": float(info.get("priceChange") or 0.0),
+            "day_low": float(info.get("priceMin") or 0.0),
+            "day_high": float(info.get("priceMax") or 0.0),
+            "volume": float(info.get("qTotTran5J") or 0.0),
+            "trade_count": int(info.get("zTotTran") or 0),
+        }
 
     @property
     def history(self) -> pd.DataFrame:

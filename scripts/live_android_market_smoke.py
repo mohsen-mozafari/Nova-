@@ -72,11 +72,11 @@ def main() -> int:
         return 3
 
     raw = analysis_json(
-        False,  # live provider data, never synthetic
-        False,  # RSS/news is optional and excluded from this provider test
-        False,  # no paid/external AI dependency
-        False,  # live order book is optional and excluded
-        False,  # do not write to journal
+        False,  # exact AnalysisPage default: live provider data, never synthetic
+        True,   # exact AnalysisPage default: include public RSS/news evidence
+        False,  # exact AnalysisPage default: external AI remains optional/off
+        True,   # exact AnalysisPage default: include Nobitex order-book evidence
+        False,  # do not write to journal in this isolated smoke environment
     )
     try:
         payload = json.loads(raw)

@@ -271,7 +271,9 @@ def test_iranian_news_snapshot_reads_three_direct_publisher_feeds(monkeypatch):
 
 def test_nobitex_history_uses_the_official_apiv2_endpoint():
     """Nobitex moved its public API domain; history must use the documented host and path."""
-    engine = _load_android_module("historical_data_engine", "historical_data_engine.py")
+    # A private module name keeps the Android copy from replacing the desktop
+    # historical_data_engine module used by later regression tests.
+    engine = _load_android_module("_nova_android_historical_data_engine_endpoint_test", "historical_data_engine.py")
     assert engine.NOBITEX_UDF == "https://apiv2.nobitex.ir/market/udf/history"
 
 

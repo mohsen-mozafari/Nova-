@@ -113,8 +113,15 @@ def guard_external_call():
             fh.close()
 
 
+def _sanitize_independent_evidence(evidence):
+    """Remove NOVA-derived scores and decisions before external providers see evidence."""
+    from ai_second_opinion import _sanitize_external_evidence
+    cleaned = _sanitize_external_evidence(evidence if isinstance(evidence, dict) else {})
+    return cleaned if isinstance(cleaned, dict) else {}
+
 def _build_prompt(symbol, evidence):
-    payload = json.dumps(evidence or {}, ensure_ascii=False, default=str, allow_nan=False)
+    clean_evidence = _sanitize_independent_evidence(evidence)
+    payload = json.dumps(clean_evidence, ensure_ascii=False, default=str, allow_nan=False)
     # The packet assembled by watchlist_analysis excludes NOVA's own decision,
     # model probability and risk-gate outputs. This prompt preserves that boundary.
     system = (
@@ -253,7 +260,8 @@ def _call_provider(provider, symbol, evidence, system, user):
 
 def get_opinion(symbol, evidence=None):
     guard_external_call()
-    system, user = _build_prompt(symbol, evidence or {})
+    clean_evidence = _sanitize_independent_evidence(evidence or {})
+    system, user = _build_prompt(symbol, clean_evidence)
     requested = [x.strip().lower() for x in os.environ.get(
         "NOVA_AI_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)
     ).split(",") if x.strip()]
@@ -265,7 +273,7 @@ def get_opinion(symbol, evidence=None):
             attempts.append({"provider": provider, "status": "skipped", "reason": "not_configured"})
             continue
         try:
-            result, model = _call_provider(provider, symbol, evidence or {}, system, user)
+            result, model = _call_provider(provider, symbol, clean_evidence, system, user)
             result.update({
                 "symbol": symbol,
                 "model": model,

@@ -5,6 +5,8 @@
         android:name="com.chaquo.python.android.PyApplication"
         android:allowBackup="true"
         android:label="NOVA"
+        android:icon="@drawable/ic_nova_icon"
+        android:roundIcon="@drawable/ic_nova_icon"
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">

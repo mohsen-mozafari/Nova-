@@ -329,18 +329,45 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         if DECISION_MODE != "research" and record_to_journal:
             record_to_journal = False
     for r,price in reports:
-        print(f"{r.symbol}: score={r.final_score:+.3f}, p_up={(r.probability_up or .5)*100:.1f}% -> {r.recommendation}")
         d = None
         if r.symbol in ai_results:
-            from decision_engine import make_final_decision,print_final_decision; d=make_final_decision(r,ai_results[r.symbol]); print_final_decision(d); decisions.append(d); ai_score=d.ai_score
+            from decision_engine import make_final_decision
+            d = make_final_decision(r, ai_results[r.symbol])
+            ai_score = d.ai_score
+            # Keep the full independent opinion available to the report UI.
+            r.metadata["ai_second_opinion"] = dict(ai_results[r.symbol]) if isinstance(ai_results[r.symbol], dict) else {"summary": str(ai_results[r.symbol])[:1200]}
         else:
             from decision_engine import make_final_decision
-            d=make_final_decision(r,{}); ai_score=None
-        # Expose the exact core arbiter decision to downstream UI/API consumers.
-        # This is metadata only: no scoring or risk logic is changed here.
+            d = make_final_decision(r, {})
+            ai_score = None
+
+        if gate["ok"]:
+            r.metadata["decision_gate"] = {"status": "READY", "reasons": []}
+        else:
+            # The evidence gate is authoritative. A model/AI direction must never
+            # override missing mandatory evidence in the app-facing decision.
+            r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": list(gate["reasons"])}
+            r.recommendation = "HOLD"
+            d.label = "فعلاً تصمیمی صادر نشد"
+            d.reasoning = "شواهد الزامی کامل نیست؛ خروجی جهت‌دار به عدم تصمیم تنزل داده شد: " + ", ".join(gate["reasons"])
+            d.risk_gate = "blocked:evidence_gate"
+            d.action_type = "NO_ACTION"
+            d.confidence_pct = 0.0
+            d.success_probability_pct = None
+            d.probability_profitable_pct = None
+            d.expected_net_return_pct = None
+            r.metadata["no_trade_reason_codes"] = list(gate["reasons"])
+
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
-        if record_to_journal:
-            ids[r.symbol]=trade_journal.record_analysis(r,float(price),horizon_days=horizon_days,ai_score=ai_score,timeframe_minutes=(int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes",1440))),decision=d)
+        print(f"{r.symbol}: score={r.final_score:+.3f}, decision={d.label}, gate={d.risk_gate}")
+        if r.symbol in ai_results:
+            decisions.append(d)
+        if record_to_journal and gate["ok"]:
+            ids[r.symbol] = trade_journal.record_analysis(
+                r, float(price), horizon_days=horizon_days, ai_score=ai_score,
+                timeframe_minutes=int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes", 1440)),
+                decision=d,
+            )
     if notify_telegram and decisions:
         try:
             from telegram_notifier import send_watchlist_summary; send_watchlist_summary(decisions)

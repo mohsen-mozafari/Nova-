@@ -656,7 +656,7 @@ def news_factor_crypto(currencies: list, label: str = "اخبار/احساسات
         else:
             iran = fetch_iran_market_news(asset=target, limit=40, as_of=as_of)
             international = fetch_free_crypto_news(
-                currencies=["BTC", "ETH"] if target == "crypto" else [target.upper()],
+                currencies=["BTC", "bitcoin", "ETH", "ethereum"] if target == "crypto" else ([target.upper(), "bitcoin"] if target == "btc" else ["ETH", "ethereum"]),
                 limit=60, as_of=as_of,
             )
             frame = _market_news_frame([iran, international])

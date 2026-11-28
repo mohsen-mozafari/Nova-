@@ -71,7 +71,11 @@ Free tier در Gemini به معنی رایگان/نامحدود بودن product
 - A hash-addressed research experiment ledger records dataset/code/config/candidate provenance for explicit training runs.
 
 
-## Android 15.9.0
+## Android 15.10.0
+- Reworked the Android UI for readable dark-mode contrast, compact glyphs, and simpler navigation; analysis output now appears below the run action on Home and Analysis.
+- Added on-demand public quote diagnostics for Nobitex and TSETMC with per-market values and provider errors; neither exchange requires a user API key.
+- News output now tracks and balances three Iranian publishers (IRNA, ISNA, Tasnim) and three international publishers (CoinDesk, Mining.com, Kitco News), showing missing sources and errors.
+- Local deterministic analysis is independent of optional AI and Firecrawl keys; provider failures are preserved, BTC/ETH fetching is isolated, and 180-day Nobitex history uses fewer bounded requests.
 - Dashboard redesigned around four instruments: عیار، سیلور، BTC and ETH.
 - Added public keyless publisher-scoped news coverage from three Iranian and three international sources.
 - Added AI failover: Gemini → xAI/Grok → Cloudflare Workers AI → OpenRouter.

@@ -159,6 +159,17 @@ def _balanced_news_records(frames, limit: int, pd, news_analyzer, asset: str = "
     if combined is None or combined.empty:
         return [], counts
 
+    now = pd.Timestamp.now(tz="UTC")
+    if "_nova_published" in combined.columns:
+        combined = combined.loc[
+            combined["_nova_published"].isna() | (combined["_nova_published"] <= now)
+        ].copy()
+    if "available_at" in combined.columns:
+        available_at = pd.to_datetime(combined["available_at"], utc=True, errors="coerce")
+        combined = combined.loc[available_at.isna() | (available_at <= now)].copy()
+    if combined.empty:
+        return [], counts
+
     target = str(asset or "all").lower()
     if target not in {"all", "crypto"}:
         target_key = target

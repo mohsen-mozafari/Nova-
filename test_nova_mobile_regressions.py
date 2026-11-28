@@ -1108,11 +1108,8 @@ def test_short_history_factors_are_excluded_instead_of_counted_as_neutral_eviden
     )
 
     assert signal["chart_score"] == 0.8
-    excluded = [
-        item for item in signal["evidence_components"]
-        if item["name"] in {short_momentum.name, short_inverse_momentum.name}
-    ]
-    assert len(excluded) == 2
-    assert all(item["included_in_score"] is False for item in excluded)
-    assert all(item["effective_weight"] == 0.0 for item in excluded)
+    # Zero-weight unavailable factors must not appear as valid neutral evidence.
+    included_names = {item["name"] for item in signal["evidence_components"]}
+    assert short_momentum.name not in included_names
+    assert short_inverse_momentum.name not in included_names
 

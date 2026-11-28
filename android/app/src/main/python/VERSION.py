@@ -1,2 +1,2 @@
-__version__ = "15.10.3"
-RELEASE_CODENAME = "NOVA 15.10.3 · Decision Mode Scope Fix"
+__version__ = "15.11.2"
+RELEASE_CODENAME = "NOVA 15.11.2 · Liquid Glass Research UI and Data Reliability"

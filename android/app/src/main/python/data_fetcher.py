@@ -502,28 +502,39 @@ def fetch_nobitex_stats(src_currency: str = "btc", dst_currency: str = "usdt") -
 
 def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
     """
-    آخرین معاملات انجام‌شده روی نوبیتکس (endpoint عمومی /v2/trades/{symbol}) -
-    بدون نیاز به کلید API. زمان آخرین معامله از timestamp خود صرافی استخراج
-    می‌شود؛ زمان دریافت پاسخ HTTP به‌عنوان زمان معامله جعل نمی‌شود.
+    Recent public Nobitex trades. Provider payloads have used both amount and
+    volume/quantity field names; missing size must never prevent timestamp
+    extraction because trade freshness is independent of volume aggregation.
     """
     url = f"https://apiv2.nobitex.ir/v2/trades/{symbol}"
     resp = get_with_retry(url, timeout=15)
     resp.raise_for_status()
     data = resp.json()
-
     if data.get("status") != "ok":
         raise ValueError(f"نوبیتکس معاملات اخیر را برنگرداند برای {symbol} (status: {data.get('status')})")
 
     trades = data.get("trades", [])
-    buy_volume = sum(float(t["amount"]) for t in trades if t.get("type") == "buy")
-    sell_volume = sum(float(t["amount"]) for t in trades if t.get("type") == "sell")
-    total_volume = buy_volume + sell_volume
-    buy_ratio = buy_volume / total_volume if total_volume > 0 else 0.5
-
-    # Nobitex payloads may expose seconds, milliseconds, microseconds or ISO dates.
-    # Normalize each usable exchange timestamp to UTC epoch milliseconds.
+    buy_volume = 0.0
+    sell_volume = 0.0
     trade_timestamps_ms = []
     for trade in trades:
+        if not isinstance(trade, dict):
+            continue
+        raw_amount = next(
+            (trade.get(key) for key in ("amount", "volume", "quantity", "qty", "vol")
+             if trade.get(key) not in (None, "")),
+            0.0,
+        )
+        try:
+            amount = max(0.0, float(raw_amount or 0.0))
+        except (TypeError, ValueError, OverflowError):
+            amount = 0.0
+        side = str(trade.get("type") or trade.get("side") or "").strip().lower()
+        if side in {"buy", "bid", "b"}:
+            buy_volume += amount
+        elif side in {"sell", "ask", "s"}:
+            sell_volume += amount
+
         raw_time = next(
             (trade.get(key) for key in ("time", "timestamp", "createdAt", "created_at")
              if trade.get(key) not in (None, "")),
@@ -544,6 +555,8 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
         if pd.notna(stamp):
             trade_timestamps_ms.append(int(stamp.value // 1_000_000))
 
+    total_volume = buy_volume + sell_volume
+    buy_ratio = buy_volume / total_volume if total_volume > 0 else 0.5
     latest_trade_time_ms = max(trade_timestamps_ms) if trade_timestamps_ms else None
     last_trade_at = (
         pd.to_datetime(latest_trade_time_ms, unit="ms", utc=True).isoformat()

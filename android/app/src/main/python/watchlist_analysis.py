@@ -276,7 +276,19 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         source_map = report_meta.get("data_sources") or {}
         crypto_source = report_meta.get("data_source") or {}
         if is_news:
-            default_provider = "RSS اقتصادی · ناشران ایرانی و بین‌المللی"
+            default_provider = str(meta.get("provider") or "RSS اقتصادی · ناشران ایرانی و بین‌المللی")
+        elif kind == "risk":
+            default_provider = "OHLCV دارایی · محاسبهٔ نوسان و افت"
+        elif any(token in normalized_name for token in ("dxy", "قدرت دلار", "usd")):
+            default_provider = str(source_map.get("usd_index") or "Yahoo Finance · شاخص دلار")
+        elif any(token in normalized_name for token in ("ریال", "تتر", "usdt/irt")):
+            default_provider = str(source_map.get("usdt_irt") or "Nobitex · نرخ USDT/IRT")
+        elif any(token in normalized_name for token in ("فلز جهانی", "قدرت نسبی")):
+            default_provider = str(source_map.get("global_metal") or "Yahoo Finance · قرارداد فلز جهانی")
+        elif "nav" in normalized_name or "صرف/کسر" in normalized_name:
+            default_provider = str(source_map.get("fund") or "TSETMC · اطلاعات صندوق و NAV")
+        elif any(token in normalized_name for token in ("عمق بازار", "جریان معاملات", "order book", "trade flow")):
+            default_provider = "Nobitex · دفتر سفارش و معاملات اجراشده"
         elif "btc" in normalized_symbol or "eth" in normalized_symbol:
             default_provider = str(crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
         else:

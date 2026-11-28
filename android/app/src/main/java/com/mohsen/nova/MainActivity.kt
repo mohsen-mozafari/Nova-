@@ -952,7 +952,7 @@ private fun DiagnosticList(title: String, items: JSONArray, fallback: Boolean = 
             }
         }
         if (items.length() > 6) {
-            Text("\${items.length() - 6} مورد دیگر", style = MaterialTheme.typography.labelSmall,
+            Text("${items.length() - 6} مورد دیگر", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -978,7 +978,7 @@ private fun DiagnosticsSummaryPanel(
     val subtitle = if (blocking) {
         val count = readiness?.optInt("received_assets", 0) ?: 0
         val missingText = (0 until missing.length()).joinToString("، ") { missing.optString(it) }
-        "\${count} از ۴ دارایی اصلی دریافت شده‌اند؛ موارد ناموجود: \${missingText.ifBlank { "نامشخص" }}"
+        "${count} از ۴ دارایی اصلی دریافت شده‌اند؛ موارد ناموجود: ${missingText.ifBlank { "نامشخص" }}"
     } else {
         "تحلیل چهار دارایی انجام شده است؛ خطاهای زیر فقط مربوط به تلاش‌های جانبی یا منابع جایگزین هستند."
     }

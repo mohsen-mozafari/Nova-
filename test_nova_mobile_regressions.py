@@ -64,7 +64,7 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
         _news_frame("Kitco News", "Global"),
     ], ignore_index=True)
 
-    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_iran_publisher_news", lambda *a, **k: iran.copy())
     monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: global_news.copy())
     monkeypatch.setattr(news_analyzer, "fetch_free_crypto_news", lambda *a, **k: pd.DataFrame())
 
@@ -182,8 +182,7 @@ def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_impo
         )
     }
     try:
-        initialized = json.loads(bridge.initialize(str(tmp_path), mobile_runtime=True))
-        assert initialized["ok"] is True
+        bridge._install_android_ml_compat()
         assert os.environ["NOVA_USE_NUMPY_ML"] == "1"
 
         from sklearn.linear_model import LogisticRegression

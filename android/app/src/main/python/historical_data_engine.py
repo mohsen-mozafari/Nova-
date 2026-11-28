@@ -30,7 +30,7 @@ from data_fetcher import fetch_tse
 from commodity_provider import fetch_silver
 from instrument_registry import provider_for, resolve
 
-NOBITEX_UDF = "https://api.nobitex.ir/market/udf/history/"
+NOBITEX_UDF = "https://apiv2.nobitex.ir/market/udf/history"
 
 
 @dataclass

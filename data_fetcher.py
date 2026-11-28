@@ -231,18 +231,15 @@ def fetch_nobitex_orderbook(symbol: str = "BTCUSDT") -> dict:
     symbol: نماد نوبیتکس مثل 'BTCUSDT', 'BTCIRT', 'ETHUSDT'
     """
     url = f"https://apiv2.nobitex.ir/v3/orderbook/{symbol}"
-    data = None
-    errors = []
-    for endpoint in (
-        f"https://api.nobitex.ir/v3/orderbook/{symbol}",
-        f"https://apiv2.nobitex.ir/v3/orderbook/{symbol}",
-    ):
-        try:
-            resp=_NOBITEX_RUNTIME.call("nobitex_orderbook", lambda ep=endpoint: get_with_retry(ep,timeout=15)); resp.raise_for_status(); candidate=resp.json()
-            if candidate.get("status")=="ok": data=candidate; break
-            errors.append(f"{endpoint}: {candidate.get('status')}")
-        except Exception as exc: errors.append(f"{endpoint}: {exc}")
-    if data is None: raise ValueError(f"نوبیتکس عمق بازار را برنگرداند برای {symbol}: {' | '.join(errors)}")
+    resp = _NOBITEX_RUNTIME.call(
+        "nobitex_orderbook", lambda: get_with_retry(url, timeout=15)
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if data.get("status") != "ok":
+        raise ValueError(
+            f"نوبیتکس عمق بازار را برنگرداند برای {symbol}: {data.get('status')}"
+        )
     bids=[(float(p),float(a)) for p,a in data.get("bids",[])]
     asks=[(float(p),float(a)) for p,a in data.get("asks",[])]
 
@@ -350,7 +347,7 @@ def fetch_nobitex_stats(src_currency: str = "btc", dst_currency: str = "usdt") -
 
     src_currency/dst_currency با حروف کوچک، مثل 'btc'/'usdt' یا 'btc'/'rls'
     """
-    url = "https://api.nobitex.ir/market/stats"
+    url = "https://apiv2.nobitex.ir/market/stats"
     payload = {"srcCurrency": src_currency, "dstCurrency": dst_currency}
     # Nobitex documents the public market/stats contract as GET. Do not probe a
     # different method first: that only adds avoidable latency and rate-limit load.
@@ -386,7 +383,7 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
 
     symbol: نماد نوبیتکس مثل 'BTCUSDT', 'BTCIRT'
     """
-    url = f"https://api.nobitex.ir/v2/trades/{symbol}"
+    url = f"https://apiv2.nobitex.ir/v2/trades/{symbol}"
     resp = get_with_retry(url, timeout=15)
     resp.raise_for_status()
     data = resp.json()

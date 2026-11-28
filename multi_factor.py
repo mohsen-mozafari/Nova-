@@ -527,20 +527,64 @@ def cross_market_premium_factor(series: pd.Series, label="واگرایی قیم�
     score=float(np.clip(-0.55*z - 0.15*np.sign(recent_change)*min(abs(recent_change), 5)/5, -1, 1))
     return FactorResult(label,score,.8,f"پرمیوم محلی {current:+.2f}% | z-score={z:+.2f} | تغییر ۳ گام: {recent_change:+.2f} واحد درصد",{"quality":.85,"premium_pct":current,"zscore":z,"velocity":recent_change})
 
-def analyze_gold_silver_fund(fund_symbol: str, fund_df: pd.DataFrame, global_metal_df: pd.DataFrame, usd_index_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, use_news: bool = False, as_of=None, horizon_days: int | None = None) -> AnalysisReport:
-    report=AnalysisReport(symbol=fund_symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(fund_df)); report.add(trend_structure_factor(fund_df)); report.add(volume_confirmation_factor(fund_df)); report.add(volatility_context_factor(fund_df)); report.add(momentum_factor(global_metal_df,label="مومنتوم فلز جهانی"))
-    if usd_index_df is not None: report.add(inverse_momentum_factor(usd_index_df))
-    if usdt_irt_df is not None: report.add(rial_devaluation_factor(usdt_irt_df))
-    report.add(relative_strength_factor(fund_df,global_metal_df))
-    if "nav_premium_pct" in fund_df.columns: report.add(nav_premium_factor(fund_df))
+def analyze_gold_silver_fund(
+    fund_symbol: str,
+    fund_df: pd.DataFrame,
+    global_metal_df: pd.DataFrame | None,
+    usd_index_df: pd.DataFrame = None,
+    usdt_irt_df: pd.DataFrame = None,
+    use_news: bool = False,
+    as_of=None,
+    horizon_days: int | None = None,
+) -> AnalysisReport:
+    """Analyze the Iranian fund from its own OHLCV; external macro context is optional."""
+    report = AnalysisReport(symbol=fund_symbol)
+    report.metadata["horizon_days"] = horizon_days
+    report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
+    report.add(technical_factor(fund_df))
+    report.add(trend_structure_factor(fund_df))
+    report.add(volume_confirmation_factor(fund_df))
+    report.add(volatility_context_factor(fund_df))
+    has_global_metal = (
+        global_metal_df is not None
+        and not getattr(global_metal_df, "empty", True)
+        and "close" in global_metal_df.columns
+    )
+    if has_global_metal:
+        report.add(momentum_factor(global_metal_df, label="مومنتوم فلز جهانی"))
+        report.add(relative_strength_factor(fund_df, global_metal_df))
+    else:
+        report.add(FactorResult(
+            "مومنتوم فلز جهانی", 0.0, 0.0,
+            "دادهٔ فلز جهانی موقتاً در دسترس نیست؛ تحلیل صندوق با دادهٔ مستقیم TSETMC ادامه یافت.",
+            {"quality": 0.0, "status": "optional_provider_unavailable"},
+        ))
+        report.add(FactorResult(
+            "قدرت نسبی صندوق/فلز جهانی", 0.0, 0.0,
+            "دادهٔ هم‌زمان فلز جهانی در دسترس نیست؛ این عامل از امتیازدهی کنار گذاشته شد.",
+            {"quality": 0.0, "status": "optional_provider_unavailable"},
+        ))
+    if usd_index_df is not None and not getattr(usd_index_df, "empty", True):
+        report.add(inverse_momentum_factor(usd_index_df))
+    if usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
+        report.add(rial_devaluation_factor(usdt_irt_df))
+    if "nav_premium_pct" in fund_df.columns:
+        report.add(nav_premium_factor(fund_df))
     if use_news:
-        metal="silver" if "نقر" in fund_symbol.lower() or "silver" in fund_symbol.lower() else "gold"
-        report.add(news_factor_metals([metal,"gold","silver","inflation","federal reserve","تحریم","بانک مرکزی" ], as_of=as_of))
+        metal = "silver" if "نقر" in fund_symbol.lower() or "silver" in fund_symbol.lower() else "gold"
+        report.add(news_factor_metals(
+            [metal, "gold", "silver", "inflation", "federal reserve", "تحریم", "بانک مرکزی"],
+            as_of=as_of,
+        ))
     try:
         report.regime = detect_regime(fund_df).get("label", "unknown")
     except Exception:
         report.regime = "unknown"
-    report.metadata["learning_context"] = {"symbol": report.symbol, "horizon_days": horizon_days, "horizon": report.time_horizon, "regime": report.regime}
+    report.metadata["learning_context"] = {
+        "symbol": report.symbol, "horizon_days": horizon_days,
+        "horizon": report.time_horizon, "regime": report.regime,
+    }
+    report.metadata["global_metal_context_available"] = bool(has_global_metal)
     return report.finalize()
 
 def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None) -> AnalysisReport:

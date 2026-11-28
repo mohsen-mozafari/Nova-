@@ -68,12 +68,11 @@ def test_nobitex_public_functions_exist_and_use_no_auth():
         assert hasattr(df_mod, fn_name), f"{fn_name} باید در data_fetcher.py وجود داشته باشد"
 
     src = inspect.getsource(df_mod)
-    assert "https://api.nobitex.ir/v2/orderbook/" not in src
-    assert "https://api.nobitex.ir/v3/orderbook/" in src
-    # Official current market-stats endpoint is served from apiv2 (public GET, no token).
+    # All public market-data routes use the current apiv2 host.
+    assert "https://api.nobitex.ir/" not in src
+    assert "https://apiv2.nobitex.ir/v3/orderbook/" in src
     assert "https://apiv2.nobitex.ir/market/stats" in src
-    assert "https://api.nobitex.ir/market/stats" not in src
-    assert "https://api.nobitex.ir/v2/trades/" in src
+    assert "https://apiv2.nobitex.ir/v2/trades/" in src
 
     # این‌ها باید endpoint های عمومی باشند: نباید هیچ کلید/امضا/هدر احراز هویتی داشته باشند
     nobitex_block_start = src.index("def fetch_nobitex_orderbook")

@@ -361,8 +361,7 @@ private fun NovaApp() {
                     Spacer(Modifier.height(20.dp))
                 }
             }
-        }
-    }
+            }
         }
     }
 }
@@ -602,28 +601,55 @@ private fun HomePage(
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
     val summary = s.optJSONObject("summary") ?: JSONObject()
 
+    val heroShape = RoundedCornerShape(30.dp)
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF102A35)),
-        border = BorderStroke(1.dp, Color(0xFF2A5B61))
+        shape = heroShape,
+        colors = CardDefaults.cardColors(containerColor = Color(0xCC13283F)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.19f))
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall, color = Color(0xFF83E9D7))
-            Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-            Text(
-                "دادهٔ بازار، خبرها، عمق سفارش و شواهد وب در یک مسیر پژوهشی یکپارچه",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFC5D8E0)
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(shape = RoundedCornerShape(50), color = Color(0xFF1B4648)) {
-                    Text("REAL PROVIDER DATA", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = Color(0xFF9CF2E2), style = MaterialTheme.typography.labelSmall)
-                }
-                Surface(shape = RoundedCornerShape(50), color = Color(0xFF263A53)) {
-                    Text("READ ONLY", Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        color = Color(0xFFB7CBFF), style = MaterialTheme.typography.labelSmall)
+        Box {
+            Canvas(Modifier.matchParentSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0x6657D9F4), Color(0x1457D9F4), Color.Transparent),
+                        center = Offset(size.width * 0.10f, size.height * 0.02f),
+                        radius = size.maxDimension * 0.90f
+                    ),
+                    radius = size.maxDimension * 0.90f,
+                    center = Offset(size.width * 0.10f, size.height * 0.02f)
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0x365B74D9), Color.Transparent),
+                        center = Offset(size.width * 0.95f, size.height * 0.88f),
+                        radius = size.maxDimension * 0.75f
+                    ),
+                    radius = size.maxDimension * 0.75f,
+                    center = Offset(size.width * 0.95f, size.height * 0.88f)
+                )
+            }
+            Column(
+                Modifier.fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)),
+                        heroShape
+                    )
+                    .padding(21.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9BEFFF), letterSpacing = 1.1.sp)
+                Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                Text(
+                    "دادهٔ بازار، خبرها، عمق سفارش و شواهد وب در یک مسیر پژوهشی یکپارچه",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFD0DDEC)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GlassTag("ON-DEVICE ENGINE", Color(0xFF9DEFE3))
+                    GlassTag("READ ONLY", Color(0xFFC6D6FF))
                 }
             }
         }
@@ -641,12 +667,18 @@ private fun HomePage(
             pair.forEach { item ->
                 Card(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.32f))
+                    shape = RoundedCornerShape(21.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.065f), Color.Transparent)))
+                            .padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(item.first, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                            letterSpacing = 1.sp)
                         Text(item.second, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                         Text(item.third, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -686,7 +718,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.7.0  ·  تحلیل با دادهٔ واقعی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.8.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -739,12 +771,24 @@ private fun FeatureShortcut(
 ) {
     Card(
         modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(glyph, color = MaterialTheme.colorScheme.primary, fontSize = 23.sp)
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.075f), Color.Transparent)))
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(15.dp),
+                color = Color(0x263FCAE9),
+                border = BorderStroke(1.dp, Color(0x4D8BE7FF))
+            ) {
+                Text(glyph, Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    color = MaterialTheme.colorScheme.primary, fontSize = 21.sp)
+            }
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
             Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("ورود به بخش  →", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -1434,13 +1478,19 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
 private fun MetricCard(label: String, value: String, modifier: Modifier = Modifier) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+        shape = RoundedCornerShape(19.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xCC1A2D44)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFADC0D5))
+            Text(value, style = MaterialTheme.typography.titleMedium, color = Color(0xFFA1ECFF),
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
     }
 }
@@ -1449,12 +1499,18 @@ private fun MetricCard(label: String, value: String, modifier: Modifier = Modifi
 private fun InfoCard(text: String) {
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(17.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+        shape = RoundedCornerShape(19.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xB91D3048)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
     ) {
-        Text(text, Modifier.padding(15.dp), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text,
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.055f), Color.Transparent)))
+                .padding(15.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color(0xFFC8D7E8)
+        )
     }
 }
 
@@ -1555,8 +1611,18 @@ private fun FriendlyJsonPanel(title: String, raw: String) {
         }
         output
     }
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xCC192B43)),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.06f), Color.Transparent)))
+                .padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (rows.isEmpty()) Text("اطلاعاتی برای نمایش ثبت نشده است.", style = MaterialTheme.typography.bodySmall)
             rows.forEach { (label, value) ->

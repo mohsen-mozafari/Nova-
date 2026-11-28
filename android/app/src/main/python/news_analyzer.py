@@ -224,39 +224,29 @@ def fetch_pit_news(as_of, *, assets=None, path=None, limit=100) -> pd.DataFrame:
 
 
 def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as_of=None) -> pd.DataFrame:
-    """
-    منبع پیش‌فرض رایگان اخبار کریپتو (جایگزین CryptoPanic که پلن رایگانش از
-    ۱ آوریل ۲۰۲۶ حذف شده) - از فیدهای RSS عمومی CoinDesk و Cointelegraph
-    می‌خواند. کاملاً رایگان، بدون کلید API، بدون ثبت‌نام.
-
-    currencies: لیست نمادها/نام‌ها مثل ['BTC', 'bitcoin'] - اگر بدی، فقط
-        خبرهایی که یکی از این کلمات در تیتر یا خلاصه‌شان هست نگه داشته می‌شوند
-        (چون RSS برخلاف CryptoPanic فیلتر ارز ندارد). اگر ندی، همه خبرها.
-    limit: حداکثر تعداد خبر برگشتی (بعد از فیلتر)
-
-    خروجی هم‌فرمت fetch_newsapi_headlines است (title/description/published_at/
-    source/url) تا بشه با همون newsapi_sentiment_score امتیازدهی کرد.
-    """
+    """Free public RSS feeds from CoinDesk, Mining.com and Kitco, with per-publisher status."""
     _assert_live_news_allowed(as_of=as_of, source_name="free crypto RSS")
-    # Cache identity must include decision time in any caller that supplies it.
-    # Live RSS is never used for historical replay; when `as_of` is supplied we
-    # still retain the guard below so an accidental provider call cannot leak.
     normalized_as_of = None if as_of is None else pd.to_datetime(as_of, utc=True, errors="coerce")
     if as_of is not None and pd.isna(normalized_as_of):
         raise ValueError(f"invalid as_of={as_of!r}")
-    key=(tuple(sorted(str(x).upper() for x in (currencies or []))), int(limit),
-         None if normalized_as_of is None else normalized_as_of.isoformat())
-    now=_time.monotonic()
-    cached=_FREE_CRYPTO_NEWS_CACHE.get(key)
-    if cache_seconds>0 and cached and now-cached[0] < float(cache_seconds):
+    key = (
+        tuple(sorted(str(x).upper() for x in (currencies or []))), int(limit),
+        None if normalized_as_of is None else normalized_as_of.isoformat(),
+    )
+    now = _time.monotonic()
+    cached = _FREE_CRYPTO_NEWS_CACHE.get(key)
+    if cache_seconds > 0 and cached and now - cached[0] < float(cache_seconds):
         return cached[1].copy()
+
     rows = []
+    provider_status = []
     ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
     for source_name, feed_url in CRYPTO_RSS_FEEDS.items():
+        before = len(rows)
         try:
-            resp = get_with_retry(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-            resp.raise_for_status()
-            root = ET.fromstring(resp.content)
+            response = get_with_retry(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
             for item in root.findall(".//item"):
                 title = (item.findtext("title") or "").strip()
                 description = (item.findtext("description") or "").strip()
@@ -264,23 +254,41 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
                 pub_date = (item.findtext("pubDate") or "").strip()
                 rows.append({
                     "title": title, "description": description,
-                    "published_at": pub_date, "available_at": ingested_at, "ingested_at": ingested_at, "source": source_name, "url": link,
-                    "image_url": _feed_item_image_url(item) or None,
+                    "published_at": pub_date, "available_at": ingested_at,
+                    "ingested_at": ingested_at, "source": source_name, "publisher_group": source_name,
+                    "url": link, "image_url": _feed_item_image_url(item) or None,
                 })
-        except Exception:
-            # یه فید که در دسترس نیست نباید کل تابع رو خراب کنه - از فید بعدی ادامه بده
-            continue
+            received = len(rows) - before
+            provider_status.append({
+                "publisher": source_name, "status": "connected" if received else "empty",
+                "count": received, "error": None if received else "RSS پاسخ داد اما خبر قابل‌خواندن نداشت.",
+                "feed_url": feed_url,
+            })
+        except Exception as exc:
+            provider_status.append({
+                "publisher": source_name, "status": "failed", "count": 0,
+                "error": f"{type(exc).__name__}: {exc}"[:280], "feed_url": feed_url,
+            })
 
     df = pd.DataFrame(rows)
     if df.empty:
+        df = pd.DataFrame(columns=[
+            "title", "description", "published_at", "available_at", "ingested_at",
+            "source", "publisher_group", "url", "image_url",
+        ])
+        df.attrs["provider_status"] = provider_status
+        df.attrs["configured_publishers"] = list(CRYPTO_RSS_FEEDS)
         return df
 
     if currencies:
-        needles = [c.lower() for c in currencies]
+        needles = [str(currency).lower() for currency in currencies]
         mask = df.apply(
-            lambda r: any(n in f"{r['title']} {r['description']}".lower() for n in needles), axis=1
+            lambda row: any(
+                needle in f"{row['title']} {row['description']}".lower()
+                for needle in needles
+            ), axis=1
         )
-        df = df[mask]
+        df = df.loc[mask]
 
     result = deduplicate_news(df).head(limit).reset_index(drop=True)
     if normalized_as_of is not None:
@@ -288,9 +296,10 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
         result = result.loc[published.notna() & (published <= normalized_as_of)].copy()
         result.attrs["pit_safe"] = False
         result.attrs["pit_note"] = "live RSS snapshot; publication-filtered only, not historically availability-proven"
+    result.attrs["provider_status"] = provider_status
+    result.attrs["configured_publishers"] = list(CRYPTO_RSS_FEEDS)
     _FREE_CRYPTO_NEWS_CACHE[key] = (now, result.copy())
     return result
-
 
 def cryptopanic_sentiment_score(posts_df: pd.DataFrame, half_life_hours: float = 24.0, as_of=None) -> dict:
     """

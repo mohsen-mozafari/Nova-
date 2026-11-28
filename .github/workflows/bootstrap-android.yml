@@ -126,6 +126,31 @@ jobs:
           python -c "import android_ml_compat; print('Android NumPy ML compatibility import OK')"
           pytest -q
 
+      - name: Smoke-test bundled Android factor engine
+        working-directory: android/app/src/main/python
+        run: |
+          python - <<'PY'
+          import numpy as np
+          import pandas as pd
+          from multi_factor import trend_structure_factor, volume_confirmation_factor, volatility_context_factor
+
+          dates = pd.date_range("2026-01-01", periods=140, freq="h", tz="UTC")
+          close = np.linspace(100.0, 140.0, len(dates))
+          previous = np.r_[close[0], close[:-1]]
+          volume = np.r_[np.full(len(close)-1, 100.0), 500.0]
+          frame = pd.DataFrame({
+              "date": dates, "open": previous, "high": np.maximum(previous, close)*1.002,
+              "low": np.minimum(previous, close)*0.998, "close": close, "volume": volume,
+          })
+          trend = trend_structure_factor(frame)
+          flow = volume_confirmation_factor(frame)
+          volatility = volatility_context_factor(frame)
+          assert trend.weight > 0 and trend.score > 0
+          assert flow.weight > 0 and flow.score > 0
+          assert volatility.weight == 0 and volatility.metadata["risk_status"] in {"normal", "elevated", "extreme"}
+          print("Bundled Android factor engine smoke test passed.")
+          PY
+
       - name: Smoke-test Android bridge with synthetic data only
         env:
           PYTHONPATH: android/app/src/main/python

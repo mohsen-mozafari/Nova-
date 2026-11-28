@@ -782,6 +782,37 @@ def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes
     assert "insufficient_evidence_coverage" in result["limitations"]
 
 
+
+def test_internal_research_signal_excludes_low_quality_news_from_coverage():
+    watchlist = _load_android_module(
+        "_nova_low_quality_news_coverage_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_low_quality_news_factors_test", "multi_factor.py"
+    )
+    report = factors.AnalysisReport(symbol="BTC/Nobitex")
+    report.data_quality = 0.95
+    report.add(factors.FactorResult(
+        "روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}
+    ))
+    report.add(factors.FactorResult(
+        "اخبار/احساسات بازار", 0.9, 1.0, "news",
+        {"quality": 0.05, "news": {"article_count": 1}}
+    ))
+
+    signal = watchlist._build_internal_research_signal(
+        report, {"results": [], "count": 0},
+        data_quality=0.95, price_age_seconds=30,
+    )
+
+    assert signal["recommendation"] == "WAIT"
+    assert signal["news_score"] is None
+    assert signal["evidence_coverage"] == 0.60
+    news_component = next(x for x in signal["evidence_components"] if x["kind"] == "news")
+    assert news_component["included_in_score"] is False
+    assert news_component["effective_weight"] == 0.0
+    assert "news_unavailable_or_low_quality" in signal["limitations"]
+
 def test_internal_research_signal_web_evidence_is_asset_specific_and_cited():
     from types import SimpleNamespace
     watchlist = _load_android_module(

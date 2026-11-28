@@ -1,2 +1,2 @@
-__version__ = "15.11.5"
-RELEASE_CODENAME = "NOVA 15.11.5 · Nobitex Trade Schema Compatibility"
+__version__ = "15.11.6"
+RELEASE_CODENAME = "NOVA 15.11.6 · Quality-Gated Evidence Coverage"

@@ -748,6 +748,111 @@ def test_nobitex_trade_adapter_exposes_exchange_timestamp(monkeypatch):
     assert result["latest_trade_time_ms"] == latest_ms
 
 
+
+def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes_provenance():
+    from types import SimpleNamespace
+    watchlist = _load_android_module(
+        "_nova_signal_provenance_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_signal_provenance_factors_test", "multi_factor.py"
+    )
+    chart_only = factors.AnalysisReport(symbol="BTC")
+    chart_only.data_quality = 0.95
+    chart_only.add(factors.FactorResult(
+        "روند تکنیکال", 0.9, 1.0, "trend",
+        {"quality": 1.0, "source": "Nobitex OHLCV", "provider": "Nobitex"}
+    ))
+    result = watchlist._build_internal_research_signal(
+        chart_only, {"results": [], "count": 0},
+        data_quality=0.95, price_age_seconds=30,
+    )
+
+    assert result["recommendation"] == "WAIT"
+    assert result["evidence_coverage"] == 0.60
+    assert result["minimum_directional_coverage"] == 0.75
+    assert result["evidence_components"][0]["name"] == "روند تکنیکال"
+    assert result["evidence_components"][0]["provider"] == "Nobitex"
+    assert "insufficient_evidence_coverage" in result["limitations"]
+
+
+def test_internal_research_signal_web_evidence_is_asset_specific_and_cited():
+    from types import SimpleNamespace
+    watchlist = _load_android_module(
+        "_nova_signal_web_provenance_test", "watchlist_analysis.py"
+    )
+    factors = _load_android_module(
+        "_nova_signal_web_provenance_factors_test", "multi_factor.py"
+    )
+    report = factors.AnalysisReport(symbol="BTC")
+    report.data_quality = 0.95
+    report.add(factors.FactorResult("روند تکنیکال", 0.5, 1.0, "trend", {"quality": 1.0}))
+    result = watchlist._build_internal_research_signal(
+        report,
+        {"results": [{
+            "title": "Bitcoin market update",
+            "description": "Bitcoin demand improves",
+            "url": "https://research.example/btc",
+            "source": "Research Desk",
+            "published_at": "2026-11-28T10:00:00Z",
+        }], "asset": "BTC"},
+        data_quality=0.95, price_age_seconds=30,
+    )
+
+    assert result["web_evidence"][0]["url"] == "https://research.example/btc"
+    assert result["web_evidence"][0]["source"] == "Research Desk"
+    assert result["web_asset"] == "BTC"
+
+
+def test_binance_ticker_uses_exchange_last_trade_time(monkeypatch):
+    data_fetcher = _load_android_module(
+        "_nova_binance_exchange_timestamp_test", "data_fetcher.py"
+    )
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {
+                "symbol": "BTCUSDT",
+                "lastPrice": "90000.0",
+                "closeTime": 1795861200000,
+            }
+
+    monkeypatch.setattr(data_fetcher.requests, "get", lambda *a, **k: FakeResponse())
+    result = data_fetcher.fetch_crypto_ticker("BTC/USDT", "binance")
+
+    assert result["price"] == 90000.0
+    assert result["last_trade_at"] == pd.to_datetime(
+        1795861200000, unit="ms", utc=True
+    ).isoformat()
+    assert result["timestamp_source"] == "exchange_closeTime"
+
+
+def test_nobitex_quote_does_not_claim_live_when_exchange_trade_time_is_missing(monkeypatch):
+    watchlist = _load_android_module(
+        "_nova_nobitex_quote_timestamp_quality_test", "watchlist_analysis.py"
+    )
+    monkeypatch.setattr(watchlist, "fetch_nobitex_stats", lambda *a, **k: {
+        "latest_price": 100000000, "day_change_pct": 1.0,
+        "day_low": 99000000, "day_high": 101000000,
+    })
+    monkeypatch.setattr(
+        watchlist, "fetch_nobitex_trades",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("trades endpoint unavailable")),
+    )
+    monkeypatch.setattr(
+        watchlist, "fetch_crypto_ticker",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Binance unavailable")),
+    )
+
+    price, quote = watchlist._latest_crypto_quote("BTC", 9000000)
+
+    assert price == 10000000.0
+    assert quote["is_live_quote"] is False
+    assert quote["last_trade_at"] is None
+    assert quote["timestamp_status"] == "unverified"
+
 def test_four_asset_gate_does_not_block_on_optional_macro_feeds():
     from watchlist_analysis import _full_decision_evidence_gate
     from types import SimpleNamespace

@@ -284,15 +284,76 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         required_failures.append({"provider":"TSETMC · صندوق سیلور","error":f"{type(e).__name__}: {e}"[:320]}); print("سیلور رد شد:",e)
     try:
         if use_synthetic:
-            btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000); btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000); eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000); eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+            btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000)
+            btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000)
+            eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000)
+            eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+            d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
         else:
-            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=d["USDTIRT"]
-        d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
-        cross=build_cross_market_features(d)
-        for asset,usdt,irt in (("BTC",btc_usdt,btc_irt),("ETH",eth_usdt,eth_irt)):
-            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
+            # Fetch BTC and ETH independently. A failure in one pair must not
+            # discard usable data for the other asset.
+            from data_fetcher import fetch_nobitex_dual_quote
+            d={}
+            for asset in ("BTC","ETH"):
+                try:
+                    d.update(fetch_nobitex_dual_quote(asset, resolution="60", days_back=180))
+                except Exception as exc:
+                    required_failures.append({
+                        "provider": f"نوبیتکس · {asset}",
+                        "error": f"{type(exc).__name__}: {exc}"[:420],
+                    })
+            try:
+                d["USDTIRT"] = fetch_nobitex("USDTIRT", resolution="60", days_back=180, to_toman=True)
+            except Exception as exc:
+                macro_failures.append({
+                    "provider": "نوبیتکس · USDTIRT ساعتی",
+                    "error": f"{type(exc).__name__}: {exc}"[:420],
+                })
+        crypto_fx=d.get("USDTIRT") if d.get("USDTIRT") is not None else fx
+        if crypto_fx is not None:
+            fx=crypto_fx
+        required_cross={"BTCUSDT","BTCIRT","ETHUSDT","ETHIRT","USDTIRT"}
+        cross=pd.DataFrame()
+        if required_cross.issubset(d):
+            try:
+                cross=build_cross_market_features(d)
+            except Exception as exc:
+                macro_failures.append({
+                    "provider":"نوبیتکس · هم‌ترازی بین‌بازاری",
+                    "error":f"{type(exc).__name__}: {exc}"[:360],
+                })
+        for asset in ("BTC","ETH"):
+            usdt=d.get(f"{asset}USDT")
+            irt=d.get(f"{asset}IRT")
+            if usdt is None or irt is None:
+                continue
+            try:
+                report=analyze_crypto(
+                    f"{asset}/Nobitex", usdt, use_news,
+                    use_orderbook and not use_synthetic and f"{asset}USDT",
+                    irt, crypto_fx,
+                    as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),
+                    horizon_days=horizon_days,
+                )
+                extras=_cross_features_for_price(irt,cross,asset) if not cross.empty else None
+                _attach_probability(report,irt,horizon_days,extra_features=extras,
+                                    cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False)
+                _attach_source_quality(report,market="nobitex",usdt=usdt,irt=irt,fx=crypto_fx)
+                report.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}
+                report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}
+                report.metadata["_ai_price_history"]=irt.tail(168).copy()
+                report.metadata["_ai_cross_history"]=cross.tail(120).copy() if not cross.empty else None
+                reports.append((report,float(irt.close.iloc[-1])))
+            except Exception as exc:
+                required_failures.append({
+                    "provider":f"نوبیتکس · تحلیل {asset}",
+                    "error":f"{type(exc).__name__}: {exc}"[:420],
+                })
     except Exception as e:
-        required_failures.append({"provider":"نوبیتکس · دادهٔ BTC/ETH و USDTIRT","error":f"{type(e).__name__}: {e}"[:420]})
+        required_failures.append({
+            "provider":"نوبیتکس · دریافت یا تحلیل دادهٔ کریپتو",
+            "error":f"{type(e).__name__}: {e}"[:420],
+        })
         print("کریپتو دو-قیمتی رد شد:",e)
     validation = validate_required_assets(reports)
     if strict_required_assets and not validation["ok"]:

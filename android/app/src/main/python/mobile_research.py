@@ -197,7 +197,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
     source_status = []
     frames = []
     calls = [
-        ("Iran news", lambda: news_analyzer.fetch_iran_market_news(asset, limit=limit)),
+        ("Iran news", lambda: news_analyzer.fetch_iran_publisher_news(limit=limit)),
         ("International news", lambda: news_analyzer.fetch_metals_macro_news(
             ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation"], limit=limit
         )),

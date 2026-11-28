@@ -80,8 +80,16 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", 
                    cfg.MODEL_TRAINING_DIR, cfg.SHADOW_LOG_DIR, cfg.RAW_MARKET_DATA_DIR):
         Path(folder).mkdir(parents=True, exist_ok=True)
     _INITIALIZED = True
-    return _dump({"ok": True, "state_dir": str(cfg.STATE_DIR), "paper_only": True,
-                  "mode": cfg.DECISION_MODE})
+    return _dump({
+        "ok": True,
+        "state_dir": str(cfg.STATE_DIR),
+        "mode": cfg.DECISION_MODE,
+        "paper_only": True,
+        "read_only": True,
+        "market_data_mode": "LIVE_PROVIDER_DATA",
+        "synthetic_default": False,
+        "order_execution_enabled": False,
+    })
 
 
 def _services():

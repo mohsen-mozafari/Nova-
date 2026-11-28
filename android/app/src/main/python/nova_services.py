@@ -155,6 +155,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "source_quality": _safe_json(metadata.get("source_quality", {})),
         "quotes": _safe_json(metadata.get("quotes", {})),
         "evidence_snapshot": _safe_json(metadata.get("evidence_snapshot", {})),
+        "web_research": _safe_json(metadata.get("web_research", {})),
         "factors": factors,
         "history": history_points,
         "journal_id": decision_ids.get(str(getattr(report, "symbol", ""))),
@@ -177,7 +178,7 @@ def run_watchlist_analysis(
     if synthetic and record_to_journal:
         raise ValueError("تحلیل آزمایشی نباید وارد دفتر ثبت نتایج واقعی شود.")
 
-    from watchlist_analysis import analyze_watchlist
+    from watchlist_analysis import analyze_watchlist, validate_required_assets
     reports, journal_ids = analyze_watchlist(
         use_synthetic=synthetic,
         use_news=use_news,
@@ -187,21 +188,35 @@ def run_watchlist_analysis(
         strict_required_assets=False,
     )
     serialized = [_serialize_report(report, price, journal_ids or {}) for report, price in reports]
+    validation = validate_required_assets(reports)
+    complete = bool(validation.get("ok"))
+    note = (
+        "داده‌ها مصنوعی‌اند؛ این نتایج فقط برای آزمون‌اند و نباید مبنای تصمیم مالی قرار گیرند."
+        if synthetic else
+        "دادهٔ بازار از providerهای واقعی دریافت شده است؛ فقط با کامل بودن هر چهار دارایی، تازگی داده و عبور از گیت‌های ریسک می‌توان گزارش را کامل دانست."
+    )
+    if not complete and not synthetic:
+        missing = validation.get("missing") or []
+        note = "فهرست چهار‌دارایی ناقص است؛ خروجی فقط عیب‌یابی داده است و هیچ تصمیم خرید/فروش کامل صادر نمی‌شود. موارد ناموجود: " + ", ".join(missing)
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "data_mode": "SYNTHETIC_DEMO" if synthetic else "LIVE_PROVIDER_DATA",
         "is_synthetic": synthetic,
+        "read_only": True,
+        "order_execution_enabled": False,
         "recorded": bool(journal_ids),
         "journal_ids": journal_ids or {},
         "asset_count": len(serialized),
         "required_asset_count": 4,
-        "complete_watchlist": len(serialized) == 4,
-        "assets": serialized,
-        "note": (
-            "داده‌ها مصنوعی‌اند؛ این نتایج صرفاً برای آزمایش رابط و مسیر تحلیل هستند و نباید مبنای تصمیم مالی قرار گیرند."
-            if synthetic else
-            "داده واقعی فقط در صورت اعتبارسنجی provider و عبور از gateهای هسته قابل استفاده است. نبود دارایی یا evidence الزامی باید NO_TRADE/عدم تصمیم تلقی شود."
+        "complete_watchlist": complete,
+        "validation": validation,
+        "missing_assets": validation.get("missing", []),
+        "decision_evidence_ready": complete and not synthetic and all(
+            (getattr(report, "metadata", {}) or {}).get("decision_gate", {}).get("status") != "NO_TRADE"
+            for report, _price in reports
         ),
+        "assets": serialized,
+        "note": note,
     }
 
 

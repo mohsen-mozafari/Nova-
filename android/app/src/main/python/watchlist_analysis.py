@@ -299,23 +299,26 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     if news_score is None: limitations.append("news_unavailable_or_low_quality")
     if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
     minimum_coverage = 0.75
-    if coverage < minimum_coverage: limitations.append("insufficient_evidence_coverage")
+    if coverage < minimum_coverage: limitations.append("partial_evidence_coverage")
     if price_age_seconds is not None and price_age_seconds > 24 * 3600:
         limitations.append("market_price_older_than_24_hours")
     if price_timestamp_status == "unverified":
         limitations.append("quote_timestamp_unverified")
+    # Missing optional news/web must not silence a valid chart-based assessment.
+    # Instead, it reduces the displayed evidence confidence. Only stale/unverified
+    # quotes or missing/poor core chart quality suppress a directional stance.
     blocked = (
-        chart_score is None or quality < 0.50 or coverage < minimum_coverage
+        chart_score is None or quality < 0.50
         or "market_price_older_than_24_hours" in limitations
         or "quote_timestamp_unverified" in limitations
     )
     recommendation = "WAIT" if blocked else (
-        "BUY" if combined >= 0.18 else "SELL" if combined <= -0.18 else "WAIT"
+        "BUY" if combined >= 0.12 else "SELL" if combined <= -0.12 else "WAIT"
     )
     labels = {
-        "BUY": "تمایل صعودی مشروط · شواهد پژوهشی",
-        "SELL": "تمایل نزولی مشروط · شواهد پژوهشی",
-        "WAIT": "شواهد کافی برای جهت‌گیری وجود ندارد",
+        "BUY": "تمایل صعودی · تحلیل شواهد موجود",
+        "SELL": "تمایل نزولی · تحلیل شواهد موجود",
+        "WAIT": "خنثی یا متعارض · شواهد موجود",
     }
     return {
         "recommendation": recommendation, "label": labels[recommendation],

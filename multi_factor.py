@@ -654,13 +654,16 @@ def news_factor_crypto(currencies: list, label: str = "اخبار/احساسات
             frame = fetch_pit_news(as_of, assets=currencies, limit=100)
             source_name = "PIT archive"
         else:
-            iran = fetch_iran_market_news(asset=target, limit=40, as_of=as_of)
+            # Live decisions use news published and available by the current analysis time;
+            # historical replays use only the point-in-time archive above.
+            iran = fetch_iran_market_news(asset=target, limit=40, as_of=None)
             international = fetch_free_crypto_news(
                 currencies=["BTC", "bitcoin", "ETH", "ethereum"] if target == "crypto" else ([target.upper(), "bitcoin"] if target == "btc" else ["ETH", "ethereum"]),
-                limit=60, as_of=as_of,
+                limit=60, as_of=None,
             )
             frame = _market_news_frame([iran, international])
             source_name = "IRNA/ISNA/Tasnim + CoinDesk/Mining.com/Kitco News"
+            as_of = None
         return _news_factor_from_frame(frame, target, label, source_name=source_name, as_of=as_of)
     except Exception as exc:
         return FactorResult(
@@ -679,10 +682,13 @@ def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طل�
             frame = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
             source_name = "PIT archive"
         else:
-            iran = fetch_iran_market_news(asset=target_asset, limit=50, as_of=as_of)
-            foreign = fetch_metals_macro_news(asset_keywords, limit=60, as_of=as_of)
+            # Live market analysis compares current headlines with the current
+            # analysis clock; only historical replay is pinned to a past as_of.
+            iran = fetch_iran_market_news(asset=target_asset, limit=50, as_of=None)
+            foreign = fetch_metals_macro_news(asset_keywords, limit=60, as_of=None)
             frame = _market_news_frame([iran, foreign])
             source_name = "IRNA/ISNA/Tasnim + CoinDesk/Mining.com/Kitco News"
+            as_of = None
         return _news_factor_from_frame(frame, target_asset, label, source_name=source_name, as_of=as_of)
     except Exception as exc:
         return FactorResult(

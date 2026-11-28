@@ -170,8 +170,9 @@ def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypa
     assert result["diagnostics"]["macro_errors"][0]["provider"] == "DXY"
 
 
-def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_imports(monkeypatch, tmp_path):
+def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_imports(monkeypatch):
     """The Android interpreter must not need a scikit-learn wheel at runtime."""
+    monkeypatch.setenv("NOVA_USE_NUMPY_ML", "1")
     bridge = _load_android_module("_nova_android_bridge_compat_test", "android_bridge.py")
 
     previous = {

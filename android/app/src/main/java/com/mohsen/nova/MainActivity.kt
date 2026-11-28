@@ -514,29 +514,36 @@ private fun HomePage(
         shape = RoundedCornerShape(14.dp)) { Text("به‌روزرسانی وضعیت برنامه") }
 }
 
+private data class FeatureEntry(
+    val page: NovaPage,
+    val title: String,
+    val description: String,
+    val glyph: String
+)
+
 @Composable
 private fun ToolsPage(onNavigate: (NovaPage) -> Unit) {
     Text("مرکز امکانات NOVA", style = MaterialTheme.typography.headlineSmall)
     Text("همهٔ بخش‌های برنامه از این صفحه در دسترس‌اند؛ هیچ ابزار اصلی در منوی مخفی جا نمانده است.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val features = listOf(
-        Triple(NovaPage.ANALYSIS, "تحلیل چهار دارایی", "خروجی چندعاملی، افق‌ها، مدل‌ها و گیت‌های ریسک", "◈"),
-        Triple(NovaPage.NEWS, "مرکز اخبار", "خبرهای ایران، جهان، طلا، نقره و رمزارز", "▤"),
-        Triple(NovaPage.WEB, "جست‌وجوی وب", "پژوهش صفحه‌ها و شواهد بیرونی با Firecrawl", "⌕"),
-        Triple(NovaPage.BACKTEST, "بک‌تست", "آزمون تاریخی، هزینه و گزارش عملکرد", "▥"),
-        Triple(NovaPage.JOURNAL, "دفتر و یادگیری", "تصمیم‌ها، نتیجه‌ها، بازخورد و چرخهٔ یادگیری", "▧"),
-        Triple(NovaPage.MODELS, "مدل‌ها", "وضعیت مدل‌های احتمالی و Champion registry", "⌘"),
-        Triple(NovaPage.PAPER, "پیپر و شبیه‌سازی", "وضعیت محلی و داده‌های فقط‌خواندنی", "◫"),
-        Triple(NovaPage.HEALTH, "اتصال‌ها و تنظیمات", "کلیدهای امن، سلامت providerها و منابع", "⚙"),
-        Triple(NovaPage.UPDATES, "به‌روزرسانی", "بررسی نسخه و دریافت Release", "↻"),
-        Triple(NovaPage.GUIDE, "راهنما", "روش استفاده، محدودیت‌ها و معنی خروجی‌ها", "ⓘ")
+        FeatureEntry(NovaPage.ANALYSIS, "تحلیل چهار دارایی", "خروجی چندعاملی، افق‌ها، مدل‌ها و گیت‌های ریسک", "◈"),
+        FeatureEntry(NovaPage.NEWS, "مرکز اخبار", "خبرهای ایران، جهان، طلا، نقره و رمزارز", "▤"),
+        FeatureEntry(NovaPage.WEB, "جست‌وجوی وب", "پژوهش صفحه‌ها و شواهد بیرونی با Firecrawl", "⌕"),
+        FeatureEntry(NovaPage.BACKTEST, "بک‌تست", "آزمون تاریخی، هزینه و گزارش عملکرد", "▥"),
+        FeatureEntry(NovaPage.JOURNAL, "دفتر و یادگیری", "تصمیم‌ها، نتیجه‌ها، بازخورد و چرخهٔ یادگیری", "▧"),
+        FeatureEntry(NovaPage.MODELS, "مدل‌ها", "وضعیت مدل‌های احتمالی و Champion registry", "⌘"),
+        FeatureEntry(NovaPage.PAPER, "پیپر و شبیه‌سازی", "وضعیت محلی و داده‌های فقط‌خواندنی", "◫"),
+        FeatureEntry(NovaPage.HEALTH, "اتصال‌ها و تنظیمات", "کلیدهای امن، سلامت providerها و منابع", "⚙"),
+        FeatureEntry(NovaPage.UPDATES, "به‌روزرسانی", "بررسی نسخه و دریافت Release", "↻"),
+        FeatureEntry(NovaPage.GUIDE, "راهنما", "روش استفاده، محدودیت‌ها و معنی خروجی‌ها", "ⓘ")
     )
     features.chunked(2).forEach { pair ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             pair.forEach { item ->
                 FeatureShortcut(
-                    title = item.second, description = item.third, glyph = item.fourth,
-                    onClick = { onNavigate(item.first) }, modifier = Modifier.weight(1f)
+                    title = item.title, description = item.description, glyph = item.glyph,
+                    onClick = { onNavigate(item.page) }, modifier = Modifier.weight(1f)
                 )
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))

@@ -415,7 +415,7 @@ private fun NovaTopBar(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "15.10.0  ·  ON-DEVICE INTELLIGENCE",
+                        "15.10.1  ·  ON-DEVICE INTELLIGENCE",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFB8CDE2),
                         letterSpacing = 0.4.sp
@@ -653,7 +653,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.10.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.10.1  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

@@ -533,7 +533,8 @@ def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طل�
         else:
             a = fetch_metals_macro_news(asset_keywords)
             source_name = "publisher-filtered RSS"
-        r = news_event_score(a, "gold" if any("gold" in str(x).lower() for x in asset_keywords) else "silver", as_of=as_of)
+        target_asset = "silver" if "نقر" in label.lower() or "silver" in label.lower() else "gold"
+        r = news_event_score(a, target_asset, as_of=as_of)
         count = int(r.get("article_count") or 0)
         score = r.get("score")
         eligible = count >= 2 and score is not None and float(r.get("coverage", 0.0)) >= 0.15

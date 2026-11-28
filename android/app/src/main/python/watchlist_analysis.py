@@ -94,9 +94,8 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
         errors.append("Nobitex returned no positive quote")
     except Exception as exc:
         errors.append(f"Nobitex: {type(exc).__name__}: {exc}")
-    if str(provider).lower().startswith("binance"):
-        try:
-            ticker=fetch_crypto_ticker(f"{asset}/USDT","binance")
+    try:
+        ticker=fetch_crypto_ticker(f"{asset}/USDT","binance")
             return float(ticker["price"]), {"provider":ticker.get("provider","Binance public ticker"),"unit":"USDT","updated_at":ticker.get("updated_at"),"is_live_quote":True,"day_change_pct":None,"fallback_reason":" | ".join(errors)[:300]}
         except Exception as exc:
             errors.append(f"Binance: {type(exc).__name__}: {exc}")
@@ -570,11 +569,17 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             ai_score = None
 
         if gate["ok"]:
-            r.metadata["decision_gate"] = {"status": "READY", "reasons": []}
+            r.metadata["decision_gate"] = {
+                "status": "READY", "reasons": [],
+                "optional_missing": list(gate.get("optional_missing") or []),
+            }
         else:
             # The evidence gate is authoritative. A model/AI direction must never
             # override missing mandatory evidence in the app-facing decision.
-            r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": list(gate["reasons"])}
+            r.metadata["decision_gate"] = {
+                "status": "NO_TRADE", "reasons": list(gate["reasons"]),
+                "optional_missing": list(gate.get("optional_missing") or []),
+            }
             r.recommendation = "HOLD"
             d.label = "فعلاً تصمیمی صادر نشد"
             d.reasoning = "شواهد الزامی کامل نیست؛ خروجی جهت‌دار به عدم تصمیم تنزل داده شد: " + ", ".join(gate["reasons"])

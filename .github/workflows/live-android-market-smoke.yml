@@ -7,6 +7,12 @@ on:
       - ".github/workflows/live-android-market-smoke.yml"
       - "scripts/live_android_market_smoke.py"
       - "android/app/src/main/python/commodity_provider.py"
+      - "android/app/src/main/python/data_fetcher.py"
+      - "android/app/src/main/python/watchlist_analysis.py"
+      - "android/app/src/main/python/nova_tse_adapter.py"
+      - "android/app/src/main/python/news_analyzer.py"
+      - "android/app/src/main/python/mobile_research.py"
+      - "android/app/src/main/python/nova_services.py"
   workflow_dispatch:
 
 permissions:

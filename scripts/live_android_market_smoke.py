@@ -108,6 +108,10 @@ def main() -> int:
                 "data_quality": item.get("data_quality"),
                 "data_source": item.get("data_source"),
                 "data_sources": item.get("data_sources"),
+                "price_quote": item.get("price_quote"),
+                "price_is_live": item.get("price_is_live"),
+                "price_updated_at": item.get("price_updated_at"),
+                "internal_research_signal": item.get("internal_research_signal"),
             }
             for item in assets
         ],
@@ -116,7 +120,16 @@ def main() -> int:
     }
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
 
-    return 0 if result.get("complete_watchlist") is True and len(assets) == 4 else 2
+    signals_present = len(assets) == 4 and all(
+        isinstance(item.get("internal_research_signal"), dict)
+        and item["internal_research_signal"].get("recommendation") in {"BUY", "SELL", "WAIT"}
+        for item in assets
+    )
+    crypto_quotes_live = all(
+        bool(item.get("price_is_live"))
+        for item in assets if str(item.get("symbol", "")).upper().startswith(("BTC/", "ETH/"))
+    )
+    return 0 if result.get("complete_watchlist") is True and len(assets) == 4 and signals_present and crypto_quotes_live else 2
 
 
 if __name__ == "__main__":

@@ -306,7 +306,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
             ("International market news", lambda: news_analyzer.fetch_metals_macro_news(keywords, limit=limit)),
         ]
     elif asset in {"crypto", "btc", "eth"}:
-        coins = ["BTC", "ETH"] if asset == "crypto" else [asset.upper()]
+        coins = ["BTC", "bitcoin", "ETH", "ethereum"] if asset == "crypto" else (["BTC", "bitcoin"] if asset == "btc" else ["ETH", "ethereum"])
         iran_fetch = lambda: news_analyzer.fetch_iran_market_news(asset=asset, limit=limit)
         calls = [
             ("Iran crypto market news", iran_fetch),

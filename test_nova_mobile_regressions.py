@@ -50,8 +50,9 @@ def _news_frame(publisher: str, prefix: str) -> pd.DataFrame:
 
 
 def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monkeypatch):
-    import news_analyzer
-    from mobile_research import news_snapshot
+    news_analyzer = _load_android_module("news_analyzer", "news_analyzer.py")
+    mobile_research = _load_android_module("mobile_research", "mobile_research.py")
+    news_snapshot = mobile_research.news_snapshot
 
     iran = pd.concat([
         _news_frame("IRNA", "Iran"),
@@ -78,8 +79,9 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
 
 
 def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):
-    import data_fetcher
-    from mobile_research import market_sources_snapshot
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    mobile_research = _load_android_module("mobile_research", "mobile_research.py")
+    market_sources_snapshot = mobile_research.market_sources_snapshot
 
     def fake_nobitex(src_currency, dst_currency):
         return {
@@ -112,8 +114,9 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
 
 
 def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
-    import data_fetcher
-    from mobile_research import market_sources_snapshot
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    mobile_research = _load_android_module("mobile_research", "mobile_research.py")
+    market_sources_snapshot = mobile_research.market_sources_snapshot
 
     def fail_nobitex(*args, **kwargs):
         raise RuntimeError("Nobitex test outage")
@@ -138,8 +141,8 @@ def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
 
 
 def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypatch):
-    android_services = _load_android_module("_nova_android_services_test", "nova_services.py")
-    import watchlist_analysis
+    watchlist_analysis = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    android_services = _load_android_module("nova_services", "nova_services.py")
 
     monkeypatch.setattr(
         watchlist_analysis,
@@ -208,7 +211,7 @@ def test_android_bridge_registers_numpy_only_sklearn_compat_before_analysis_impo
 
 def test_iranian_news_snapshot_reads_three_direct_publisher_feeds(monkeypatch):
     """Iranian headlines must not depend on Google News site-search availability."""
-    import news_analyzer
+    news_analyzer = _load_android_module("news_analyzer", "news_analyzer.py")
 
     payload = """<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel>

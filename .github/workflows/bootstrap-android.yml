@@ -10,6 +10,7 @@ on:
       - "android/**"
       - "test_android_ml_compat.py"
       - "test_nova_engine_upgrades.py"
+      - "test_nova_mobile_regressions.py"
       - "test_smoke.py"
       - "multi_factor.py"
       - "decision_engine.py"

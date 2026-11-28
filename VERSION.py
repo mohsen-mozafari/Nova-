@@ -1,2 +1,2 @@
-__version__ = "15.11.2"
-RELEASE_CODENAME = "NOVA 15.11.2 · Liquid Glass Research UI and Data Reliability"
+__version__ = "15.11.3"
+RELEASE_CODENAME = "NOVA 15.11.3 · Transparent Research Signals and Verified Quotes"

@@ -212,14 +212,36 @@ def technical_factor(df: pd.DataFrame, strategy_name: str = "trend_follow_rsi") 
 
 
 def momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "مومنتوم قیمت") -> FactorResult:
-    """مومنتوم ساده: تغییر درصدی N کندل اخیر، نرمال‌شده بین -1 و +1"""
-    if len(df) < lookback + 1:
-        return FactorResult(label, 0.0, weight=1.0, detail="داده کافی نیست")
+    """مومنتوم N کندل اخیر؛ تاریخچهٔ ناکافی نباید به‌صورت سیگنال خنثی شمرده شود."""
+    if df is None or "close" not in getattr(df, "columns", []):
+        return FactorResult(
+            label, 0.0, weight=0.0, detail="سری قیمت برای محاسبهٔ مومنتوم در دسترس نیست",
+            metadata={"quality": 0.0, "status": "unavailable", "lookback": int(lookback)},
+        )
 
-    change_pct = (df["close"].iloc[-1] / df["close"].iloc[-lookback] - 1) * 100
-    score = float(np.clip(change_pct / 10, -1, 1))  # هر 10% تغییر = یک واحد امتیاز کامل
+    close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+    close = close[close > 0]
+    required_samples = max(1, int(lookback)) + 1
+    if len(close) < required_samples:
+        available_samples = int(len(close))
+        return FactorResult(
+            label, 0.0, weight=0.0,
+            detail=f"برای مومنتوم {lookback} کندلی، {required_samples} مشاهده لازم است؛ {available_samples} مشاهده معتبر موجود است",
+            metadata={
+                "quality": 0.0, "status": "insufficient_data",
+                "lookback": int(lookback), "available_samples": available_samples,
+                "required_samples": required_samples,
+            },
+        )
+
+    lookback = max(1, int(lookback))
+    change_pct = (float(close.iloc[-1]) / float(close.iloc[-lookback - 1]) - 1.0) * 100.0
+    score = float(np.clip(change_pct / 10.0, -1.0, 1.0))
     detail = f"تغییر {lookback} کندل اخیر: {change_pct:+.2f}%"
-    return FactorResult(label, score, weight=1.5, detail=detail)
+    return FactorResult(
+        label, score, weight=1.5, detail=detail,
+        metadata={"quality": 1.0, "lookback": lookback, "sample_size": int(len(close))},
+    )
 
 
 
@@ -337,8 +359,11 @@ def inverse_momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "
     پس امتیاز این عامل را برعکس مومنتوم خام حساب می‌کنیم.
     """
     base = momentum_factor(df, lookback, label)
-    return FactorResult(label, -base.score, weight=1.0,
-                         detail=f"{base.detail} (رابطه معکوس با طلا/نقره اعمال شد)")
+    return FactorResult(
+        label, -base.score, weight=(1.0 if base.weight > 0.0 else 0.0),
+        detail=f"{base.detail} (رابطه معکوس با طلا/نقره اعمال شد)",
+        metadata=dict(getattr(base, "metadata", {}) or {}),
+    )
 
 
 def relative_strength_factor(fund_df: pd.DataFrame, global_df: pd.DataFrame, lookback: int = 20) -> FactorResult:

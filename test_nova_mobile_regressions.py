@@ -1067,3 +1067,49 @@ def test_complete_watchlist_keeps_optional_macro_errors_non_blocking(monkeypatch
     assert result["data_readiness"]["optional_errors"]["macro"][0]["provider"] == "USDTIRT"
     assert "گزارش کامل است" in result["data_readiness"]["message"]
 
+
+def test_short_history_factors_are_excluded_instead_of_counted_as_neutral_evidence():
+    """Missing lookback data must not dilute valid chart evidence or appear as a usable zero score."""
+    from types import SimpleNamespace
+
+    factors = _load_android_module(
+        "_nova_factor_short_history_test", "multi_factor.py"
+    )
+    watchlist = _load_android_module(
+        "_nova_factor_short_history_watchlist_test", "watchlist_analysis.py"
+    )
+    short_history = pd.DataFrame({
+        "date": pd.date_range("2026-11-20", periods=8, freq="D", tz="UTC"),
+        "close": [100.0, 101.0, 102.0, 103.0, 102.0, 104.0, 105.0, 106.0],
+    })
+
+    short_momentum = factors.momentum_factor(short_history, lookback=20)
+    short_inverse_momentum = factors.inverse_momentum_factor(short_history, lookback=20)
+
+    for item in (short_momentum, short_inverse_momentum):
+        assert item.weight == 0.0
+        assert item.metadata["quality"] == 0.0
+        assert item.metadata["status"] == "insufficient_data"
+        assert item.metadata["available_samples"] == 8
+        assert item.metadata["required_samples"] == 21
+
+    valid_chart = factors.FactorResult(
+        "ساختار روند معتبر", 0.8, 1.0, "valid chart evidence",
+        {"quality": 1.0, "provider": "test source"},
+    )
+    report = SimpleNamespace(
+        symbol="BTC",
+        factors=[short_momentum, short_inverse_momentum, valid_chart],
+        data_quality=0.95,
+    )
+    signal = watchlist._build_internal_research_signal(
+        report, {"asset": "BTC", "results": []},
+        data_quality=0.95, price_age_seconds=30,
+    )
+
+    assert signal["chart_score"] == 0.8
+    # Zero-weight unavailable factors must not appear as valid neutral evidence.
+    included_names = {item["name"] for item in signal["evidence_components"]}
+    assert short_momentum.name not in included_names
+    assert short_inverse_momentum.name not in included_names
+

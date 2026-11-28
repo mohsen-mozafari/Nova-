@@ -23,7 +23,7 @@ def test_nobitex_history_chunking_respects_provider_bar_limit():
 
 def _news_frame(publisher: str, prefix: str) -> pd.DataFrame:
     return pd.DataFrame([{
-        "title": f"{prefix} market update",
+        "title": f"{publisher} {prefix} market update",
         "description": f"Evidence from {publisher}",
         "published_at": "2026-11-28T10:00:00Z",
         "available_at": "2026-11-28T10:05:00Z",

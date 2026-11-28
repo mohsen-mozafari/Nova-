@@ -39,8 +39,8 @@ def test_nobitex_history_chunking_respects_provider_bar_limit():
 
 def _news_frame(publisher: str, prefix: str) -> pd.DataFrame:
     return pd.DataFrame([{
-        "title": f"{publisher} {prefix} market update",
-        "description": f"Evidence from {publisher}",
+        "title": f"{publisher} {prefix} market prices and inflation update",
+        "description": f"Gold, silver, Bitcoin, currency and monetary-policy market evidence from {publisher}.",
         "published_at": "2026-11-28T10:00:00Z",
         "available_at": "2026-11-28T10:05:00Z",
         "source": publisher,
@@ -66,6 +66,7 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
     ], ignore_index=True)
 
     monkeypatch.setattr(news_analyzer, "fetch_iran_publisher_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
     monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: global_news.copy())
     monkeypatch.setattr(news_analyzer, "fetch_free_crypto_news", lambda *a, **k: pd.DataFrame())
 
@@ -76,6 +77,41 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
     assert expected.issubset({item["source"] for item in result["articles"]})
     assert result["iranian_sources_present"] == 3
     assert result["international_sources_present"] == 3
+    assert all(item.get("relevance", 0) > 0 for item in result["articles"])
+
+
+def test_news_snapshot_filters_unrelated_headlines_for_selected_asset(monkeypatch):
+    news_analyzer = _load_android_module("_nova_news_snapshot_relevance_analyzer", "news_analyzer.py")
+    mobile_research = _load_android_module("_nova_news_snapshot_relevance_mobile", "mobile_research.py")
+
+    iran = pd.DataFrame([
+        {"title": "Celebrity announces a new movie", "description": "Entertainment story",
+         "published_at": "2026-11-28T10:00:00Z", "source": "IRNA", "publisher_group": "IRNA",
+         "url": "https://irna.example/entertainment"},
+        {"title": "قیمت طلا و دلار در بازار امروز", "description": "نرخ ارز و بازده صندوق‌های طلا",
+         "published_at": "2026-11-28T10:00:00Z", "source": "IRNA", "publisher_group": "IRNA",
+         "url": "https://irna.example/gold"},
+    ])
+    foreign = pd.DataFrame([
+        {"title": "Football team wins the final", "description": "Sports news",
+         "published_at": "2026-11-28T10:00:00Z", "source": "Kitco News", "publisher_group": "Kitco News",
+         "url": "https://kitco.example/sports"},
+        {"title": "Gold futures rise as Treasury yields and dollar fall",
+         "description": "Bullion demand and the Federal Reserve outlook move precious metals",
+         "published_at": "2026-11-28T10:00:00Z", "source": "Kitco News", "publisher_group": "Kitco News",
+         "url": "https://kitco.example/gold"},
+    ])
+    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: foreign.copy())
+
+    result = mobile_research.news_snapshot("gold", 12)
+
+    assert result["count"] == 2
+    assert all(item.get("relevance", 0) > 0 for item in result["articles"])
+    titles = " ".join(item["title"] for item in result["articles"]).lower()
+    assert "celebrity" not in titles
+    assert "football" not in titles
+    assert {item["source"] for item in result["articles"]} == {"IRNA", "Kitco News"}
 
 
 def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):
@@ -774,9 +810,11 @@ def test_internal_research_signal_requires_minimum_evidence_coverage_and_exposes
         data_quality=0.95, price_age_seconds=30,
     )
 
-    assert result["recommendation"] == "WAIT"
-    assert result["evidence_coverage"] == 0.60
+    assert result["recommendation"] == "BUY"
+    assert result["evidence_coverage"] == 0.45
     assert result["minimum_directional_coverage"] == 0.75
+    assert result["research_status"] == "PRELIMINARY"
+    assert result["trade_eligible"] is False
     assert result["evidence_components"][0]["name"] == "روند تکنیکال"
     assert result["evidence_components"][0]["provider"] == "Nobitex"
     assert "insufficient_evidence_coverage" in result["limitations"]
@@ -805,9 +843,11 @@ def test_internal_research_signal_excludes_low_quality_news_from_coverage():
         data_quality=0.95, price_age_seconds=30,
     )
 
-    assert signal["recommendation"] == "WAIT"
+    assert signal["recommendation"] == "BUY"
     assert signal["news_score"] is None
-    assert signal["evidence_coverage"] == 0.60
+    assert signal["evidence_coverage"] == 0.45
+    assert signal["research_status"] == "PRELIMINARY"
+    assert signal["trade_eligible"] is False
     news_component = next(x for x in signal["evidence_components"] if x["kind"] == "news")
     assert news_component["included_in_score"] is False
     assert news_component["effective_weight"] == 0.0
@@ -1108,6 +1148,7 @@ def test_short_history_factors_are_excluded_instead_of_counted_as_neutral_eviden
     )
 
     assert signal["chart_score"] == 0.8
+    assert signal["evidence_coverage"] == 0.45
     # Zero-weight unavailable factors must not appear as valid neutral evidence.
     included_names = {item["name"] for item in signal["evidence_components"]}
     assert short_momentum.name not in included_names
@@ -1138,5 +1179,109 @@ def test_missing_optional_web_and_news_does_not_silence_chart_direction():
     signal=watchlist._build_internal_research_signal(report,{"asset":"BTC","results":[]},
         data_quality=0.9,price_age_seconds=30,price_timestamp_status="verified")
     assert signal["recommendation"] == "BUY"
+    assert signal["research_status"] == "PRELIMINARY"
+    assert signal["trade_eligible"] is False
     assert "partial_evidence_coverage" in signal["limitations"]
     assert signal["evidence_coverage"] < signal["minimum_directional_coverage"]
+
+
+def test_analysis_report_excludes_low_quality_zero_factors_from_aggregate():
+    factors = _load_android_module("_nova_finalize_quality_factors", "multi_factor.py")
+    report = factors.AnalysisReport(symbol="BTC")
+    valid = factors.FactorResult(
+        "ساختار روند", 0.8, 1.0, "valid chart evidence",
+        {"quality": 1.0, "provider": "chart"},
+    )
+    unavailable = factors.FactorResult(
+        "واگرایی بین‌بازاری", 0.0, 1.0, "aligned samples unavailable",
+        {"quality": 0.0, "status": "insufficient_data"},
+    )
+    report.add(valid)
+    report.add(unavailable)
+
+    report.finalize()
+
+    assert report.final_score == pytest.approx(0.8)
+    assert valid.weight == pytest.approx(1.0)
+    assert unavailable.weight == 0.0
+    assert unavailable.metadata["included_in_aggregate"] is False
+    assert unavailable.metadata["exclusion_reason"] == "component_quality_below_0.35"
+    assert report.metadata["factor_quality_summary"]["excluded"] == 1
+
+
+def test_low_quality_only_factors_do_not_create_a_fake_zero_score():
+    factors = _load_android_module("_nova_finalize_empty_quality_factors", "multi_factor.py")
+    report = factors.AnalysisReport(symbol="ETH")
+    report.add(factors.FactorResult(
+        "اخبار", 0.0, 1.0, "no relevant articles",
+        {"quality": 0.0, "status": "insufficient_relevant_news"},
+    ))
+    report.finalize()
+
+    assert report.metadata["factor_aggregate_status"] == "UNAVAILABLE"
+    assert report.metadata["factor_quality_summary"]["active"] == 0
+    assert report.data_quality == 0.0
+
+
+def test_momentum_and_rial_devaluation_require_their_actual_lookback():
+    factors = _load_android_module("_nova_lookback_quality_factors", "multi_factor.py")
+    short = pd.DataFrame({
+        "date": pd.date_range("2026-11-20", periods=8, freq="D", tz="UTC"),
+        "close": [100.0, 101.0, 102.0, 103.0, 102.0, 104.0, 105.0, 106.0],
+    })
+    result = factors.rial_devaluation_factor(short, lookback=20)
+
+    assert result.weight == 0.0
+    assert result.metadata["quality"] == 0.0
+    assert result.metadata["status"] == "insufficient_data"
+    assert result.metadata["available_samples"] == 8
+    assert result.metadata["required_samples"] == 21
+
+
+def test_news_factor_for_metals_combines_iranian_and_foreign_market_publishers(monkeypatch):
+    news = _load_android_module("_nova_news_factor_sources_analyzer", "news_analyzer.py")
+    factors = _load_android_module("_nova_news_factor_sources_multi_factor", "multi_factor.py")
+    iran = pd.DataFrame([
+        {"title": "افزایش قیمت طلا و تقاضای صندوق‌های طلا", "description": "بازار طلا و دلار",
+         "published_at": "2026-11-28T10:00:00Z", "source": "IRNA", "publisher_group": "IRNA",
+         "url": "https://irna.example/gold"},
+        {"title": "نرخ دلار و صندوق طلای عیار", "description": "معاملات بازار طلا",
+         "published_at": "2026-11-28T09:00:00Z", "source": "ISNA", "publisher_group": "ISNA",
+         "url": "https://isna.example/gold"},
+    ])
+    foreign = pd.DataFrame([
+        {"title": "Gold futures rally on lower Treasury yields", "description": "Bullion market outlook",
+         "published_at": "2026-11-28T08:00:00Z", "source": "Kitco News", "publisher_group": "Kitco News",
+         "url": "https://kitco.example/gold"},
+        {"title": "Federal Reserve rate outlook changes gold demand", "description": "Gold and dollar market",
+         "published_at": "2026-11-28T07:00:00Z", "source": "Mining.com", "publisher_group": "Mining.com",
+         "url": "https://mining.example/gold"},
+    ])
+    monkeypatch.setattr(news, "fetch_iran_market_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news, "fetch_metals_macro_news", lambda *a, **k: foreign.copy())
+
+    factor = factors.news_factor_metals(
+        ["gold", "gold price"], label="اخبار طلا", as_of="2026-11-28T12:00:00Z"
+    )
+
+    assert factor.weight > 0
+    assert factor.metadata["news"]["article_count"] == 4
+    assert set(factor.metadata["news"]["publisher_groups"]) >= {"IRNA", "ISNA", "Kitco News", "Mining.com"}
+
+
+def test_news_event_score_accepts_target_relevant_macro_driver_without_generic_news():
+    news = _load_android_module("_nova_macro_driver_news_analyzer", "news_analyzer.py")
+    frame = pd.DataFrame([
+        {"title": "Federal Reserve holds interest rates as Treasury yields rise",
+         "description": "Dollar strength and real yields reshape safe-haven demand",
+         "published_at": "2026-11-28T10:00:00Z", "source": "Reuters"},
+        {"title": "Celebrity announces a new movie", "description": "Entertainment news",
+         "published_at": "2026-11-28T10:00:00Z", "source": "Reuters"},
+    ])
+
+    result = news.news_event_score(frame, target="gold", as_of="2026-11-28T12:00:00Z")
+
+    assert result["article_count"] == 1
+    assert result["articles"][0]["relevance"] > 0
+    assert result["filtered_out"] == 1
+

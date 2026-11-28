@@ -142,7 +142,17 @@ def test_multi_factor():
     usdt_irt_df = generate_synthetic_data(n=100, seed=4, start_price=60000)
     report = analyze_gold_silver_fund("تست طلا", fund_df, global_df, usd_df, usdt_irt_df)
     assert -1 <= report.final_score <= 1
-    assert len(report.factors) == 5  # تکنیکال + مومنتوم جهانی + دلار + تتر + قدرت نسبی
+    factor_names = {factor.name for factor in report.factors}
+    assert {
+        "تکنیکال خودِ نماد",
+        "ساختار روند و میانگین‌های نمایی",
+        "تأیید حرکت با حجم معاملات",
+        "زمینهٔ نوسان و افت قیمت",
+        "مومنتوم فلز جهانی",
+        "قدرت دلار (DXY)",
+        "افت ارزش ریال (تتر)",
+        "قدرت نسبی صندوق/فلز جهانی",
+    }.issubset(factor_names)
 
     crypto_df = generate_synthetic_data(n=100, seed=5, start_price=60000)
     creport = analyze_crypto("تست کریپتو", crypto_df, use_news=False)

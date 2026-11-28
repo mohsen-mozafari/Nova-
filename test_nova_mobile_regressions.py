@@ -889,6 +889,7 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
         "_nova_combined_research_signal_factors_test", "multi_factor.py"
     ).FactorResult
     report = SimpleNamespace(
+        symbol="BTC",
         factors=[
             FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}),
             FactorResult("اخبار طلا", 0.7, 1.0, "news", {"quality": 1.0}),

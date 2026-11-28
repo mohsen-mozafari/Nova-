@@ -246,7 +246,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         raw_weight = max(0.0, float(meta.get("raw_weight", getattr(factor, "weight", 0.0)) or 0.0))
         effective_weight = max(
             0.0,
-            float(meta.get("effective_weight", getattr(factor, "weight", raw_weight * quality)) or 0.0),
+            float(meta.get("effective_weight", raw_weight * quality) or 0.0),
         )
         score = max(-1.0, min(1.0, float(getattr(factor, "score", 0.0) or 0.0)))
         is_news = any(token in normalized_name for token in ("خبر", "اخبار", "news"))

@@ -155,6 +155,12 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     return {
         "symbol": str(getattr(report, "symbol", "نامشخص")),
         "price": _safe_json(price),
+        "price_quote": _safe_json(metadata.get("price_quote", {})),
+        "price_updated_at": _safe_json((metadata.get("price_quote") or {}).get("updated_at")),
+        "price_provider": str((metadata.get("price_quote") or {}).get("provider", "historical candle")),
+        "price_unit": str((metadata.get("price_quote") or {}).get("unit", "نامشخص")),
+        "price_is_live": bool((metadata.get("price_quote") or {}).get("is_live_quote", False)),
+        "internal_research_signal": _safe_json(metadata.get("internal_research_signal", {})),
         "score": _safe_json(getattr(report, "final_score", None)),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),

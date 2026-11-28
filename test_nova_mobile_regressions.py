@@ -359,3 +359,48 @@ def test_watchlist_gate_failure_has_decision_mode_in_scope(monkeypatch):
         for report, _ in reports
     )
 
+
+
+def test_silver_normalizer_drops_only_the_corrupt_tsetmc_bar(monkeypatch):
+    """One malformed historical OHLC row must not hide the entire silver fund."""
+    data_fetcher = _load_android_module(
+        "_nova_silver_normalizer_data_fetcher_test", "data_fetcher.py"
+    )
+    commodity = _load_android_module(
+        "_nova_silver_normalizer_test", "commodity_provider.py"
+    )
+
+    frame = data_fetcher.generate_synthetic_data(
+        n=120, start_price=500_000, seed=902, drift=0.0003, vol=0.01
+    )
+    bad_date = pd.Timestamp(frame.loc[40, "date"])
+    frame.loc[40, "low"] = min(frame.loc[40, "open"], frame.loc[40, "close"]) + 1.0
+
+    normalized = commodity._normalize(frame)
+
+    assert len(normalized) == 119
+    assert normalized["date"].ne(pd.Timestamp(bad_date, tz="UTC")).all()
+    assert normalized.attrs["rejected_invalid_ohlc_rows"] == 1
+    assert (
+        normalized["high"] >= normalized[["open", "close"]].max(axis=1)
+    ).all()
+    assert (
+        normalized["low"] <= normalized[["open", "close"]].min(axis=1)
+    ).all()
+
+
+def test_silver_normalizer_rejects_only_when_no_valid_ohlcv_rows_remain():
+    commodity = _load_android_module(
+        "_nova_silver_normalizer_all_invalid_test", "commodity_provider.py"
+    )
+    frame = pd.DataFrame({
+        "date": pd.date_range("2026-01-01", periods=3, freq="D"),
+        "open": [10.0, 11.0, 12.0],
+        "high": [9.0, 10.0, 11.0],
+        "low": [11.0, 12.0, 13.0],
+        "close": [10.5, 11.5, 12.5],
+        "volume": [100.0, 100.0, 100.0],
+    })
+
+    with pytest.raises(ValueError, match="no valid OHLCV bars"):
+        commodity._normalize(frame)

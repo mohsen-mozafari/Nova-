@@ -136,6 +136,35 @@ internal class NovaBackgroundWorker(
             }
 
             writeSnapshot(context, "analysis.json", analysisRaw)
+
+            // Run the existing on-device learner at most once per day, and only
+            // against outcomes already resolved in the local journal. Do not
+            // auto-label unresolved trades or fit from synthetic/demo data.
+            val learningPrefs = context.getSharedPreferences("nova_background_learning", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastLearningAttempt = learningPrefs.getLong("last_attempt_at", 0L)
+            var learningStatus = "not_due"
+            if (now - lastLearningAttempt >= TimeUnit.DAYS.toMillis(1)) {
+                // Persist the attempt time before starting so a killed worker does
+                // not spin a heavy learner on every 15-minute retry.
+                learningPrefs.edit().putLong("last_attempt_at", now).apply()
+                learningStatus = "attempted"
+                try {
+                    val learningRaw = PythonBridge.call("learning_json", false, 120)
+                    val learningRoot = JSONObject(learningRaw)
+                    if (learningRoot.optBoolean("ok", false)) {
+                        writeSnapshot(context, "learning.json", learningRaw)
+                        val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
+                        val modelResult = learningResult.optJSONObject("learning") ?: JSONObject()
+                        learningStatus = modelResult.optString("status", "completed")
+                    } else {
+                        learningStatus = "failed"
+                    }
+                } catch (_: Exception) {
+                    learningStatus = "failed"
+                }
+            }
+
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "checking_important_directional_signals")
@@ -143,6 +172,7 @@ internal class NovaBackgroundWorker(
                 .put("market_refreshed_at", System.currentTimeMillis())
                 .put("analysis_generated_at", payload.optString("generated_at"))
                 .put("asset_count", payload.optInt("asset_count", 0))
+                .put("learning_status", learningStatus)
                 .put("recovered_interrupted_cycle", wasInterrupted)
                 .put("attempt", runAttemptCount + 1))
 

@@ -618,7 +618,7 @@ def market_sources_snapshot() -> dict:
     }
 
 def _release_version_key(value: str) -> tuple[int, ...]:
-    match = re.search(r"(\\d+(?:\\.\\d+){1,3})", str(value or ""))
+    match = re.search(r"(\d+(?:\.\d+){1,3})", str(value or ""))
     if not match:
         return ()
     parts = [int(part) for part in match.group(1).split(".")]

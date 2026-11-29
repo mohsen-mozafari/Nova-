@@ -12,6 +12,7 @@ on:
       - "android/app/src/main/python/nova_tse_adapter.py"
       - "android/app/src/main/python/news_analyzer.py"
       - "android/app/src/main/python/mobile_research.py"
+      - "android/app/src/main/python/iran_fx_provider.py"
       - "android/app/src/main/python/nova_services.py"
       - "android/app/src/main/python/multi_factor.py"
       - "android/app/src/main/python/decision_engine.py"

@@ -9,9 +9,6 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -386,11 +383,11 @@ private fun NovaApp() {
             secondary = Color(0xFFB8C0CC),
             onSecondary = Color(0xFF20242B),
             tertiary = Color(0xFFE7C78D),
-            background = Color(0xFF08090B),
+            background = Color(0xFF000000),
             onBackground = Color(0xFFF2F3F5),
-            surface = Color(0xFF121418),
+            surface = Color(0xFF080808),
             onSurface = Color(0xFFF2F3F5),
-            surfaceVariant = Color(0xFF1A1D22),
+            surfaceVariant = Color(0xFF111111),
             onSurfaceVariant = Color(0xFFADB4BE),
             outline = Color(0xFF30343B),
             error = Color(0xFFFF7B83),
@@ -401,26 +398,6 @@ private fun NovaApp() {
             Box(
                 Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             ) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color(0x16212722), Color.Transparent),
-                            center = Offset(size.width * 0.12f, size.height * 0.08f),
-                            radius = size.minDimension * 0.82f
-                        ),
-                        radius = size.minDimension * 0.82f,
-                        center = Offset(size.width * 0.12f, size.height * 0.08f)
-                    )
-                    drawCircle(
-                        Brush.radialGradient(
-                            listOf(Color(0x121C2523), Color.Transparent),
-                            center = Offset(size.width * 0.92f, size.height * 0.58f),
-                            radius = size.minDimension * 0.72f
-                        ),
-                        radius = size.minDimension * 0.72f,
-                        center = Offset(size.width * 0.92f, size.height * 0.58f)
-                    )
-                }
                 Scaffold(
                     containerColor = Color.Transparent,
                 topBar = {
@@ -442,7 +419,7 @@ private fun NovaApp() {
                 }
             ) { inner ->
                 Column(
-                    Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 14.dp).widthIn(max = 760.dp).animateContentSize(),
+                    Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 14.dp).widthIn(max = 760.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -451,8 +428,7 @@ private fun NovaApp() {
                             Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                         }
                     }
-                    Crossfade(targetState = page, label = "nova-page-transition") { activePage ->
-                        when (activePage) {
+                    when (page) {
                         NovaPage.HOME -> HomePage(
                             statusJson, analysisJson, busy, aiConfigured, marketSourcesJson,
                             onOpenBackgroundSettings = { showBackgroundConsent = true },
@@ -560,7 +536,6 @@ private fun NovaApp() {
                             onOpenUrl = ::openExternal
                         )
                         NovaPage.GUIDE -> GuidePage()
-                        }
                     }
                     Spacer(Modifier.height(20.dp))
                     if (showBackgroundConsent) {
@@ -616,110 +591,72 @@ private fun NovaTopBar(
     onDismissMore: () -> Unit,
     onNavigate: (NovaPage) -> Unit
 ) {
-    Column(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF080808),
+        border = BorderStroke(1.dp, Color(0xFF202020)),
+        shadowElevation = 0.dp
     ) {
-        val glassShape = RoundedCornerShape(20.dp)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = glassShape,
-            color = Color(0xF014161A),
-            border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-                Color.White.copy(alpha = 0.28f), Color(0xFF30343B), Color.White.copy(alpha = 0.06f)
-            ))),
-            shadowElevation = 14.dp
-        ) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    Modifier.size(34.dp)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("N", color = MaterialTheme.colorScheme.onPrimary, fontSize = 19.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        "NOVA",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFFF2F3F5),
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        letterSpacing = 2.sp
-                    )
-                    Text(
-                        "15.13.2  ·  ON-DEVICE INTELLIGENCE",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFB8C0CC),
-                        letterSpacing = 0.4.sp
-                    )
-                }
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0x263EDBC5),
-                        border = BorderStroke(1.dp, Color(0x6654E7D2))
-                    ) {
-                        Text(
-                            "LOCAL CORE",
-                            Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            color = Color(0xFF9DF6E5),
-                            style = MaterialTheme.typography.labelSmall,
-                            letterSpacing = 0.4.sp
-                        )
-                    }
-                    Text("پژوهش · فقط‌خواندنی", style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFB5BBC4))
-                }
-            }
-        }
-
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 5.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+                .padding(horizontal = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    if (page in primaryPages) "میزکار" else page.label,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = Color(0xFFF2F3F5),
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                )
-                Text(
-                    when (page) {
-                        NovaPage.HOME -> "دید کلی بازار و وضعیت موتور"
-                        NovaPage.ANALYSIS -> "گزارش شفاف چهار دارایی"
-                        NovaPage.NEWS -> "خبر و رویدادهای اثرگذار"
-                        NovaPage.TOOLS -> "تمام ابزارها در یک مکان"
-                        else -> "NOVA  ·  LOCAL RESEARCH WORKSPACE"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9DA4AE)
-                )
-            }
             Box {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color(0xFF1B1E23),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
-                ) {
-                    TextButton(onClick = onShowMore) {
-                        Text("بخش‌ها  ⌄", color = Color(0xFFD5D9DF))
-                    }
+                IconButton(onClick = onShowMore, modifier = Modifier.size(40.dp)) {
+                    Text("☰", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
                 }
-                DropdownMenu(expanded = showMorePages, onDismissRequest = onDismissMore) {
-                    NovaPage.values().filter { it !in primaryPages }.forEach { target ->
+                DropdownMenu(
+                    expanded = showMorePages,
+                    onDismissRequest = onDismissMore,
+                    modifier = Modifier.background(Color(0xFF101010))
+                        .heightIn(max = 500.dp)
+                ) {
+                    NovaPage.values().forEach { target ->
                         DropdownMenuItem(
-                            text = { Text(target.label) },
+                            text = {
+                                Text(
+                                    target.label,
+                                    color = if (target == page) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
                             onClick = { onNavigate(target); onDismissMore() }
                         )
                     }
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    page.label,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFFF2F3F5),
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+            Text(
+                "NOVA",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                letterSpacing = 1.4.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+            )
+            Surface(
+                modifier = Modifier.size(28.dp),
+                shape = RoundedCornerShape(9.dp),
+                color = Color(0xFF151515),
+                border = BorderStroke(1.dp, Color(0xFF292929))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("N", fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
@@ -734,27 +671,22 @@ private fun NovaBottomBar(
 ) {
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xF014161A),
-            border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-                Color.White.copy(alpha = 0.28f), Color(0xFF30343B), Color.White.copy(alpha = 0.06f)
-            ))),
-            shadowElevation = 14.dp
+            shape = RoundedCornerShape(15.dp),
+            color = Color(0xFF080808),
+            border = BorderStroke(1.dp, Color(0xFF1E1E1E)),
+            shadowElevation = 0.dp
         ) {
             NavigationBar(
+                modifier = Modifier.height(66.dp),
                 containerColor = Color.Transparent,
                 tonalElevation = 0.dp
             ) {
                 primaryPages.forEach { item ->
                     val selected = page == item
-                    val iconScale by animateFloatAsState(
-                        targetValue = if (selected) 17f else 15f,
-                        label = "nova-navigation-icon"
-                    )
                     NavigationBarItem(
                         selected = selected,
                         onClick = { onNavigate(item) },
@@ -767,17 +699,17 @@ private fun NovaBottomBar(
                                     NovaPage.TOOLS -> "▦"
                                     else -> "◈"
                                 },
-                                fontSize = iconScale.sp,
-                                color = if (selected) Color(0xFFB7E4D7) else Color(0xFFADB4BE)
+                                fontSize = 15.sp,
+                                color = if (selected) Color(0xFFB7E4D7) else Color(0xFF8B929C)
                             )
                         },
-                        label = { Text(item.label, fontSize = 11.sp) },
+                        label = { Text(item.label, fontSize = 10.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Color(0xFFB7E4D7),
                             selectedTextColor = Color(0xFFDDF5EC),
-                            indicatorColor = Color(0x263E6B5B),
-                            unselectedIconColor = Color(0xFFADB4BE),
-                            unselectedTextColor = Color(0xFFADB4BE)
+                            indicatorColor = Color(0x1A3E6B5B),
+                            unselectedIconColor = Color(0xFF8B929C),
+                            unselectedTextColor = Color(0xFF8B929C)
                         )
                     )
                 }
@@ -803,7 +735,7 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
     val result = root.optJSONObject("result")
     val quotes = result?.optJSONArray("quotes") ?: JSONArray()
-    val wanted = listOf("عیار", "سیلور", "BTCIRT", "ETHIRT")
+    val wanted = listOf("عیار", "سیلور", "BTCIRT", "ETHIRT", "USD_IRR", "USDT_IRR")
     val selected = wanted.mapNotNull { symbol ->
         (0 until quotes.length()).asSequence()
             .mapNotNull { quotes.optJSONObject(it) }
@@ -819,8 +751,8 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("قیمت چهار دارایی", style = MaterialTheme.typography.titleMedium)
-                    Text("به‌روزرسانی خودکار هر ۱۵ ثانیه · هنگام بازبودن برنامه", style = MaterialTheme.typography.labelSmall,
+                    Text("قیمت چهار دارایی و نرخ ارز مرجع", style = MaterialTheme.typography.titleMedium)
+                    Text("نوبیتکس، TSETMC، دلار آزاد و تتر · بروزرسانی هنگام بازبودن برنامه", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = onRefresh, enabled = !busy) { Text("به‌روزرسانی") }
@@ -840,13 +772,14 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(quote.optString("label", symbol), style = MaterialTheme.typography.bodyMedium)
                             val quoteIsLive = quote.optBoolean("is_live_quote")
+                            val isStale = quote.optBoolean("stale") || (quote.has("is_live_quote") && !quoteIsLive)
                             Text(
-                                (if (localFund) {
-                                    if (quoteIsLive) "آخرین معاملهٔ به‌روز" else "آخرین معاملهٔ قدیمی / بازار بسته"
-                                } else "قیمت لحظه‌ای") +
+                                (if (isStale) "مظنهٔ قدیمی / نیازمند بررسی"
+                                 else if (localFund) "آخرین معاملهٔ تأییدشده"
+                                 else "آخرین نرخ دریافت‌شده") +
                                     if (stamp.isNotBlank()) " · $stamp" else "",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (localFund && !quoteIsLive) MaterialTheme.colorScheme.error
+                                color = if (isStale) MaterialTheme.colorScheme.error
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -945,7 +878,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.13.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.14.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )

@@ -18,8 +18,15 @@ on:
       - "market_quality.py"
       - "ai_router.py"
       - "ai_second_opinion.py"
+      - "evolutionary_learner.py"
+      - "trade_journal.py"
+      - "nova_services.py"
       - "test_ai_provider_chain.py"
   workflow_dispatch:
+
+concurrency:
+  group: nova-android-build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

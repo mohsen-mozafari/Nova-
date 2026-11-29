@@ -224,25 +224,28 @@ def test_probability_training_is_not_enabled_by_default_or_outside_research(monk
     runtime.DECISION_MODE = "paper"
     monkeypatch.setitem(sys.modules, "runtime_config", runtime)
     watchlist = _load_android_module("watchlist_analysis")
-    calls = []
+    calls = {"train": 0, "infer_kwargs": None}
     fake_service = types.ModuleType("model_service")
-    fake_service.train_all_horizons = lambda *args, **kwargs: calls.append("train")
-    fake_service.infer_all_horizons = lambda *args, **kwargs: {
-        "horizon_models": {}, "horizon_errors": {"MEDIUM": "no champion model"}
-    }
+    fake_service.train_all_horizons = lambda *args, **kwargs: calls.__setitem__("train", calls["train"] + 1)
+    def infer_without_training(*args, **kwargs):
+        calls["infer_kwargs"] = kwargs
+        return {"horizon_models": {}, "horizon_errors": {"MEDIUM": "no champion model"}}
+    fake_service.infer_all_horizons = infer_without_training
     monkeypatch.setitem(sys.modules, "model_service", fake_service)
 
     report = SimpleNamespace(symbol="ETH/Nobitex", probability_up=None, metadata={})
     frame = pd.DataFrame({"date": pd.to_datetime(["2026-11-29T12:00:00Z"], utc=True)})
 
-    watchlist._attach_probability(report, frame, 20)
+    as_of = "2026-11-29T12:00:00Z"
+    watchlist._attach_probability(report, frame, 20, as_of=as_of)
 
-    assert calls == []
+    assert calls["train"] == 0
+    assert calls["infer_kwargs"]["as_of"] == as_of
     assert report.metadata["training_mode"] == "champion_inference"
     assert report.metadata["probability_horizon_errors"]["MEDIUM"] == "no champion model"
 
     blocked = SimpleNamespace(symbol="ETH/Nobitex", probability_up=None, metadata={})
     watchlist._attach_probability(blocked, frame, 20, research_fit=True)
 
-    assert calls == []
+    assert calls["train"] == 0
     assert "research_fit_requires" in blocked.metadata["probability_model"]["error"]

@@ -114,7 +114,7 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
     fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
     market_sources_snapshot = mobile_research.market_sources_snapshot
-    fx_provider.latest_iran_fx_quotes = lambda: {
+    monkeypatch.setattr(fx_provider, "latest_iran_fx_quotes", lambda: {
         "generated_at": "2026-11-29T00:00:00+00:00",
         "quotes": {
             "usd": {
@@ -144,7 +144,7 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
             {"id": "iran-fx-usd", "name": "دلار آزاد", "status": "connected"},
             {"id": "iran-fx-usdt", "name": "تتر", "status": "connected"},
         ],
-    }
+    })
 
     def fake_nobitex(src_currency, dst_currency):
         return {

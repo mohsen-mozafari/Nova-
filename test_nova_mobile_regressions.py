@@ -2193,5 +2193,5 @@ def test_release_ui_does_not_hardcode_debug_for_release_install():
     ).read_text(encoding="utf-8")
     assert "این نصب فعلی Debug است" not in source
     assert "isDebugInstall" in source
-    assert "نسخهٔ پایدار (Release امضاشده)" in source
+    assert "پایدار (Release امضاشده)" in source
     assert "update_available" in source

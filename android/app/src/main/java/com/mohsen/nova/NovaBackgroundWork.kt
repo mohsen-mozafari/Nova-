@@ -106,22 +106,18 @@ internal class NovaBackgroundWorker(
                 throw IOException(init.optString("error", "NOVA initialization failed"))
             }
 
-            val quoteRaw = PythonBridge.call("market_sources_json")
-            val quoteRoot = JSONObject(quoteRaw)
-            if (!quoteRoot.optBoolean("ok", false)) {
-                throw IOException(quoteRoot.optString("error", "Market quote refresh failed"))
-            }
-            writeSnapshot(context, "market_sources.json", quoteRaw)
+            val cycleStartedAt = System.currentTimeMillis()
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "analyzing_fresh_market_snapshot")
-                .put("started_at", oldState.optLong("started_at", System.currentTimeMillis()))
-                .put("market_refreshed_at", System.currentTimeMillis())
+                .put("started_at", cycleStartedAt)
                 .put("recovered_interrupted_cycle", wasInterrupted)
                 .put("attempt", runAttemptCount + 1))
 
-            // Do not backfill historical runs. Each worker execution pulls current provider
-            // quotes first, then computes one fresh, paper-only watchlist analysis.
+            // The existing watchlist analysis fetches current provider quotes itself.
+            // Do not make a duplicate market_sources call before it.
+            // Do not backfill historical runs: every worker execution runs one fresh,
+            // paper-only analysis cycle against current provider data.
             val analysisRaw = PythonBridge.call(
                 "analysis_json", false, true, aiConfigured, true, true
             )
@@ -168,8 +164,8 @@ internal class NovaBackgroundWorker(
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "checking_important_directional_signals")
-                .put("started_at", oldState.optLong("started_at", System.currentTimeMillis()))
-                .put("market_refreshed_at", System.currentTimeMillis())
+                .put("started_at", cycleStartedAt)
+                .put("market_refresh_and_analysis_at", System.currentTimeMillis())
                 .put("analysis_generated_at", payload.optString("generated_at"))
                 .put("asset_count", payload.optInt("asset_count", 0))
                 .put("learning_status", learningStatus)

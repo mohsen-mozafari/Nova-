@@ -100,14 +100,9 @@ def main() -> int:
     result = payload.get("result") or {}
     assets = result.get("assets") or []
     diagnostics = result.get("diagnostics") or {}
-    journal_raw = journal_json()
-    try:
-        journal_payload = json.loads(journal_raw)
-        journal_entries = journal_payload.get("entries") or []
-    except Exception:
-        journal_payload = {"ok": False, "error": "journal_json_decode_failed"}
-        journal_entries = []
-
+    # Learning runs its guarded raw-archive backfill before the journal
+    # snapshot is read, so this validation sees both freshly recorded and
+    # safely recovered observations from this same analysis run.
     learning_raw = learning_json(False, 120)
     try:
         learning_payload = json.loads(learning_raw)
@@ -115,6 +110,14 @@ def main() -> int:
     except Exception:
         learning_payload = {"ok": False, "error": "learning_json_decode_failed"}
         learning_result = {}
+
+    journal_raw = journal_json()
+    try:
+        journal_payload = json.loads(journal_raw)
+        journal_entries = journal_payload.get("entries") or []
+    except Exception:
+        journal_payload = {"ok": False, "error": "journal_json_decode_failed"}
+        journal_entries = []
     report = {
         "stage": "complete",
         "initialize": initialized,

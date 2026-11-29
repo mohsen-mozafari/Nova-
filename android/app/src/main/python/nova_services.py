@@ -151,7 +151,30 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
             history_points = []
     probability_model = metadata.get("probability_model", {}) or {}
     fitted_probability = bool(probability_model.get("fitted"))
-    probability_up = getattr(report, "probability_up", None) if fitted_probability else None
+    calibrated_probability = fitted_probability and bool(probability_model.get("calibrated"))
+    raw_decision = metadata.get("final_decision", {}) or {}
+    decision_payload = dict(raw_decision) if isinstance(raw_decision, dict) else {}
+    decision_gate = metadata.get("decision_gate", {}) or {}
+    gate_ready = isinstance(decision_gate, dict) and str(decision_gate.get("status", "")).upper() == "READY"
+    risk_gate = str(decision_payload.get("risk_gate", "")).lower()
+    action_type = str(decision_payload.get("action_type", "")).upper()
+    decision_label = str(decision_payload.get("label", "")).strip()
+    model_health = str(decision_payload.get("model_health", "")).lower()
+    decision_code = "WAIT"
+    if gate_ready and risk_gate == "passed" and model_health == "ok":
+        if action_type == "LONG_ENTRY" and decision_label in {"خرید", "BUY"}:
+            decision_code = "BUY"
+        elif action_type == "LONG_EXIT" and decision_label in {"فروش", "SELL"}:
+            decision_code = "SELL"
+    decision_payload["decision_code"] = decision_code
+    probability_eligible = calibrated_probability and model_health == "ok"
+    probability_up = getattr(report, "probability_up", None) if probability_eligible else None
+    probability_status = (
+        "calibrated" if probability_eligible
+        else "uncalibrated" if fitted_probability and not calibrated_probability
+        else "not_eligible" if fitted_probability
+        else "not_fitted"
+    )
     return {
         "symbol": str(getattr(report, "symbol", "نامشخص")),
         "price": _safe_json(price),
@@ -170,13 +193,14 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),
         "probability_up": _safe_json(probability_up),
-        "probability_status": ("calibrated" if probability_model.get("calibrated") else "uncalibrated") if fitted_probability else "unavailable",
+        "probability_status": probability_status,
+        "decision_code": decision_code,
         "data_quality": _safe_json(getattr(report, "data_quality", None)),
         "regime": str(getattr(report, "regime", "unknown")),
         "as_of": _safe_json(metadata.get("as_of")),
         "as_of_source": str(metadata.get("as_of_source", "historical_candle_fallback")),
-        "decision_gate": _safe_json(metadata.get("decision_gate", {})),
-        "final_decision": _safe_json(metadata.get("final_decision", {})),
+        "decision_gate": _safe_json(decision_gate),
+        "final_decision": _safe_json(decision_payload),
         "probability_model": _safe_json(probability_model),
         "horizon_models": _safe_json(probability_model.get("horizon_models", {})),
         "risk_context": _safe_json(metadata.get("risk_context", {})),

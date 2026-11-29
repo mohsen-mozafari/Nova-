@@ -5,6 +5,7 @@ probability. Only the separately evaluated probability models may be displayed
 as a probability of outcome/profitability.
 """
 import json
+import math
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -285,12 +286,14 @@ def _factor_score(report) -> float:
 def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     ai_result = ai_result or {}
     factor_score = _factor_score(our_report)
-    bot_score = 2.0 * float(getattr(our_report, "probability_up", 0.5) or 0.5) - 1.0
-    if getattr(our_report, "probability_up", None) is None:
-        bot_score = factor_score
-    ai_score = _ai_recommendation_to_score(ai_result.get("recommendation"), ai_result.get("confidence_pct"))
     meta = (getattr(our_report, "metadata", {}) or {}).get("probability_model", {}) or {}
-    bp = getattr(our_report, "probability_up", None)
+    raw_probability = getattr(our_report, "probability_up", None)
+    try:
+        candidate_probability = float(raw_probability)
+        bp = candidate_probability if math.isfinite(candidate_probability) and 0.0 <= candidate_probability <= 1.0 else None
+    except (TypeError, ValueError, OverflowError):
+        bp = None
+    ai_score = _ai_recommendation_to_score(ai_result.get("recommendation"), ai_result.get("confidence_pct"))
     # A probability must correspond to one well-defined target/horizon. The
     # weighted cross-horizon aggregate is a directional consensus score, not a
     # calibrated probability, so it is intentionally NOT used as ``bp``.
@@ -298,6 +301,13 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     outer_meta = getattr(our_report, "metadata", {}) or {}
     effective_mode = str(decision_mode or meta.get("decision_mode") or outer_meta.get("decision_mode") or ("production" if (meta.get("production_mode") or outer_meta.get("production_mode")) else DECISION_MODE)).lower()
     mh_ok, mh_status = _model_health_ok(our_report, decision_mode=effective_mode)
+    if mh_ok and bp is None:
+        mh_ok, mh_status = False, "probability_missing_or_invalid"
+    model_signal_available = bool(mh_ok and bp is not None)
+    if not model_signal_available:
+        # A stale/unfitted factor score must never be reused as a second model vote.
+        bp = None
+    bot_score = (2.0 * bp - 1.0) if model_signal_available else 0.0
     market_ok, market_status = _market_gate(our_report, effective_mode)
     volatility_meta = outer_meta.get("risk_context", {}) or {}
     volatility_status = str(volatility_meta.get("risk_status", "unknown")).lower()
@@ -317,24 +327,39 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     bot_direction = "up" if bot_score >= MIN_CALIBRATED_PROBABILITY_EDGE * 2 else "down" if bot_score <= -MIN_CALIBRATED_PROBABILITY_EDGE * 2 else "flat"
     factor_direction = "up" if factor_score >= 0.20 else "down" if factor_score <= -0.20 else "flat"
     ai_direction = "up" if ai_score > 0 else "down" if ai_score < 0 else "flat"
-    dirs = [bot_direction, factor_direction]
+    factor_rows = list(getattr(our_report, "factors", []) or [])
+    factor_available = any(float(getattr(item, "weight", 0.0) or 0.0) > 0.0 for item in factor_rows)
+    if not factor_rows and getattr(our_report, "final_score", None) is not None:
+        factor_available = True
+    directions = []
+    if model_signal_available:
+        directions.append(bot_direction)
+    if factor_available:
+        directions.append(factor_direction)
     if ai_available:
-        # Agreement is reported as an evidence diagnostic even before AI trust is
-        # calibrated. The AI still receives zero ensemble weight until ai_voting.
-        dirs.append(ai_direction)
-    active_dirs = [d for d in dirs if d != "flat"]
-    has_flat = any(d == "flat" for d in dirs)
-    if len(set(active_dirs)) > 1:
+        # AI remains an independent diagnostic, but has no ensemble weight until
+        # its source-trust history is calibrated on resolved outcomes.
+        directions.append(ai_direction)
+    active_dirs = [value for value in directions if value != "flat"]
+    has_flat = any(value == "flat" for value in directions)
+    if not directions:
+        agreement = "unavailable"
+    elif len(set(active_dirs)) > 1:
         agreement = "disagree"
-    elif has_flat and active_dirs:
+    elif len(directions) < 2 or (has_flat and active_dirs):
         agreement = "partial"
     elif len(active_dirs) >= 2:
         agreement = "agree"
     else:
         agreement = "partial"
 
-    # Directional consensus, explicitly NOT a success probability.
-    weights = [("bot", max(0.0, trust["bot"])), ("factor", 0.25)]
+    # Directional consensus is not a success probability. Do not count one
+    # technical factor twice as both a model vote and a factor source.
+    weights = []
+    if model_signal_available:
+        weights.append(("bot", max(0.0, trust["bot"])))
+    if factor_available:
+        weights.append(("factor", 0.25 if model_signal_available else 1.0))
     if ai_voting:
         weights.append(("ai", max(0.0, trust["ai"])))
     total_w = sum(w for _, w in weights)
@@ -344,13 +369,15 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
 
     ev = _event_gate(our_report)
     event_score, event_unavailable = _event_block_state(ev)
-    p_long = meta.get("probability_long_profitable", meta.get("probability_profitable"))
-    p_exit = meta.get("probability_exit_profitable")
-    p_short = meta.get("probability_short_profitable")
-    e_long = meta.get("expected_long_net_return_pct", meta.get("expected_net_return_pct"))
-    # EXIT is not a short-open trade.  Do not borrow the short-open EV field.
-    e_exit = meta.get("expected_exit_avoided_loss_pct")
-    e_short = meta.get("expected_short_net_return_pct")
+    p_long = meta.get("probability_long_profitable", meta.get("probability_profitable")) if mh_ok else None
+    p_exit = meta.get("probability_exit_profitable") if mh_ok else None
+    p_short = meta.get("probability_short_profitable") if mh_ok else None
+    e_long = meta.get("expected_long_net_return_pct", meta.get("expected_net_return_pct")) if mh_ok else None
+    # EXIT is not a short-open trade. Do not borrow the short-open EV field.
+    # Profit/return outputs stay hidden unless the selected model passes all
+    # development, OOS, calibration, champion and drift-health checks.
+    e_exit = meta.get("expected_exit_avoided_loss_pct") if mh_ok else None
+    e_short = meta.get("expected_short_net_return_pct") if mh_ok else None
     chosen_p = p_long if direction == "up" else p_exit if direction == "down" else None
     chosen_ev = e_long if direction == "up" else e_exit if direction == "down" else None
     profit_ok, profit_status = _profit_health_ok(meta, direction)

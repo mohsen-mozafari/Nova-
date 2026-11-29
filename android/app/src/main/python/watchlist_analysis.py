@@ -1,5 +1,5 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
-import argparse,hashlib,os
+import argparse,hashlib,os,math
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
@@ -69,10 +69,30 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
             report.metadata["selected_horizon"] = selected_code
         if not canonical:
             canonical={"probability_up":0.5,"probability_down":0.5,"fitted":False,"calibrated":False,"production_eligible":False,"degraded":True,"trained_in_live_path":False}
-        report.probability_up=canonical.get("probability_up")
+        raw_probability = canonical.get("probability_up")
+        try:
+            candidate_probability = float(raw_probability)
+            valid_probability = (
+                bool(canonical.get("fitted"))
+                and bool(canonical.get("calibrated"))
+                and math.isfinite(candidate_probability)
+                and 0.0 <= candidate_probability <= 1.0
+            )
+        except (TypeError, ValueError, OverflowError):
+            candidate_probability = None
+            valid_probability = False
+        # Only a fitted, calibrated, finite single-horizon model may influence
+        # the final arbiter. Directional research remains available separately.
+        report.probability_up = candidate_probability if valid_probability else None
+        canonical["probability_status"] = (
+            "calibrated" if valid_probability
+            else "uncalibrated" if canonical.get("fitted")
+            else "not_fitted"
+        )
         report.metadata["probability_model"]=canonical
     except Exception as exc:
-        report.metadata["probability_model"]={"fitted":False,"error":str(exc),"trained_in_live_path":False}
+        report.probability_up = None
+        report.metadata["probability_model"]={"fitted":False,"calibrated":False,"probability_status":"unavailable","error":str(exc),"trained_in_live_path":False}
 
 def _crypto_analysis_series(usdt_history, irt_history):
     """Return (analysis_series, local_quote_series, quote_code)."""

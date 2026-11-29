@@ -41,9 +41,10 @@ permissions:
   actions: read
 
 jobs:
-  bootstrap-and-build:
-    name: Extract source, test and build APK
+  quality-gates:
+    name: Extract source, compile and test NOVA
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -241,6 +242,30 @@ jobs:
               assert backtest_result.get("data_mode") == "SYNTHETIC_DEMO", json.dumps(backtest_result, ensure_ascii=False)
           print("Android bridge smoke test passed (APK-bundled modules, synthetic data only).")
           PY
+      - name: Run APK-equivalent live four-asset analysis
+        env:
+          PYTHONPATH: android/app/src/main/python
+          TRADINGBOT_DECISION_MODE: paper
+          TRADINGBOT_ALLOW_LIVE_TRAINING: "0"
+          TRADINGBOT_ALLOW_EXTERNAL_AI: "0"
+        run: python scripts/live_android_market_smoke.py
+
+  build-release-apk:
+    name: Build, verify and upload signed Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Require permanent Release signing secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_BASE64 Actions secret."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_PASSWORD Actions secret."; exit 1; }
 
       - name: Set up Java 17
         uses: actions/setup-java@v5
@@ -318,16 +343,13 @@ jobs:
             echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
           echo "Permanent NOVA signing key restored and verified against the expected SHA-256."
-
       - name: Verify Gradle version
         run: |
           gradle --version | tee "$RUNNER_TEMP/gradle-version.txt"
           grep -F "Gradle 8.13" "$RUNNER_TEMP/gradle-version.txt"
-
       - name: Build signed Release APK
         working-directory: android
         run: gradle --no-daemon --stacktrace :app:assembleRelease
-
       - name: Verify Release APK package, version and signature
         working-directory: android
         shell: bash
@@ -349,7 +371,6 @@ jobs:
           test -n "$APK_CERT"
           test "$KEYSTORE_CERT" = "$APK_CERT" || { echo "::error::APK certificate does not match the permanent NOVA keystore."; exit 1; }
           echo "Release APK signature matches the permanent keystore."
-
       - name: Upload signed Release APK
         uses: actions/upload-artifact@v4
         with:

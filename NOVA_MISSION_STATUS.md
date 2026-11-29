@@ -46,3 +46,12 @@ Workflow #224 completed successfully: 494 regression tests passed (2 warnings), 
 - Earlier verified-but-pre-fix APK: workflow #217 artifact ID 15317772868; extracted locally as NOVA-Android.apk, SHA-256 f0a03de9a69678571b722005495f0e5b573197709789fbca022dec0ef30580da. It predates the engine hardening commit and is not the latest corrected APK.
 - Live #224 outcomes: all four assets produced explicit WAIT. Reasons: all four lacked a fitted, calibrated Champion probability model (risk_gate=blocked:model:not_fitted). Gold and silver chart evidence coverage was 0.60, with news/web absent or below quality threshold; BTC/ETH coverage was 0.85 with small chart/news directional scores and no asset-specific web score. Data/source validation passed for all four. Gold/silver used verified TSETMC trade quotes; BTC/ETH used live Nobitex quotes; the USD/USDT FX pair was fresh in IRR-to-Toman units and USDT was cross-checked by Bitpin at 0.238% divergence. This run does not establish a BUY or SELL signal; it establishes that WAIT is the only model-valid action with the currently absent Champion models.
 - Next: improve remaining Persian diagnostics; design an explicit research-only four-asset model training/validation workflow that persists only Champions passing OOS/calibration gates; inspect how its outputs can be delivered safely into Android model registry; continue signed APK validation cycles.
+
+
+## Additional research-path correction (prepared after cycle #224)
+
+- The research-fit branch of Android `_attach_probability` previously called `fit_all_horizons` directly. That calculated candidate models but bypassed `model_service.train_all_horizons`, so candidate files were not registered or promoted and could never be reused by normal inference.
+- The branch is being changed to require explicit `DECISION_MODE=research`, reject point-in-time historical replay, call `train_all_horizons` (candidate registry + OOS gates + promotion), then re-read only promoted Champions through the read-only inference function.
+- Normal asset refresh now defaults to champion inference and passes its `as_of` timestamp through to registry PIT selection.
+- Test coverage exercises persisted/promotion metadata and proves training is not invoked by default or outside research mode.
+- This change is not yet counted as a successful workflow/Build cycle.

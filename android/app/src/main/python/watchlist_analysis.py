@@ -3,7 +3,6 @@ import argparse,hashlib,os,math
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
-from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
 from horizon import infer_timeframe_minutes
@@ -40,8 +39,8 @@ def _fetch_crypto_history(asset, days_back=180):
         }
 
 
-def _attach_probability(report, price_df, horizon_days, extra_features=None, cost_bps=None, *, research_fit=True, as_of=None):
-    """Attach model metadata. Research mode may fit; normal analysis is read-only champion inference."""
+def _attach_probability(report, price_df, horizon_days, extra_features=None, cost_bps=None, *, research_fit=False, as_of=None):
+    """Use read-only PIT-safe Champions by default; explicit research mode may train/persist candidates."""
     try:
         if getattr(report,"metadata",None) is None: report.metadata={}
         if as_of is not None:
@@ -52,18 +51,66 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
             ts = pd.NaT
         if pd.notna(ts):
             report.metadata["as_of"] = ts.isoformat()
-        from runtime_config import DECISION_MODE, ALLOW_LIVE_TRAINING
+        from runtime_config import DECISION_MODE
         from model_service import train_all_horizons, infer_all_horizons
+        training_diagnostics = {}
         if research_fit:
-            all_meta=fit_all_horizons(price_df,extra_features=extra_features,cost_bps=cost_bps)
-            report.metadata["training_mode"]="research"; report.metadata["probability_models_by_horizon"]=all_meta.get("horizon_models",{})
+            # Training is an explicit research action, never an implicit part of
+            # a normal asset refresh or a historical point-in-time replay.
+            if str(DECISION_MODE).lower() != "research":
+                raise RuntimeError("research_fit_requires_TRADINGBOT_DECISION_MODE_research")
+            if as_of is not None:
+                raise RuntimeError("research_fit_forbidden_for_historical_as_of_replay")
+            try:
+                training_run = train_all_horizons(
+                    report.symbol, price_df, extra_features=extra_features,
+                    cost_bps=cost_bps, promote=True, dataset_label="explicit_asset_research",
+                )
+                for code, item in (training_run.get("results") or {}).items():
+                    model_meta = item.get("model") or {}
+                    promotion = item.get("promotion") or {}
+                    training_diagnostics[str(code)] = {
+                        "promoted": bool(promotion.get("promoted")),
+                        "candidate_version": str(promotion.get("candidate_version") or model_meta.get("model_version") or ""),
+                        "oos_samples": int(model_meta.get("oos_samples", 0) or 0),
+                        "selection_auc": model_meta.get("selection_auc"),
+                        "selection_brier_skill_score": model_meta.get("selection_brier_skill_score"),
+                        "reasons": list(promotion.get("reasons") or []),
+                    }
+            except Exception as exc:
+                training_diagnostics["all"] = {
+                    "promoted": False,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                    "reasons": ["training_run_failed"],
+                }
+            report.metadata["horizon_training"] = training_diagnostics
+            report.metadata["training_mode"] = "research_candidate_training_then_champion_inference"
+            # Re-read only models actually promoted into the persistent registry.
+            # Candidate predictions are never used directly for live decisions.
+            try:
+                all_meta = infer_all_horizons(
+                    report.symbol, price_df, extra_features=extra_features,
+                    allow_degraded=True, selected_horizon_days=horizon_days, as_of=None,
+                )
+            except Exception as exc:
+                all_meta = {"horizon_models": {}, "horizon_errors": {"all": str(exc)}}
         else:
             try:
-                all_meta=infer_all_horizons(report.symbol,price_df,extra_features=extra_features,allow_degraded=True,selected_horizon_days=horizon_days)
+                all_meta = infer_all_horizons(
+                    report.symbol, price_df, extra_features=extra_features,
+                    allow_degraded=True, selected_horizon_days=horizon_days, as_of=as_of,
+                )
             except Exception as exc:
-                all_meta={"horizon_models":{},"horizon_errors":{"all":str(exc)}}
-            report.metadata["training_mode"]="champion_inference"; report.metadata["probability_models_by_horizon"]=all_meta.get("horizon_models",{})
-        report.metadata["probability_horizon_errors"] = all_meta.get("horizon_errors", {}) or {}
+                all_meta = {"horizon_models": {}, "horizon_errors": {"all": str(exc)}}
+            report.metadata["training_mode"] = "champion_inference"
+        report.metadata["decision_mode"] = str(DECISION_MODE).lower()
+        report.metadata["probability_models_by_horizon"] = all_meta.get("horizon_models", {})
+        merged_errors = dict(all_meta.get("horizon_errors") or {})
+        for code, diagnostic in training_diagnostics.items():
+            if not diagnostic.get("promoted"):
+                reasons = diagnostic.get("reasons") or [diagnostic.get("error") or "candidate_not_promoted"]
+                merged_errors[f"TRAINING_{code}"] = "candidate_not_promoted: " + ", ".join(map(str, reasons))
+        report.metadata["probability_horizon_errors"] = merged_errors
         selected_code = all_meta.get("selected_horizon")
         canonical=(all_meta.get("horizon_models") or {}).get(selected_code) or (all_meta.get("selected_horizon_model") or {}) or (all_meta.get("horizon_models") or {}).get("MEDIUM") or next(iter((all_meta.get("horizon_models") or {}).values()),{})
         if selected_code:

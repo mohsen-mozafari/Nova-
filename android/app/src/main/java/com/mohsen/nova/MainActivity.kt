@@ -1967,6 +1967,36 @@ private fun HorizonModelsPanel(model: JSONObject) {
             }
         }
     }
+    val training = model.optJSONObject("horizon_training") ?: JSONObject()
+    if (training.length() > 0) {
+        Text("نتیجهٔ آموزش پژوهشی", style = MaterialTheme.typography.titleSmall)
+        val iterator = training.keys()
+        while (iterator.hasNext()) {
+            val code = iterator.next()
+            val item = training.optJSONObject(code) ?: continue
+            val title = when (code.uppercase()) {
+                "SHORT" -> "کوتاه‌مدت"
+                "MEDIUM" -> "میان‌مدت"
+                "LONG" -> "بلندمدت"
+                else -> code
+            }
+            val reasons = item.optJSONArray("reasons") ?: JSONArray()
+            val reasonText = (0 until reasons.length()).joinToString("، ") {
+                humanizeModelError(reasons.optString(it))
+            }
+            Text(
+                "$title: " + if (item.optBoolean("promoted")) "نامزد پس از کنترل‌ها به Champion تبدیل شد."
+                    else "نامزد Champion نشد؛ " + reasonText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            "آموزش و ارتقای مدل فقط در اجرای صریح حالت Research انجام می‌شود؛ تازه‌سازی عادی بازار فقط مدل‌های ثبت‌شده را می‌خواند.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
     if (errors.length() > 0) ModelAvailabilityPanel(errors)
 }
 
@@ -1979,6 +2009,16 @@ private fun humanizeModelError(raw: String): String {
             "مدل هنوز با دادهٔ مستقل کالیبره نشده و خروجی آن احتمال قابل اتکا محسوب نمی‌شود."
         "no champion model" in value || "no champion" in value ->
             "برای این افق مدل منتخبِ آموزش‌دیده و آمادهٔ اجرا ثبت نشده است؛ بنابراین احتمال مدل ارائه نمی‌شود."
+        "insufficient_oos_samples" in value ->
+            "تعداد نمونه‌های مستقل این نامزد به حداقل لازم برای ثبت مدل منتخب نرسیده است."
+        "uncalibrated" in value ->
+            "مدل نامزد آموزش دیده، اما کالیبراسیون مستقل لازم را نگذرانده است."
+        "weak_selection_auc" in value ->
+            "قدرت تفکیک نامزد در ارزیابی توسعه‌ای کافی نبوده است."
+        "no_selection_brier_skill" in value ->
+            "نامزد در معیار خطای احتمالاتی از خط مبنا بهتر نبوده است."
+        "missing_artifacts" in value || "artifact_missing" in value ->
+            "فایل‌های واقعی مدل برای ثبت امن در Registry موجود نیستند."
         "insufficient_oos" in value || "insufficient" in value || "oos" in value ->
             "تعداد نمونه‌های خارج از آموزش برای ارزیابی معتبر مدل کافی نیست."
         "champion scoring failed" in value || "scoring failed" in value ->

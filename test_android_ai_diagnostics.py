@@ -155,3 +155,94 @@ def test_firecrawl_evidence_reaches_internal_direction_and_ai_packet(monkeypatch
     assert packet["news"][0]["research_type"] == "web_search"
     assert packet["news"][0]["url"] == "https://example.org/bitcoin-etf"
     assert "bot_score" not in packet
+
+
+
+def test_probability_research_path_persists_candidates_and_rereads_champions(monkeypatch):
+    import pandas as pd
+    from types import SimpleNamespace
+
+    runtime = _load_android_module("runtime_config")
+    runtime.DECISION_MODE = "research"
+    monkeypatch.setitem(sys.modules, "runtime_config", runtime)
+    watchlist = _load_android_module("watchlist_analysis")
+    calls = {}
+
+    fake_service = types.ModuleType("model_service")
+
+    def train(symbol, frame, **kwargs):
+        calls["train"] = (symbol, kwargs)
+        return {
+            "results": {
+                "MEDIUM": {
+                    "model": {"fitted": True, "calibrated": True, "oos_samples": 140,
+                              "selection_auc": 0.61, "selection_brier_skill_score": 0.04},
+                    "promotion": {"promoted": True, "candidate_version": "candidate-123", "reasons": []},
+                }
+            }
+        }
+
+    def infer(symbol, frame, **kwargs):
+        calls["infer"] = (symbol, kwargs)
+        return {
+            "horizon_models": {
+                "MEDIUM": {"fitted": True, "calibrated": True, "probability_up": 0.71,
+                           "oos_samples": 140, "selection_auc": 0.61,
+                           "selection_brier_skill_score": 0.04, "model_version": "candidate-123"}
+            },
+            "horizon_errors": {},
+            "selected_horizon": "MEDIUM",
+        }
+
+    fake_service.train_all_horizons = train
+    fake_service.infer_all_horizons = infer
+    monkeypatch.setitem(sys.modules, "model_service", fake_service)
+
+    report = SimpleNamespace(symbol="BTC/Nobitex", probability_up=None, metadata={})
+    frame = pd.DataFrame({
+        "date": pd.to_datetime(["2026-11-28T12:00:00Z", "2026-11-29T12:00:00Z"], utc=True),
+        "close": [100.0, 102.0],
+    })
+
+    watchlist._attach_probability(report, frame, 20, research_fit=True)
+
+    assert calls["train"][0] == "BTC/Nobitex"
+    assert calls["train"][1]["promote"] is True
+    assert calls["infer"][0] == "BTC/Nobitex"
+    assert calls["infer"][1]["as_of"] is None
+    assert report.probability_up == 0.71
+    assert report.metadata["training_mode"] == "research_candidate_training_then_champion_inference"
+    assert report.metadata["horizon_training"]["MEDIUM"]["promoted"] is True
+    assert report.metadata["horizon_training"]["MEDIUM"]["candidate_version"] == "candidate-123"
+
+
+def test_probability_training_is_not_enabled_by_default_or_outside_research(monkeypatch):
+    import pandas as pd
+    from types import SimpleNamespace
+
+    runtime = _load_android_module("runtime_config")
+    runtime.DECISION_MODE = "paper"
+    monkeypatch.setitem(sys.modules, "runtime_config", runtime)
+    watchlist = _load_android_module("watchlist_analysis")
+    calls = []
+    fake_service = types.ModuleType("model_service")
+    fake_service.train_all_horizons = lambda *args, **kwargs: calls.append("train")
+    fake_service.infer_all_horizons = lambda *args, **kwargs: {
+        "horizon_models": {}, "horizon_errors": {"MEDIUM": "no champion model"}
+    }
+    monkeypatch.setitem(sys.modules, "model_service", fake_service)
+
+    report = SimpleNamespace(symbol="ETH/Nobitex", probability_up=None, metadata={})
+    frame = pd.DataFrame({"date": pd.to_datetime(["2026-11-29T12:00:00Z"], utc=True)})
+
+    watchlist._attach_probability(report, frame, 20)
+
+    assert calls == []
+    assert report.metadata["training_mode"] == "champion_inference"
+    assert report.metadata["probability_horizon_errors"]["MEDIUM"] == "no champion model"
+
+    blocked = SimpleNamespace(symbol="ETH/Nobitex", probability_up=None, metadata={})
+    watchlist._attach_probability(blocked, frame, 20, research_fit=True)
+
+    assert calls == []
+    assert "research_fit_requires" in blocked.metadata["probability_model"]["error"]

@@ -28,7 +28,7 @@ for name in (
 state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
 os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 
-from android_bridge import initialize, analysis_json, market_sources_json  # noqa: E402
+from android_bridge import initialize, analysis_json, market_sources_json, journal_json  # noqa: E402
 
 
 def main() -> int:
@@ -100,6 +100,13 @@ def main() -> int:
     result = payload.get("result") or {}
     assets = result.get("assets") or []
     diagnostics = result.get("diagnostics") or {}
+    journal_raw = journal_json()
+    try:
+        journal_payload = json.loads(journal_raw)
+        journal_entries = journal_payload.get("entries") or []
+    except Exception:
+        journal_payload = {"ok": False, "error": "journal_json_decode_failed"}
+        journal_entries = []
     report = {
         "stage": "complete",
         "initialize": initialized,
@@ -139,6 +146,12 @@ def main() -> int:
             for item in assets
         ],
         "diagnostics": diagnostics,
+        "learning_journal": {
+            "ok": journal_payload.get("ok", False),
+            "entries": len(journal_entries),
+            "symbols": sorted({str(row.get("symbol")) for row in journal_entries if isinstance(row, dict)}),
+            "research_observations": sum(1 for row in journal_entries if isinstance(row, dict) and row.get("prediction_kind") == "research_observation"),
+        },
         "note": result.get("note"),
     }
     required_fx = {item.get("symbol"): item for item in fx_quotes if isinstance(item, dict)}
@@ -182,6 +195,40 @@ def main() -> int:
         "sell_count": sum(1 for item in decision_matrix if item["decision_code"] == "SELL"),
         "note": "WAIT is evaluated per asset from the recorded risk gate; this smoke test reports reasons without forcing a trade signal.",
     }, ensure_ascii=False, indent=2, default=str))
+
+    def journal_eligible(item):
+        signal = item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        quality = float(item.get("data_quality") or 0.0)
+        source = item.get("source_quality_summary") if isinstance(item.get("source_quality_summary"), dict) else {}
+        limitations = set(str(value) for value in (signal.get("limitations") or []))
+        factors = item.get("factors") if isinstance(item.get("factors"), list) else []
+        active = []
+        for factor in factors:
+            try:
+                if float(factor.get("weight") or 0.0) > 0 and float(factor.get("quality", 0.75) or 0.0) >= 0.45:
+                    active.append(factor)
+            except (TypeError, ValueError):
+                continue
+        return bool(
+            signal and signal.get("chart_score") is not None
+            and quality >= 0.70
+            and float(source.get("mean_source_quality") or 0.0) >= 0.50
+            and len(active) >= 3
+            and "quote_timestamp_unverified" not in limitations
+            and "market_price_older_than_24_hours" not in limitations
+        )
+
+    eligible_symbols = {str(item.get("symbol")) for item in assets if journal_eligible(item)}
+    recorded_symbols = {str(row.get("symbol")) for row in journal_entries if isinstance(row, dict)}
+    journal_missing = sorted(eligible_symbols - recorded_symbols)
+    print(json.dumps({
+        "stage": "learning_journal_validation",
+        "ok": journal_payload.get("ok") is True and not journal_missing,
+        "eligible_asset_count": len(eligible_symbols),
+        "recorded_observation_count": len(journal_entries),
+        "missing_eligible_symbols": journal_missing,
+        "note": "Eligible per-asset observations must be journaled even when the report-wide trade gate blocks BUY/SELL.",
+    }, ensure_ascii=False))
 
     signals_present = len(assets) == 4 and all(
         isinstance(item.get("internal_research_signal"), dict)
@@ -266,6 +313,7 @@ def main() -> int:
         and not quality_diagnostics_missing
         and not fund_cutoff_errors
         and fx_quotes_ok
+        and not journal_missing
     ) else 2
 
 

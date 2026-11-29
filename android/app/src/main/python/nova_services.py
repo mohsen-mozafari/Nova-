@@ -587,8 +587,10 @@ def run_backtest_job(
 
 
 def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -> dict[str, Any]:
-    """Explicitly run journal outcome resolution (optional) and the existing learner."""
+    """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
+
+    archive_backfill = trade_journal.backfill_from_analysis_history()
     updated = None
     if update_outcomes:
         from watchlist_analysis import _current_price_for_journal, _history_for_journal
@@ -596,6 +598,9 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
             lambda symbol: _current_price_for_journal(symbol, False),
             history_fetcher_fn=lambda symbol: _history_for_journal(symbol, False),
         )
+    entries = trade_journal._load_journal()
+    resolved = [row for row in entries if row.get("outcome_return_pct") is not None]
+    unresolved = [row for row in entries if row.get("outcome_return_pct") is None]
     learning = trade_journal.learn_from_journal(min_samples=int(min_samples))
     try:
         source_trust = trade_journal.learn_source_trust()
@@ -604,6 +609,17 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "outcomes_updated": updated,
+        "archive_backfill": _safe_json(archive_backfill),
+        "journal_stats": {
+            "total_observations": len(entries),
+            "resolved_observations": len(resolved),
+            "unresolved_observations": len(unresolved),
+            "minimum_resolved_per_context": int(min_samples),
+            "eligible_for_outcome_learning": sum(
+                1 for row in resolved
+                if isinstance(row.get("factors"), dict) and len(row.get("factors") or {}) >= 3
+            ),
+        },
         "learning": _safe_json(learning),
         "source_trust": _safe_json(source_trust),
     }

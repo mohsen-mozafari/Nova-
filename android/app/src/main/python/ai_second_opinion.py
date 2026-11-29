@@ -13,6 +13,7 @@ _FORBIDDEN_EVIDENCE_KEYS = {
     "probability", "probability_up", "probability_down", "probability_profitable",
     "success_probability", "expected_return", "expected_net_return", "bot_score",
     "final_score", "recommendation", "trade_quality", "risk_gate", "model_confidence",
+    "final_decision", "final_decision_payload", "decision_code", "action_type",
     "ensemble_probability", "ensemble_directional_score", "source_trust_bot",
     "source_trust_ai", "model_version", "champion_version", "drift", "oos_accuracy",
     "oos_brier", "edge_vs_baseline", "calibrated", "fitted", "model_health", "score",

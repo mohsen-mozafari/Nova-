@@ -1990,7 +1990,8 @@ private fun AISecondOpinionCard(ai: JSONObject) {
 
 private fun safeAiDiagnostic(raw: String): String {
     val value = raw.lowercase()
-    if ("not json compliant" in value || "out of range float" in value || "nan" in value || "infinity" in value) {
+    if ("not json compliant" in value || "out of range float" in value ||
+        Regex("\\bnan\\b").containsMatchIn(value) || "infinity" in value) {
         return "در شواهد ورودی یک مقدار عددی نامعتبر وجود داشت؛ این مقدار به‌عنوان دادهٔ خالی در نظر گرفته می‌شود. تحلیل را دوباره به‌روزرسانی کن."
     }
     return raw.replace(Regex("(?i)AIza[0-9A-Za-z_-]{20,}"), "[کلید مخفی]")

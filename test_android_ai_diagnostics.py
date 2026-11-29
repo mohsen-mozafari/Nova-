@@ -102,7 +102,7 @@ def test_ai_prompt_sanitizes_nan_and_infinity_from_market_evidence(monkeypatch):
     }
 
     system, user = ai_router._build_prompt("BTC/Nobitex", evidence)
-    payload_text = user.split("Raw evidence JSON:\\n", 1)[1]
+    payload_text = user.split("Raw evidence JSON:\n", 1)[1]
     payload = json.loads(payload_text)
 
     assert payload["market_snapshot"]["rsi"] is None

@@ -1856,6 +1856,7 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
         }
     }
 }
+@Composable
 private fun HorizonModelsPanel(model: JSONObject) {
     val horizons = model.optJSONObject("horizon_models") ?: JSONObject()
     val errors = model.optJSONObject("horizon_errors") ?: JSONObject()

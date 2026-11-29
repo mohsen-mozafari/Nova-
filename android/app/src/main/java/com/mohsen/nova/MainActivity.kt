@@ -4,6 +4,11 @@ import android.os.Bundle
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
@@ -39,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chaquo.python.Python
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -74,28 +81,80 @@ private object PythonBridge {
     fun call(name: String, vararg args: Any): String = module().callAttr(name, *args).toString()
 }
 
+private object NovaLocalStorage {
+    private const val PREFS = "nova_local_ui_state"
+    fun preferences(context: android.content.Context) =
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+    fun string(context: android.content.Context, key: String, fallback: String) =
+        preferences(context).getString(key, fallback) ?: fallback
+    fun bool(context: android.content.Context, key: String, fallback: Boolean) =
+        preferences(context).getBoolean(key, fallback)
+    private fun snapshotFile(context: android.content.Context, name: String): java.io.File {
+        val directory = java.io.File(context.filesDir, "nova_state/ui_cache")
+        if (!directory.exists()) directory.mkdirs()
+        return java.io.File(directory, name)
+    }
+    fun readSnapshot(context: android.content.Context, name: String): String = try {
+        val file = snapshotFile(context, name)
+        if (file.isFile && file.length() <= 8L * 1024L * 1024L) file.readText(Charsets.UTF_8) else ""
+    } catch (_: Exception) { "" }
+    fun writeSnapshot(context: android.content.Context, name: String, value: String) {
+        if (value.isBlank() || value.length > 8 * 1024 * 1024) return
+        try {
+            val file = snapshotFile(context, name)
+            val temporary = java.io.File(file.parentFile, file.name + ".tmp")
+            temporary.writeText(value, Charsets.UTF_8)
+            if (!temporary.renameTo(file)) {
+                file.writeText(value, Charsets.UTF_8)
+                temporary.delete()
+            }
+        } catch (_: Exception) { }
+    }
+}
+
 @Composable
 private fun NovaApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var page by remember { mutableStateOf(NovaPage.HOME) }
+    val lifecycleOwner = context as? ComponentActivity
+    var isForeground by remember {
+        mutableStateOf(lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isForeground = true
+                Lifecycle.Event.ON_STOP -> isForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner?.lifecycle?.addObserver(observer)
+        onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
+    }
+    val uiPrefs = remember(context) { NovaLocalStorage.preferences(context) }
+    var page by remember {
+        mutableStateOf(runCatching {
+            NovaPage.valueOf(NovaLocalStorage.string(context, "page", "HOME"))
+        }.getOrDefault(NovaPage.HOME))
+    }
     var showMorePages by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var coreReady by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var statusJson by remember { mutableStateOf("{}") }
+    var statusJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "status.json").ifBlank { "{}" }) }
     var strategies by remember { mutableStateOf(listOf("trend_follow_rsi")) }
-    var analysisJson by remember { mutableStateOf("") }
-    var backtestJson by remember { mutableStateOf("") }
-    var paperJson by remember { mutableStateOf("") }
-    var journalJson by remember { mutableStateOf("") }
-    var learningJson by remember { mutableStateOf("") }
-    var modelsJson by remember { mutableStateOf("") }
-    var healthJson by remember { mutableStateOf("") }
-    var providerStatusJson by remember { mutableStateOf("") }
-    var newsJson by remember { mutableStateOf("") }
-    var marketSourcesJson by remember { mutableStateOf("") }
-    var webJson by remember { mutableStateOf("") }
-    var updateJson by remember { mutableStateOf("") }
+    var analysisJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "analysis.json")) }
+    var backtestJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "backtest.json")) }
+    var paperJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "paper.json")) }
+    var journalJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "journal.json")) }
+    var learningJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "learning.json")) }
+    var modelsJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "models.json")) }
+    var healthJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "health.json")) }
+    var providerStatusJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "providers.json")) }
+    var newsJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "news.json")) }
+    var marketSourcesJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "market_sources.json")) }
+    var webJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "web.json")) }
+    var updateJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "updates.json")) }
 
     var geminiKey by remember { mutableStateOf(SecretVault.get(context, "gemini") ?: "") }
     var xaiKey by remember { mutableStateOf(SecretVault.get(context, "xai") ?: "") }
@@ -108,30 +167,30 @@ private fun NovaApp() {
     var showCloudflareToken by remember { mutableStateOf(false) }
     var showOpenRouterKey by remember { mutableStateOf(false) }
     var showFirecrawlKey by remember { mutableStateOf(false) }
-    var newsAsset by remember { mutableStateOf("all") }
-    var webQuery by remember { mutableStateOf("تحلیل بازار طلا نقره بیت کوین اتریوم") }
+    var newsAsset by remember { mutableStateOf(NovaLocalStorage.string(context, "news_asset", "all")) }
+    var webQuery by remember { mutableStateOf(NovaLocalStorage.string(context, "web_query", "تحلیل بازار طلا نقره بیت کوین اتریوم")) }
 
-    var synthetic by remember { mutableStateOf(false) }
-    var useNews by remember { mutableStateOf(true) }
-    var useAi by remember { mutableStateOf(false) }
-    var useOrderbook by remember { mutableStateOf(true) }
-    var record by remember { mutableStateOf(true) }
+    var synthetic by remember { mutableStateOf(NovaLocalStorage.bool(context, "synthetic", false)) }
+    var useNews by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_news", true)) }
+    var useAi by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_ai", false)) }
+    var useOrderbook by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_orderbook", true)) }
+    var record by remember { mutableStateOf(NovaLocalStorage.bool(context, "record", true)) }
 
-    var btSymbol by remember { mutableStateOf("BTC/USDT") }
-    var btStrategy by remember { mutableStateOf("trend_follow_rsi") }
-    var btBalance by remember { mutableStateOf("10000") }
-    var btRisk by remember { mutableStateOf("1.0") }
-    var btSynthetic by remember { mutableStateOf(false) }
+    var btSymbol by remember { mutableStateOf(NovaLocalStorage.string(context, "bt_symbol", "BTC/USDT")) }
+    var btStrategy by remember { mutableStateOf(NovaLocalStorage.string(context, "bt_strategy", "trend_follow_rsi")) }
+    var btBalance by remember { mutableStateOf(NovaLocalStorage.string(context, "bt_balance", "10000")) }
+    var btRisk by remember { mutableStateOf(NovaLocalStorage.string(context, "bt_risk", "1.0")) }
+    var btSynthetic by remember { mutableStateOf(NovaLocalStorage.bool(context, "bt_synthetic", false)) }
 
-    var manualId by remember { mutableStateOf("") }
-    var manualType by remember { mutableStateOf("price") }
-    var manualValue by remember { mutableStateOf("") }
-    var manualFeedback by remember { mutableStateOf("") }
-    var updateOutcomes by remember { mutableStateOf(false) }
-    var minSamples by remember { mutableStateOf("120") }
+    var manualId by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_id", "")) }
+    var manualType by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_type", "price")) }
+    var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
+    var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
+    var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", false)) }
+    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "120")) }
 
-    var includeGeminiHealth by remember { mutableStateOf(false) }
-    var healthTimeout by remember { mutableStateOf("5") }
+    var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
+    var healthTimeout by remember { mutableStateOf(NovaLocalStorage.string(context, "health_timeout", "5")) }
 
     fun task(action: suspend () -> String, onSuccess: (String) -> Unit) {
         scope.launch {
@@ -178,7 +237,7 @@ private fun NovaApp() {
                 marketSourcesJson = prices
             }
             status
-        }) { statusJson = it }
+        }) { statusJson = it; coreReady = true }
     }
 
     fun openExternal(url: String) {
@@ -196,6 +255,76 @@ private fun NovaApp() {
 
     LaunchedEffect(aiConfigured) {
         useAi = aiConfigured
+    }
+
+    LaunchedEffect(
+        page, newsAsset, webQuery, synthetic, useNews, useAi, useOrderbook, record,
+        btSymbol, btStrategy, btBalance, btRisk, btSynthetic, manualId, manualType,
+        manualValue, manualFeedback, updateOutcomes, minSamples, includeGeminiHealth, healthTimeout
+    ) {
+        uiPrefs.edit()
+            .putString("page", page.name)
+            .putString("news_asset", newsAsset)
+            .putString("web_query", webQuery)
+            .putBoolean("synthetic", synthetic)
+            .putBoolean("use_news", useNews)
+            .putBoolean("use_ai", useAi)
+            .putBoolean("use_orderbook", useOrderbook)
+            .putBoolean("record", record)
+            .putString("bt_symbol", btSymbol)
+            .putString("bt_strategy", btStrategy)
+            .putString("bt_balance", btBalance)
+            .putString("bt_risk", btRisk)
+            .putBoolean("bt_synthetic", btSynthetic)
+            .putString("manual_id", manualId)
+            .putString("manual_type", manualType)
+            .putString("manual_value", manualValue)
+            .putString("manual_feedback", manualFeedback)
+            .putBoolean("update_outcomes", updateOutcomes)
+            .putString("min_samples", minSamples)
+            .putBoolean("include_gemini_health", includeGeminiHealth)
+            .putString("health_timeout", healthTimeout)
+            .apply()
+    }
+
+    LaunchedEffect(
+        statusJson, analysisJson, backtestJson, paperJson, journalJson, learningJson,
+        modelsJson, healthJson, providerStatusJson, newsJson, marketSourcesJson, webJson, updateJson
+    ) {
+        withContext(Dispatchers.IO) {
+            NovaLocalStorage.writeSnapshot(context, "status.json", statusJson)
+            NovaLocalStorage.writeSnapshot(context, "analysis.json", analysisJson)
+            NovaLocalStorage.writeSnapshot(context, "backtest.json", backtestJson)
+            NovaLocalStorage.writeSnapshot(context, "paper.json", paperJson)
+            NovaLocalStorage.writeSnapshot(context, "journal.json", journalJson)
+            NovaLocalStorage.writeSnapshot(context, "learning.json", learningJson)
+            NovaLocalStorage.writeSnapshot(context, "models.json", modelsJson)
+            NovaLocalStorage.writeSnapshot(context, "health.json", healthJson)
+            NovaLocalStorage.writeSnapshot(context, "providers.json", providerStatusJson)
+            NovaLocalStorage.writeSnapshot(context, "news.json", newsJson)
+            NovaLocalStorage.writeSnapshot(context, "market_sources.json", marketSourcesJson)
+            NovaLocalStorage.writeSnapshot(context, "web.json", webJson)
+            NovaLocalStorage.writeSnapshot(context, "updates.json", updateJson)
+        }
+    }
+
+    LaunchedEffect(isForeground, coreReady) {
+        if (isForeground && coreReady) {
+            while (isActive) {
+                delay(15_000L)
+                if (!busy) {
+                    try {
+                        val fresh = withContext(Dispatchers.IO) {
+                            PythonBridge.call("market_sources_json")
+                        }
+                        val payload = JSONObject(fresh)
+                        if (payload.optBoolean("ok", false)) marketSourcesJson = fresh
+                    } catch (_: Exception) {
+                        // Keep the last locally saved quote snapshot on temporary network errors.
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -217,30 +346,30 @@ private fun NovaApp() {
                 } catch (_: Exception) { }
             }
             s
-        }) { statusJson = it }
+        }) { statusJson = it; coreReady = true }
     }
 
     val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.TOOLS)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(colorScheme = darkColorScheme(
-            primary = Color(0xFF62D5C5),
-            onPrimary = Color(0xFF062B29),
-            primaryContainer = Color(0xFF173D3A),
-            onPrimaryContainer = Color(0xFFD8FFF8),
-            secondary = Color(0xFF9CB2FF),
-            onSecondary = Color(0xFF162449),
-            tertiary = Color(0xFFF1C77B),
-            background = Color(0xFF0A111B),
-            onBackground = Color(0xFFF0F4F8),
-            surface = Color(0xC9182436),
-            onSurface = Color(0xFFF0F4F8),
-            surfaceVariant = Color(0xA9253B52),
-            onSurfaceVariant = Color(0xFFB7C4D2),
-            outline = Color(0xFF35495E),
-            error = Color(0xFFFF9A9F),
-            errorContainer = Color(0xFF4A2932),
-            onErrorContainer = Color(0xFFFFE9EB)
+            primary = Color(0xFFB7E4D7),
+            onPrimary = Color(0xFF10231D),
+            primaryContainer = Color(0xFF1C332B),
+            onPrimaryContainer = Color(0xFFDDF5EC),
+            secondary = Color(0xFFB8C0CC),
+            onSecondary = Color(0xFF20242B),
+            tertiary = Color(0xFFE7C78D),
+            background = Color(0xFF08090B),
+            onBackground = Color(0xFFF2F3F5),
+            surface = Color(0xFF121418),
+            onSurface = Color(0xFFF2F3F5),
+            surfaceVariant = Color(0xFF1A1D22),
+            onSurfaceVariant = Color(0xFFADB4BE),
+            outline = Color(0xFF30343B),
+            error = Color(0xFFFF7B83),
+            errorContainer = Color(0xFF3A2025),
+            onErrorContainer = Color(0xFFFFE8EA)
         )) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Box(
@@ -249,7 +378,7 @@ private fun NovaApp() {
                 Canvas(Modifier.fillMaxSize()) {
                     drawCircle(
                         Brush.radialGradient(
-                            listOf(Color(0x443C6FB5), Color.Transparent),
+                            listOf(Color(0x16212722), Color.Transparent),
                             center = Offset(size.width * 0.12f, size.height * 0.08f),
                             radius = size.minDimension * 0.82f
                         ),
@@ -258,7 +387,7 @@ private fun NovaApp() {
                     )
                     drawCircle(
                         Brush.radialGradient(
-                            listOf(Color(0x332B8C84), Color.Transparent),
+                            listOf(Color(0x121C2523), Color.Transparent),
                             center = Offset(size.width * 0.92f, size.height * 0.58f),
                             radius = size.minDimension * 0.72f
                         ),
@@ -287,7 +416,7 @@ private fun NovaApp() {
                 }
             ) { inner ->
                 Column(
-                    Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 18.dp).widthIn(max = 760.dp),
+                    Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 14.dp).widthIn(max = 760.dp).animateContentSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -296,7 +425,8 @@ private fun NovaApp() {
                             Text(error, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onErrorContainer)
                         }
                     }
-                    when (page) {
+                    Crossfade(targetState = page, label = "nova-page-transition") { activePage ->
+                        when (activePage) {
                         NovaPage.HOME -> HomePage(
                             statusJson, analysisJson, busy, aiConfigured, marketSourcesJson,
                             onRefreshPrices = {
@@ -393,7 +523,8 @@ private fun NovaApp() {
                             },
                             onMarketCheck = {
                                 task({ PythonBridge.call("market_sources_json") }) { marketSourcesJson = it }
-                            }
+                            },
+                            onOpenUrl = ::openExternal
                         )
                         NovaPage.UPDATES -> UpdatesPage(
                             updateJson, busy,
@@ -401,6 +532,7 @@ private fun NovaApp() {
                             onOpenUrl = ::openExternal
                         )
                         NovaPage.GUIDE -> GuidePage()
+                        }
                     }
                     Spacer(Modifier.height(20.dp))
                 }
@@ -429,9 +561,9 @@ private fun NovaTopBar(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = glassShape,
-            color = Color(0xB817263B),
+            color = Color(0xF014161A),
             border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-                Color.White.copy(alpha = 0.28f), Color(0x555F9FCA), Color.White.copy(alpha = 0.06f)
+                Color.White.copy(alpha = 0.28f), Color(0xFF30343B), Color.White.copy(alpha = 0.06f)
             ))),
             shadowElevation = 14.dp
         ) {
@@ -442,26 +574,26 @@ private fun NovaTopBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
-                    Modifier.size(40.dp)
+                    Modifier.size(34.dp)
                         .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp))
                         .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("N", color = MaterialTheme.colorScheme.onPrimary, fontSize = 22.sp,
+                    Text("N", color = MaterialTheme.colorScheme.onPrimary, fontSize = 19.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         "NOVA",
                         style = MaterialTheme.typography.titleLarge,
-                        color = Color(0xFFF2F7FF),
+                        color = Color(0xFFF2F3F5),
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "15.11.1  ·  ON-DEVICE INTELLIGENCE",
+                        "15.13.0  ·  ON-DEVICE INTELLIGENCE",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFB8CDE2),
+                        color = Color(0xFFB8C0CC),
                         letterSpacing = 0.4.sp
                     )
                 }
@@ -480,7 +612,7 @@ private fun NovaTopBar(
                         )
                     }
                     Text("پژوهش · فقط‌خواندنی", style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFC0CEE0))
+                        color = Color(0xFFB5BBC4))
                 }
             }
         }
@@ -493,7 +625,7 @@ private fun NovaTopBar(
                 Text(
                     if (page in primaryPages) "میزکار" else page.label,
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color(0xFFF3F7FF),
+                    color = Color(0xFFF2F3F5),
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
                 )
                 Text(
@@ -505,17 +637,17 @@ private fun NovaTopBar(
                         else -> "NOVA  ·  LOCAL RESEARCH WORKSPACE"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9BAFC7)
+                    color = Color(0xFF9DA4AE)
                 )
             }
             Box {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xA8243852),
+                    color = Color(0xFF1B1E23),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.13f))
                 ) {
                     TextButton(onClick = onShowMore) {
-                        Text("بخش‌ها  ⌄", color = Color(0xFFD5E5F4))
+                        Text("بخش‌ها  ⌄", color = Color(0xFFD5D9DF))
                     }
                 }
                 DropdownMenu(expanded = showMorePages, onDismissRequest = onDismissMore) {
@@ -544,9 +676,9 @@ private fun NovaBottomBar(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = Color(0xB817263B),
+            color = Color(0xF014161A),
             border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-                Color.White.copy(alpha = 0.28f), Color(0x555F9FCA), Color.White.copy(alpha = 0.06f)
+                Color.White.copy(alpha = 0.28f), Color(0xFF30343B), Color.White.copy(alpha = 0.06f)
             ))),
             shadowElevation = 14.dp
         ) {
@@ -556,6 +688,10 @@ private fun NovaBottomBar(
             ) {
                 primaryPages.forEach { item ->
                     val selected = page == item
+                    val iconScale by animateFloatAsState(
+                        targetValue = if (selected) 17f else 15f,
+                        label = "nova-navigation-icon"
+                    )
                     NavigationBarItem(
                         selected = selected,
                         onClick = { onNavigate(item) },
@@ -568,17 +704,17 @@ private fun NovaBottomBar(
                                     NovaPage.TOOLS -> "▦"
                                     else -> "◈"
                                 },
-                                fontSize = if (selected) 17.sp else 15.sp,
-                                color = if (selected) Color(0xFF9AF0FF) else Color(0xFF93A7BD)
+                                fontSize = iconScale.sp,
+                                color = if (selected) Color(0xFFB7E4D7) else Color(0xFFADB4BE)
                             )
                         },
-                        label = { Text(item.label, fontSize = 12.sp) },
+                        label = { Text(item.label, fontSize = 11.sp) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFF9AF0FF),
-                            selectedTextColor = Color(0xFFBCEFFF),
-                            indicatorColor = Color(0x3547BFE5),
-                            unselectedIconColor = Color(0xFF93A7BD),
-                            unselectedTextColor = Color(0xFFAAB9CB)
+                            selectedIconColor = Color(0xFFB7E4D7),
+                            selectedTextColor = Color(0xFFDDF5EC),
+                            indicatorColor = Color(0x263E6B5B),
+                            unselectedIconColor = Color(0xFFADB4BE),
+                            unselectedTextColor = Color(0xFFADB4BE)
                         )
                     )
                 }
@@ -611,17 +747,17 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
             .firstOrNull { it.optString("symbol") == symbol }
     }
     Card(
-        Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xA91B2B40)),
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-            Color.White.copy(alpha = 0.25f), Color(0x5557B7C7), Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.25f), Color(0xFF343A40), Color.White.copy(alpha = 0.06f)
         )))
     ) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("قیمت چهار دارایی", style = MaterialTheme.typography.titleMedium)
-                    Text("نوبیتکس · TSETMC · منبع عمومی", style = MaterialTheme.typography.labelSmall,
+                    Text("به‌روزرسانی خودکار هر ۱۵ ثانیه · هنگام بازبودن برنامه", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = onRefresh, enabled = !busy) { Text("به‌روزرسانی") }
@@ -737,7 +873,7 @@ private fun HomePage(
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
     Text(
-        "NOVA 15.11.1  ·  موتور محلی  ·  بدون سفارش‌گذاری",
+        "NOVA 15.13.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
@@ -1026,6 +1162,11 @@ private fun DiagnosticsSummaryPanel(
 @Composable
 private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) {
     val stance = signal.optString("recommendation", "WAIT")
+    val actionLabel = when (stance) {
+        "BUY" -> "خرید آزمایشی"
+        "SELL" -> "فروش آزمایشی"
+        else -> "عدم اقدام / انتظار"
+    }
     val tint = when (stance) {
         "BUY" -> Color(0xFF5FE0B4)
         "SELL" -> Color(0xFFFF858D)
@@ -1043,8 +1184,9 @@ private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) 
         border = BorderStroke(1.dp, tint.copy(alpha = 0.36f))
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("جهت‌گیری پژوهشی موتور داخلی · نه دستور معامله", style = MaterialTheme.typography.labelLarge, color = tint)
-            Text(signal.optString("label", "فعلاً صبر / بدون ورود"), style = MaterialTheme.typography.titleLarge, color = tint)
+            Text("سیگنال موتور داخلی · فقط شبیه‌سازی", style = MaterialTheme.typography.labelLarge, color = tint)
+            Text(actionLabel, style = MaterialTheme.typography.titleLarge, color = tint)
+            Text(signal.optString("label", "شواهد کافی برای جهت‌گیری وجود ندارد"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
                 MetricCard("پوشش شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
@@ -1097,15 +1239,15 @@ private fun AssetResearchCard(asset: JSONObject) {
 
     Card(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xAC1A293B)),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF15181D)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
             Color.White.copy(alpha = 0.26f),
-            Color(0x665FD4C5),
+            Color(0xFF343A40),
             Color.White.copy(alpha = 0.06f)
         )))
     ) {
-        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     Text(symbol, style = MaterialTheme.typography.titleLarge)
@@ -1148,6 +1290,11 @@ private fun AssetResearchCard(asset: JSONObject) {
 
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
+                Text(
+                    "قیمت مرجع: $priceText · این خروجی پژوهشی است؛ قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده و نباید حدس زده شود.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             } else {
                 Text(
                     "پیشنهاد پژوهشی فعلاً در دسترس نیست؛ جزئیات کیفیت داده و خطاهای منبع را باز کن.",
@@ -1782,12 +1929,18 @@ private fun HealthPage(
     includeGemini: Boolean, setIncludeGemini: (Boolean) -> Unit,
     timeout: String, setTimeout: (String) -> Unit,
     health: String, providerStatus: String, marketSources: String, busy: Boolean,
-    onSave: () -> Unit, onRun: () -> Unit, onMarketCheck: () -> Unit
+    onSave: () -> Unit, onRun: () -> Unit, onMarketCheck: () -> Unit,
+    onOpenUrl: (String) -> Unit
 ) {
     Text("اتصال‌ها و تنظیمات", style = MaterialTheme.typography.headlineSmall)
     InfoCard("کلیدها به‌صورت رمزگذاری‌شده با Android Keystore در حافظهٔ خصوصی همین گوشی نگه‌داری می‌شوند. کلیدها وارد مخزن عمومی نمی‌شوند.")
+    InfoCard("تنظیمات، گزارش‌های اخیر، خبرهای دریافت‌شده و وضعیت صفحه در حافظهٔ خصوصی گوشی ذخیره می‌شوند و با بستن و بازکردن برنامه باقی می‌مانند. پاک‌کردن داده‌های برنامه یا حذف آن، این نسخهٔ محلی را حذف می‌کند؛ برای نگه‌داری بلندمدت از داده‌ها نسخهٔ پشتیبان جداگانه داشته باش.")
     Text("دادهٔ بازار بدون API Key", style = MaterialTheme.typography.titleMedium)
-    InfoCard("قیمت و تاریخچهٔ بازار از endpointهای عمومی نوبیتکس و TSETMC دریافت می‌شود. برای نوبیتکس و بورس ایران هیچ کلید خصوصی یا API Key وارد نکن. این بخش فقط داده می‌خواند و سفارش ثبت نمی‌کند.")
+    InfoCard("قیمت و تاریخچهٔ بازار از endpointهای عمومی نوبیتکس و TSETMC دریافت می‌شود. برای نوبیتکس و بورس ایران هیچ API Key لازم نیست؛ این بخش فقط داده می‌خواند و سفارش ثبت نمی‌کند.")
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(onClick = { onOpenUrl("https://apidocs.nobitex.ir/") }, modifier = Modifier.weight(1f)) { Text("راهنمای API نوبیتکس") }
+        TextButton(onClick = { onOpenUrl("https://www.tsetmc.com/") }, modifier = Modifier.weight(1f)) { Text("سایت TSETMC") }
+    }
     OutlinedButton(onClick = onMarketCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text("بررسی زندهٔ نوبیتکس و بورس ایران")
     }
@@ -1800,15 +1953,20 @@ private fun HealthPage(
     Text("زنجیرهٔ هوش مصنوعی دوم", style = MaterialTheme.typography.titleMedium)
     InfoCard("ترتیب جایگزینی: Gemini ← Grok / xAI ← Cloudflare Workers AI ← OpenRouter. هر سرویسی که کلیدش تنظیم شده باشد در زنجیره امتحان می‌شود.")
     SecretField("Google Gemini API Key", gemini, setGemini, showGemini, setShowGemini)
+    TextButton(onClick = { onOpenUrl("https://aistudio.google.com/app/apikey") }) { Text("دریافت کلید Gemini از Google AI Studio ↗") }
     SecretField("xAI / Grok API Key", xai, setXai, showXai, setShowXai)
+    TextButton(onClick = { onOpenUrl("https://console.x.ai/") }) { Text("دریافت کلید xAI / Grok ↗") }
     SecretField("Cloudflare API Token", cloudflareToken, setCloudflareToken, showCloudflare, setShowCloudflare)
     OutlinedTextField(value = cloudflareAccount, onValueChange = setCloudflareAccount,
         label = { Text("Cloudflare Account ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    TextButton(onClick = { onOpenUrl("https://developers.cloudflare.com/workers-ai/get-started/rest-api/") }) { Text("راهنمای دریافت Token و Account ID کلادفلر ↗") }
     SecretField("OpenRouter API Key", openrouter, setOpenrouter, showOpenrouter, setShowOpenrouter)
+    TextButton(onClick = { onOpenUrl("https://openrouter.ai/settings/keys") }) { Text("دریافت کلید OpenRouter ↗") }
     Divider()
     Text("جست‌وجوی عمومی وب با Firecrawl", style = MaterialTheme.typography.titleMedium)
-    InfoCard("Firecrawl برای جست‌وجو و خواندن متن صفحه‌ها استفاده می‌شود؛ خبرخوان RSS به Firecrawl یا API Key نیاز ندارد. استفاده از Firecrawl ممکن است اعتبار حساب را مصرف کند.")
+    InfoCard("Firecrawl در صورت ذخیره‌شدن کلید و فعال‌بودن گزینهٔ خبر، برای هر دارایی جست‌وجوی وب انجام می‌دهد؛ نتایج اقتصادیِ مرتبط پس از فیلتر به امتیاز وب موتور (۱۵٪ از سیگنال پژوهشی) می‌رسند. خبرهای RSS جداگانه امتیاز خبر (۲۵٪) را می‌سازند. بدون کلید Firecrawl، بخش نمودار و RSS همچنان کار می‌کند. مصرف اعتبار Firecrawl تابع پلن حساب است.")
     SecretField("Firecrawl API Key", firecrawl, setFirecrawl, showFirecrawl, setShowFirecrawl)
+    TextButton(onClick = { onOpenUrl("https://www.firecrawl.dev/app/api-keys") }) { Text("دریافت کلید Firecrawl ↗") }
     Button(onClick = onSave, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ امن تنظیمات") }
     Divider()
     Text("وضعیت پیکربندی", style = MaterialTheme.typography.titleMedium)
@@ -1898,8 +2056,8 @@ private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
-    Text("اخبار بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("خبرخوان عمومی و بدون API Key؛ هر خبر را از منبع اصلی باز کن و به زمان انتشار توجه کن.")
+    Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
+    InfoCard("فقط خبرهای مرتبط با بازار، دارایی‌ها و اقتصاد نمایش داده می‌شوند؛ خبرهای ورزشی و عمومی از فید حذف می‌شوند. منابع RSS بدون کلید API کار می‌کنند.")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = asset == "all", onClick = { setAsset("all") }, label = { Text("همه") })
         FilterChip(selected = asset == "gold", onClick = { setAsset("gold") }, label = { Text("طلا") })
@@ -1955,7 +2113,7 @@ private fun NewsPage(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xA91B2A3D)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
                 border = BorderStroke(1.dp, Brush.linearGradient(listOf(
                     Color.White.copy(alpha = 0.22f),
                     Color(0x555FD4C5),

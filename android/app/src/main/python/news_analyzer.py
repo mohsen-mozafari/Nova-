@@ -723,21 +723,17 @@ def fetch_iran_publisher_news(limit=40, *, as_of=None) -> pd.DataFrame:
 def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
     """Market-relevant Iranian news from direct publisher feeds, no API keys."""
     _assert_live_news_allowed(as_of=as_of, source_name="Iran direct publisher RSS")
-    terms = {
-        "gold": ["طلا", "سکه", "عیار", "دلار", "ارز", "تورم", "صندوق طلا", "بازار سرمایه"],
-        "silver": ["نقره", "سیلور", "صندوق نقره", "فلزات گرانبها", "طلا"],
-        "crypto": ["بیت کوین", "بیت‌کوین", "اتریوم", "رمزارز", "ارز دیجیتال", "تتر", "نوبیتکس"],
-        "btc": ["بیت کوین", "بیت‌کوین", "BTC", "رمزارز", "تتر", "نوبیتکس"],
-        "eth": ["اتریوم", "ETH", "رمزارز", "تتر", "نوبیتکس"],
-        "all": ["طلا", "سکه", "نقره", "سیلور", "دلار", "ارز", "تورم", "بورس", "بیت کوین", "بیت‌کوین", "اتریوم", "رمزارز", "تتر", "نوبیتکس"],
-    }.get(str(asset or "all").lower(), [str(asset)])
-    base = fetch_iran_publisher_news(limit=60, as_of=as_of)
+    base = fetch_iran_publisher_news(limit=90, as_of=as_of)
     statuses = list(base.attrs.get("provider_status") or [])
     if base.empty:
         return base
-    pattern = "|".join(re.escape(term) for term in terms if term)
-    text = (base["title"].fillna("") + " " + base["description"].fillna(""))
-    relevant = base.loc[text.str.contains(pattern, case=False, regex=True, na=False)].copy()
+    mask = base.apply(
+        lambda row: is_market_economic_news(
+            row.get("title", ""), row.get("description", ""), target=asset
+        ),
+        axis=1,
+    )
+    relevant = base.loc[mask].copy()
     if relevant.empty:
         relevant = base.iloc[0:0].copy()
     relevant = relevant.head(int(limit)).reset_index(drop=True)
@@ -762,12 +758,90 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     if not frames:
         return _empty_news_frame(statuses)
     combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
-    combined = combined.head(int(limit)).reset_index(drop=True)
+    market_mask = combined.apply(
+        lambda row: is_market_economic_news(
+            row.get("title", ""), row.get("description", ""), target="all"
+        ),
+        axis=1,
+    )
+    combined = combined.loc[market_mask].head(int(limit)).reset_index(drop=True)
     combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
     combined.attrs["provider_status"] = statuses
     return combined
+def is_market_economic_news(title: str, description: str = "", target: str = "all") -> bool:
+    """Strictly allow financial-market and asset-relevant headlines; reject sports/general news."""
+    text = f"{title or ''} {description or ''}".casefold()
+    if not text.strip():
+        return False
+    sports_terms = (
+        "football", "soccer", "basketball", "tennis", "cricket", "volleyball",
+        "premier league", "champions league", "world cup", "sports news",
+        "matchday", "goal scored", "gold medal", "فوتبال", "فوتبالی", "ورزش",
+        "بازیکن", "مربی", "مسابقه ورزشی", "لیگ برتر", "جام جهانی", "قهرمانی",
+        "بسکتبال", "والیبال", "تنیس", "کشتی", "تیم ملی", "گلزنی",
+    )
+    if any(term in text for term in sports_terms):
+        return False
+    market_context = (
+        "price", "prices", "market", "markets", "trading", "trade", "commodity",
+        "bullion", "spot", "futures", "etf", "exchange", "currency", "forex", "dollar",
+        "economy", "economic", "inflation", "cpi", "pce", "interest rate",
+        "rate cut", "rate hike", "central bank", "federal reserve", "fed",
+        "treasury", "yield", "bond", "tariff", "sanction", "geopolit",
+        "supply", "demand", "reserve", "liquidity", "earnings", "investment",
+        "rally", "surge", "plunge", "decline", "rebound", "volatility", "bullish",
+        "bearish", "selloff", "sell-off", "market cap", "trading volume",
+        "liquidation", "open interest", "rise", "rises", "gains", "losses",
+        "قیمت", "بازار", "معاملات", "اقتصاد", "اقتصادی", "تورم", "نرخ بهره",
+        "بانک مرکزی", "فدرال رزرو", "اونس", "صندوق", "عرضه", "تقاضا",
+        "تحریم", "ذخایر", "نقدینگی", "ریال", "دلار", "ارز", "بورس",
+        "فلزات گرانبها", "نوبیتکس", "رمزارز", "ارز دیجیتال",
+        "افزایش قیمت", "کاهش قیمت", "رشد قیمت", "افت قیمت", "صعود", "نزول",
+        "نوسان", "حجم معاملات", "ارزش بازار", "ورود سرمایه", "خروج سرمایه",
+    )
+    macro_events = (
+        "inflation", "interest rate", "rate cut", "rate hike", "central bank",
+        "federal reserve", "fed", "treasury", "yield", "bond", "tariff",
+        "sanction", "currency", "forex", "dollar", "usd", "oil", "energy",
+        "gdp", "employment", "economic growth", "liquidity", "reserve",
+        "تورم", "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "تحریم", "دلار",
+        "ارز", "نقدینگی", "ذخایر", "نفت", "انرژی", "تولید ناخالص",
+        "اشتغال", "اقتصاد", "شاخص قیمت",
+    )
+    assets = {
+        "gold": ("gold", "bullion", "gold etf", "طلای", "طلا", "سکه", "عیار", "اونس"),
+        "silver": ("silver", "نقره", "سیلور", "فلزات نقره"),
+        "btc": ("bitcoin", "btc", "بیت کوین", "بیت‌کوین", "بیتکوین"),
+        "eth": ("ethereum", "ether", "eth", "اتریوم"),
+        "crypto": ("bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency",
+                   "رمزارز", "ارز دیجیتال", "بیت کوین", "بیت‌کوین", "اتریوم", "تتر"),
+        "all": ("gold", "silver", "bitcoin", "btc", "ethereum", "eth", "crypto",
+                "bullion", "طلا", "نقره", "بیت کوین", "بیت‌کوین", "اتریوم",
+                "رمزارز", "ارز دیجیتال", "تتر", "عیار", "سیلور", "سکه"),
+    }
+    normalized_target = str(target or "all").casefold()
+    if "btc" in normalized_target or "bitcoin" in normalized_target or "بیت" in normalized_target:
+        key = "btc"
+    elif "eth" in normalized_target or "ethereum" in normalized_target or "اتریوم" in normalized_target:
+        key = "eth"
+    elif "silver" in normalized_target or "نقره" in normalized_target or "سیلور" in normalized_target:
+        key = "silver"
+    elif "gold" in normalized_target or "عیار" in normalized_target or "طلا" in normalized_target:
+        key = "gold"
+    elif "crypto" in normalized_target or "کریپتو" in normalized_target or "رمزارز" in normalized_target:
+        key = "crypto"
+    else:
+        key = "all"
+    asset_hit = any(term in text for term in assets[key])
+    context_hit = any(term in text for term in market_context)
+    macro_hit = any(term in text for term in macro_events)
+    return bool(context_hit and (asset_hit or macro_hit))
+
+
 def _economic_news_relevance(text: str, target: str = "") -> float:
-    """Return 0..1 relevance; generic non-market news is excluded from metal scores."""
+    """Return 0..1 relevance; unrelated and sports headlines are excluded."""
+    if not is_market_economic_news(text, "", target):
+        return 0.0
     low = str(text or "").lower()
     financial = [
         "price", "prices", "market", "markets", "trading", "trade", "commodity",

@@ -102,7 +102,9 @@ jobs:
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -E "package: name='com.mohsen.nova' versionCode='159' versionName='15.9.0'"
+          EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.mohsen.nova' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4

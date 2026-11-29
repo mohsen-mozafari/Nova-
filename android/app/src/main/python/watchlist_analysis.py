@@ -318,7 +318,23 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     web_matches_asset = bool(web_asset and (
         web_asset.lower() in requested_asset.lower() or requested_asset.lower() in web_asset.lower()
     ))
-    web_items = (research.get("results") or [])[:20] if web_matches_asset else []
+    target_key = (
+        "btc" if "btc" in requested_asset.casefold() else
+        "eth" if "eth" in requested_asset.casefold() else
+        "silver" if "silver" in requested_asset.casefold() or "سیلور" in requested_asset or "نقره" in requested_asset else
+        "gold"
+    )
+    try:
+        from news_analyzer import is_market_economic_news
+        web_items = [
+            item for item in (research.get("results") or [])[:20]
+            if web_matches_asset and isinstance(item, dict)
+            and is_market_economic_news(
+                item.get("title", ""), item.get("description", ""), target=target_key
+            )
+        ]
+    except Exception:
+        web_items = []
     web_scores, web_evidence = [], []
     for item in web_items:
         if not isinstance(item, dict):
@@ -514,6 +530,24 @@ def _ai_evidence(report, extra=None, price_df=None, cross_df=None):
                     "url": item.get("url", ""),
                     "research_type": "web_search",
                 })
+    target_text = str(report.symbol or "").casefold()
+    target_key = (
+        "btc" if "btc" in target_text else
+        "eth" if "eth" in target_text else
+        "silver" if "silver" in target_text or "سیلور" in target_text or "نقره" in target_text else
+        "gold"
+    )
+    try:
+        from news_analyzer import is_market_economic_news
+        raw_news = [
+            item for item in raw_news
+            if isinstance(item, dict) and is_market_economic_news(
+                item.get("title", ""), item.get("description", ""), target=target_key
+            )
+        ]
+    except Exception:
+        raw_news = []
+
     packet = {
         "symbol": report.symbol,
         "market_snapshot": extra or meta.get("evidence_snapshot",{}),
@@ -768,8 +802,22 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 query, asset_key = "صندوق عیار طلا ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی طلا", "عیار"
             try:
                 result = firecrawl_search(query, limit=8)
+                payload = result if isinstance(result, dict) else {"results": []}
+                from news_analyzer import is_market_economic_news
+                target_key = "btc" if asset_key == "BTC" else "eth" if asset_key == "ETH" else "silver" if asset_key == "سیلور" else "gold"
+                raw_results = payload.get("results") or []
+                filtered_results = [
+                    item for item in raw_results
+                    if isinstance(item, dict) and is_market_economic_news(
+                        item.get("title", ""), item.get("description", ""), target=target_key
+                    )
+                ]
                 web_research_by_asset[asset_key] = {
-                    **(result if isinstance(result, dict) else {"results": []}),
+                    **payload,
+                    "results": filtered_results,
+                    "count": len(filtered_results),
+                    "excluded_non_economic": max(0, len(raw_results) - len(filtered_results)),
+                    "economic_market_filter": True,
                     "asset": asset_key, "query": query,
                 }
             except Exception as exc:

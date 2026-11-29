@@ -246,15 +246,21 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
     errors = []
     source_status = []
     frames = []
+    asset_key = str(asset or "all").strip().lower()
+    if asset_key not in {"all", "gold", "silver", "crypto", "btc", "eth"}:
+        asset_key = "all"
     calls = [
-        ("Iran news", lambda: news_analyzer.fetch_iran_publisher_news(limit=limit)),
-        ("International news", lambda: news_analyzer.fetch_metals_macro_news(
-            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation"], limit=limit
-        )),
-        ("Crypto news", lambda: news_analyzer.fetch_free_crypto_news(
-            ["BTC", "ETH"] if asset in {"all", "crypto", "btc", "eth"} else [asset], limit=limit
+        ("Iran market news", lambda: news_analyzer.fetch_iran_market_news(asset=asset_key, limit=limit)),
+        ("International market news", lambda: news_analyzer.fetch_metals_macro_news(
+            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation",
+             "central bank", "dollar", "interest rates"], limit=limit
         )),
     ]
+    if asset_key in {"all", "crypto", "btc", "eth"}:
+        calls.append(("Crypto market news", lambda: news_analyzer.fetch_free_crypto_news(
+            ["BTC", "ETH"] if asset_key in {"all", "crypto"} else [asset_key.upper()],
+            limit=limit
+        )))
     for group, fn in calls:
         try:
             frame = fn()
@@ -262,7 +268,16 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
                 provider_status = list(getattr(frame, "attrs", {}).get("provider_status") or [])
                 source_status.extend(provider_status)
                 if not frame.empty:
-                    frames.append(frame.copy())
+                    mask = frame.apply(
+                        lambda row: news_analyzer.is_market_economic_news(
+                            row.get("title", ""), row.get("description", ""),
+                            target=asset_key
+                        ),
+                        axis=1,
+                    )
+                    filtered = frame.loc[mask].copy()
+                    filtered.attrs.update(getattr(frame, "attrs", {}) or {})
+                    frames.append(filtered)
         except Exception as exc:
             errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
@@ -293,6 +308,12 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
         "errors": errors,
         "message": message,
         "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "filters": {
+            "economic_market_only": True,
+            "sports_and_unrelated_news_excluded": True,
+            "target_asset": asset_key,
+            "filter_method": "financial context + asset/macro relevance; applied before display",
+        },
     }
 
 

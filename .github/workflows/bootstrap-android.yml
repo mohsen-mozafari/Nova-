@@ -204,10 +204,28 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Gradle 8.13
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.13"
+      - name: Restore permanent Android signing key when configured
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+            test -s "$KEYSTORE_PATH"
+            {
+              echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+              echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+              echo "NOVA_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+              echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Stable NOVA signing key restored for this build."
+          else
+            echo "::warning::Stable signing secrets are not configured; this bootstrap APK will use the temporary Android debug certificate. Add the four NOVA_ANDROID_* secrets before installing the first stable-signed APK."
+          fi
 
       - name: Build debug APK for on-device execution
         working-directory: android
@@ -223,7 +241,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Download the exact v15.6 APK that was previously installed
+      - name: Download the previously installed NOVA debug APK
         uses: actions/download-artifact@v4
         continue-on-error: true
         with:

@@ -9,6 +9,7 @@ val releaseStorePath = System.getenv("NOVA_RELEASE_STORE_FILE")
 val releaseStorePassword = System.getenv("NOVA_RELEASE_STORE_PASSWORD")
 val releaseKeyAlias = System.getenv("NOVA_RELEASE_KEY_ALIAS")
 val releaseKeyPassword = System.getenv("NOVA_RELEASE_KEY_PASSWORD")
+val hasStableSigning = listOf(releaseStorePath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.mohsen.nova"
@@ -18,8 +19,8 @@ android {
         applicationId = "com.mohsen.nova"
         minSdk = 24
         targetSdk = 36
-        versionCode = 177
-        versionName = "15.12.2"
+        versionCode = 178
+        versionName = "15.13.0"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
@@ -27,8 +28,8 @@ android {
 
     signingConfigs {
         create("release") {
-            if (!releaseStorePath.isNullOrBlank()) {
-                storeFile = file(releaseStorePath)
+            if (hasStableSigning) {
+                storeFile = file(releaseStorePath!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -40,9 +41,14 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            // Sign the existing bootstrap/debug package with the permanent key
+            // after the one-time migration to the new certificate.
+            if (hasStableSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
-            if (!releaseStorePath.isNullOrBlank()) {
+            if (hasStableSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
             isMinifyEnabled = false

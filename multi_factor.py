@@ -620,38 +620,106 @@ def analyze_gold_silver_fund(
     report.metadata["global_metal_context_available"] = bool(has_global_metal)
     return report.finalize()
 
-def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None, usd_free_market_df: pd.DataFrame = None, usdt_irt_reference_df: pd.DataFrame = None) -> AnalysisReport:
-    report=AnalysisReport(symbol=symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(df)); report.add(trend_structure_factor(df)); report.add(volume_confirmation_factor(df)); report.add(volatility_context_factor(df)); report.add(momentum_factor(df,20,"مومنتوم قیمت خودِ نماد")); report.add(momentum_factor(df,5,"مومنتوم کوتاه‌مدت (۵ کندل)"))
-    if use_news: report.add(news_factor_crypto([symbol.split("/")[0].split("-")[0]], as_of=as_of))
-    if nobitex_symbol: report.add(order_book_factor(nobitex_symbol)); report.add(trade_flow_factor(nobitex_symbol))
-    if usdt_irt_reference_df is not None and not getattr(usdt_irt_reference_df, "empty", True):
-        report.add(rial_devaluation_factor(usdt_irt_reference_df))
-    elif local_df is None and usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
-        # Compatibility fallback: use this only when the caller has no separate
-        # daily reference series. A daily average must never be used for hourly
-        # cross-market quote alignment.
-        report.add(rial_devaluation_factor(usdt_irt_df))
-    if usd_free_market_df is not None and not getattr(usd_free_market_df, "empty", True):
-        usd_signal = momentum_factor(usd_free_market_df, lookback=20, label="روند دلار آزاد بازار ایران")
-        report.add(FactorResult(
-            usd_signal.name, usd_signal.score, min(float(usd_signal.weight), 0.8),
-            usd_signal.detail + " · منبع مستقل نرخ بازار آزاد",
-            {**(usd_signal.metadata or {}), "source_role": "iran_free_market_usd"},
-        ))
-    if local_df is not None and usdt_irt_df is not None:
+def analyze_crypto(
+    symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None,
+    local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None,
+    horizon_days: int | None = None, usd_free_market_df: pd.DataFrame = None,
+    usdt_irt_reference_df: pd.DataFrame = None,
+) -> AnalysisReport:
+    """Analyze crypto direction in its quote-currency history (USDT when available).
+
+    Local USD/USDT-to-IRT series are valuation context. They must not cast a
+    directional vote into a BTC/USDT or ETH/USDT signal, especially when the
+    underlying history is already denominated in USDT/IRT.
+    """
+    def reference_snapshot(frame, source_name: str, lookback: int = 20):
+        if frame is None or getattr(frame, "empty", True) or "close" not in getattr(frame, "columns", []):
+            return {"available": False, "source": source_name}
+        close = pd.to_numeric(frame["close"], errors="coerce").replace([np.inf, -np.inf], np.nan).dropna()
+        close = close[close > 0]
+        if close.empty:
+            return {"available": False, "source": source_name, "reason": "no_valid_positive_prices"}
+        result = {
+            "available": True,
+            "source": str(getattr(frame, "attrs", {}).get("provider") or getattr(frame, "attrs", {}).get("source") or source_name),
+            "latest_price": float(close.iloc[-1]), "observations": int(len(close)),
+            "lookback": int(lookback), "directional_weight": 0.0,
+        }
+        if len(close) > lookback:
+            result["change_lookback_pct"] = round((float(close.iloc[-1]) / float(close.iloc[-lookback - 1]) - 1.0) * 100.0, 4)
+        else:
+            result["change_lookback_pct"] = None
+            result["reason"] = "insufficient_history_for_change"
+        return result
+
+    report = AnalysisReport(symbol=symbol)
+    report.metadata["horizon_days"] = horizon_days
+    report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
+    report.metadata["price_basis"] = "USDT"
+    report.add(technical_factor(df))
+    report.add(trend_structure_factor(df))
+    report.add(volume_confirmation_factor(df))
+    report.add(volatility_context_factor(df))
+    report.add(momentum_factor(df, 20, "مومنتوم قیمت خودِ نماد"))
+    report.add(momentum_factor(df, 5, "مومنتوم کوتاه‌مدت (۵ کندل)"))
+    if use_news:
+        report.add(news_factor_crypto([symbol.split("/")[0].split("-")[0]], as_of=as_of))
+    if nobitex_symbol:
+        report.add(order_book_factor(nobitex_symbol))
+        report.add(trade_flow_factor(nobitex_symbol))
+
+    # FX is kept for valuation/audit only. It is not a directional vote for a
+    # quote-currency signal and must not make BTC/ETH recommendations converge.
+    fx_reference = usdt_irt_reference_df if usdt_irt_reference_df is not None else usdt_irt_df
+    report.metadata["currency_context"] = {
+        "policy": "valuation_context_only", "directional_influence": False,
+        "reason": "نرخ ارز برای تبدیل و مقایسهٔ مظنهٔ ریالی نگهداری می‌شود؛ جهت BTC/ETH از تاریخچهٔ جفت USDT محاسبه می‌شود.",
+        "usdt_irt": reference_snapshot(fx_reference, "مرجع تتر/تومان"),
+        "usd_free_market_irt": reference_snapshot(usd_free_market_df, "مرجع دلار آزاد/تومان"),
+    }
+
+    # Only calculate local-vs-USDT premium when df is USDT and local_df is its
+    # paired IRT series. Never compare IRT against itself.
+    if local_df is not None and usdt_irt_df is not None and not getattr(local_df, "empty", True):
         try:
             from data_fetcher import align_time_series
             from horizon import infer_timeframe_minutes
-            tf_minutes = infer_timeframe_minutes(pd.to_datetime(local_df["date"], utc=True, errors="coerce")) or infer_timeframe_minutes(pd.to_datetime(df["date"], utc=True, errors="coerce")) or 1440
-            a=align_time_series({"local":local_df,"usd":df,"fx":usdt_irt_df}, timeframe=tf_minutes, tolerance_multiplier=CROSS_MARKET_MAX_AGE_MULTIPLIER)
-            if any(len(a[k]) < 2 for k in ("local", "usd", "fx")):
+            tf_minutes = (
+                infer_timeframe_minutes(pd.to_datetime(local_df["date"], utc=True, errors="coerce"))
+                or infer_timeframe_minutes(pd.to_datetime(df["date"], utc=True, errors="coerce"))
+                or 1440
+            )
+            aligned = align_time_series(
+                {"local": local_df, "usdt": df, "fx": usdt_irt_df},
+                timeframe=tf_minutes, tolerance_multiplier=CROSS_MARKET_MAX_AGE_MULTIPLIER,
+            )
+            if any(len(aligned[key]) < 2 for key in ("local", "usdt", "fx")):
                 raise ValueError("insufficient point-in-time aligned dual-quote rows")
-            local=a["local"]["close"].astype(float).reset_index(drop=True); usd=a["usd"]["close"].astype(float).reset_index(drop=True); fx=a["fx"]["close"].astype(float).reset_index(drop=True); premium=(local/(usd*fx)-1)*100
+            local = pd.to_numeric(aligned["local"]["close"], errors="coerce").reset_index(drop=True)
+            usdt = pd.to_numeric(aligned["usdt"]["close"], errors="coerce").reset_index(drop=True)
+            fx = pd.to_numeric(aligned["fx"]["close"], errors="coerce").reset_index(drop=True)
+            premium = (local / (usdt * fx).replace(0, np.nan) - 1.0) * 100.0
             report.add(cross_market_premium_factor(premium))
-        except Exception as exc: report.add(FactorResult("واگرایی قیمت ریالی/تتری",0,0,f"محاسبه نشد: {exc}",{"quality":0.0}))
+            report.metadata["dual_quote_alignment"] = {
+                "status": "aligned", "rows": int(len(premium)),
+                "analysis_quote": "USDT", "local_quote": "IRT",
+            }
+        except Exception as exc:
+            report.add(FactorResult(
+                "واگرایی قیمت ریالی/تتری", 0.0, 0.0,
+                f"محاسبه نشد: {type(exc).__name__}: {str(exc)[:180]}",
+                {"quality": 0.0, "status": "alignment_failed"},
+            ))
+            report.metadata["dual_quote_alignment"] = {
+                "status": "failed", "reason": f"{type(exc).__name__}: {str(exc)[:240]}",
+            }
+
     try:
-        report.regime = detect_regime(local_df if local_df is not None else df).get("label", "unknown")
+        report.regime = detect_regime(df).get("label", "unknown")
     except Exception:
         report.regime = "unknown"
-    report.metadata["learning_context"] = {"symbol": report.symbol, "horizon_days": horizon_days, "horizon": report.time_horizon, "regime": report.regime}
+    report.metadata["learning_context"] = {
+        "symbol": report.symbol, "horizon_days": horizon_days,
+        "horizon": report.time_horizon, "regime": report.regime, "price_basis": "USDT",
+    }
     return report.finalize()

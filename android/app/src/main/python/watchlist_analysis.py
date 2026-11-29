@@ -68,10 +68,19 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
     except Exception as exc:
         report.metadata["probability_model"]={"fitted":False,"error":str(exc),"trained_in_live_path":False}
 
+def _crypto_analysis_series(usdt_history, irt_history):
+    """Return (analysis_series, local_quote_series, quote_code)."""
+    if usdt_history is not None and not getattr(usdt_history, "empty", True):
+        return usdt_history, irt_history, "USDT"
+    if irt_history is not None and not getattr(irt_history, "empty", True):
+        return irt_history, None, "IRT"
+    raise ValueError("Neither USDT nor IRT crypto history is available")
+
+
 def _cross_features_for_price(price_df,cross,asset):
     if cross is None or cross.empty: return None
-    left=price_df[["date"]].copy(); left["date"]=pd.to_datetime(left["date"],utc=True,errors="coerce")
-    right=cross.copy(); right["date"]=pd.to_datetime(right["date"],utc=True,errors="coerce")
+    left=price_df[["date"]].copy(); left["date"]=pd.to_datetime(left["date"],utc=True,errors="coerce").astype("datetime64[ns, UTC]")
+    right=cross.copy(); right["date"]=pd.to_datetime(right["date"],utc=True,errors="coerce").astype("datetime64[ns, UTC]")
     from data_integrity import tolerance_for_timeframe
     from runtime_config import CROSS_MARKET_MAX_AGE_MULTIPLIER
     timeframe = infer_timeframe_minutes(price_df.get("date", [])) or 1440
@@ -745,51 +754,70 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 continue
             try:
                 source_info=crypto_source_by_asset.get(asset) or {"primary_provider":"Synthetic" if use_synthetic else "Nobitex","fallback_used":False}
-                primary_df=irt if irt is not None else usdt
-                primary_is_nobitex=irt is not None
-                provider_name="Nobitex" if primary_is_nobitex else source_info.get("primary_provider","Binance")
+                # Directional indicators and models use USDT candles; local IRT
+                # remains an independent quote for display and premium auditing.
+                analysis_df, local_quote_df, analysis_quote = _crypto_analysis_series(usdt, irt)
+                has_dual_nobitex=bool(
+                    not use_synthetic and analysis_quote=="USDT" and local_quote_df is not None
+                    and str(source_info.get("primary_provider","")).strip().lower()=="nobitex"
+                )
+                provider_name="Nobitex" if has_dual_nobitex else str(
+                    source_info.get("primary_provider") or ("Nobitex" if analysis_quote=="IRT" else "Binance")
+                )
                 report=analyze_crypto(
-                    f"{asset}/{provider_name}",primary_df,use_news,
-                    (f"{asset}USDT" if use_orderbook and not use_synthetic and primary_is_nobitex else None),
-                    irt if primary_is_nobitex else None,
-                    crypto_fx,
-                    as_of=pd.to_datetime(primary_df["date"].iloc[-1],utc=True,errors="coerce"),
+                    f"{asset}/{provider_name}",analysis_df,use_news,
+                    (f"{asset}USDT" if use_orderbook and has_dual_nobitex else None),
+                    local_quote_df,
+                    crypto_fx if local_quote_df is not None else None,
+                    as_of=pd.to_datetime(analysis_df["date"].iloc[-1],utc=True,errors="coerce"),
                     horizon_days=horizon_days,
                     usd_free_market_df=usd_irr,
                     usdt_irt_reference_df=fx,
                 )
-                extras=_cross_features_for_price(irt,cross,asset) if primary_is_nobitex and irt is not None and not cross.empty else None
-                quote_symbol=f"{asset}IRT" if primary_is_nobitex else f"{asset}USDT"
-                _attach_probability(report,primary_df,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(quote_symbol),research_fit=False)
-                quality_sources={"primary":primary_df}
+                report.metadata["price_basis"]=analysis_quote
+                extras=_cross_features_for_price(analysis_df,cross,asset) if has_dual_nobitex and not cross.empty else None
+                quote_symbol=f"{asset}{analysis_quote}"
+                _attach_probability(report,analysis_df,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(quote_symbol),research_fit=False)
+                quality_sources={"primary":analysis_df}
                 if usdt is not None and irt is not None:
                     quality_sources={"usdt":usdt,"irt":irt}
                 if crypto_fx is not None: quality_sources["usdt_irt_intraday"]=crypto_fx
                 if fx is not None: quality_sources["usdt_irt_daily_reference"]=fx
                 if usd_irr is not None: quality_sources["usd_free_market_irt"]=usd_irr
-                _attach_source_quality(report,market="nobitex" if primary_is_nobitex else "crypto",**quality_sources)
+                _attach_source_quality(report,market="nobitex" if has_dual_nobitex else "crypto",**quality_sources)
                 report.metadata["quotes"]={}
                 if usdt is not None: report.metadata["quotes"]["USDT"]=float(usdt.close.iloc[-1])
                 if irt is not None: report.metadata["quotes"]["IRT_toman"]=float(irt.close.iloc[-1])
-                live_price,live_quote=_latest_crypto_quote(asset,float(primary_df.close.iloc[-1]),provider=provider_name,synthetic=use_synthetic,fallback_timestamp=primary_df["date"].iloc[-1])
+                # Display the local quote without changing USDT-denominated inference.
+                local_fallback=float(irt.close.iloc[-1]) if irt is not None else float(analysis_df.close.iloc[-1])
+                local_timestamp=irt["date"].iloc[-1] if irt is not None else analysis_df["date"].iloc[-1]
+                live_price,live_quote=_latest_crypto_quote(
+                    asset,local_fallback,provider=provider_name,
+                    synthetic=use_synthetic,fallback_timestamp=local_timestamp
+                )
                 report.metadata["price_quote"]=live_quote
                 report.metadata["data_source"]=dict(source_info)
-                report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if primary_is_nobitex and not cross.empty else {}
+                report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if has_dual_nobitex and not cross.empty else {}
                 report.metadata["data_sources"] = {
                     "crypto_history": source_info.get("primary_provider"),
+                    "analysis_quote": analysis_quote,
+                    "local_quote": "IRT" if irt is not None else None,
                     "usdt_irt_intraday": crypto_fx.attrs.get("provider") if crypto_fx is not None else None,
                     "usdt_irt_daily_reference": fx.attrs.get("provider") if fx is not None else None,
                     "usd_free_market_irt": usd_irr.attrs.get("provider") if usd_irr is not None else None,
                 }
                 report.metadata["evidence_snapshot"] = {
-                    "primary_history_last": float(primary_df.close.iloc[-1]),
-                    "primary_history_unit": "IRT_toman" if primary_is_nobitex else "USDT",
+                    "analysis_pair": f"{asset}/{analysis_quote}",
+                    "primary_history_last": float(analysis_df.close.iloc[-1]),
+                    "primary_history_unit": analysis_quote,
+                    "usdt_history_last": float(usdt.close.iloc[-1]) if usdt is not None else None,
+                    "irt_history_last": float(irt.close.iloc[-1]) if irt is not None else None,
                     "usdt_irt_intraday_last": float(crypto_fx.close.iloc[-1]) if crypto_fx is not None and not crypto_fx.empty else None,
                     "usdt_irt_daily_reference_last": float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None,
                     "usd_free_market_irt_last": float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,
                 }
-                report.metadata["_ai_price_history"]=primary_df.tail(168).copy()
-                report.metadata["_ai_cross_history"]=cross.tail(120).copy() if primary_is_nobitex and not cross.empty else None
+                report.metadata["_ai_price_history"]=analysis_df.tail(168).copy()
+                report.metadata["_ai_cross_history"]=cross.tail(120).copy() if has_dual_nobitex and not cross.empty else None
                 reports.append((report,float(live_price)))
             except Exception as exc:
                 required_failures.append({"provider":f"تحلیل {asset}","error":f"{type(exc).__name__}: {exc}"[:420]})

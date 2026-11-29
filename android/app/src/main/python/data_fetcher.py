@@ -909,7 +909,10 @@ def align_time_series(dfs: dict, tolerance: str | None = None, date_col: str = "
         if df is None or df.empty or date_col not in df.columns:
             return dfs  # داده کافی برای alignment نیست - بدون تغییر برگردون
         d = df.copy()
-        d[date_col] = pd.to_datetime(d[date_col], utc=True, errors="coerce")
+        # Normalize timezone-aware values before merge_asof. Pandas 3.x can
+        # infer microsecond/second resolution independently for each provider;
+        # merge_asof rejects otherwise-compatible timestamps with different units.
+        d[date_col] = pd.to_datetime(d[date_col], utc=True, errors="coerce").astype("datetime64[ns, UTC]")
         d = d.dropna(subset=[date_col]).sort_values(date_col).reset_index(drop=True)
         prepared[k] = d
 

@@ -27,7 +27,7 @@ def test_free_market_usd_and_usdt_history_reach_fund_factor_engine():
     assert _has_factor(report, "روند دلار آزاد بازار ایران")
 
 
-def test_free_market_usd_and_usdt_history_reach_crypto_factor_engine():
+def test_free_market_usd_and_usdt_history_are_context_only_for_crypto():
     crypto = generate_synthetic_data(90, seed=706, start_price=60_000)
     usdt_irt = generate_synthetic_data(90, seed=707, start_price=300_000)
     usd_free = generate_synthetic_data(90, seed=708, start_price=300_000)
@@ -40,5 +40,10 @@ def test_free_market_usd_and_usdt_history_reach_crypto_factor_engine():
         usd_free_market_df=usd_free,
     )
 
-    assert _has_factor(report, "افت ارزش ریال (تتر)")
-    assert _has_factor(report, "روند دلار آزاد بازار ایران")
+    # FX references remain available for audit but are not directional votes.
+    assert not _has_factor(report, "افت ارزش ریال (تتر)")
+    assert not _has_factor(report, "روند دلار آزاد بازار ایران")
+    context = report.metadata["currency_context"]
+    assert context["directional_influence"] is False
+    assert context["usdt_irt"]["available"] is True
+    assert context["usd_free_market_irt"]["available"] is True

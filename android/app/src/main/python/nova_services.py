@@ -186,6 +186,8 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "learning_selection": _safe_json(metadata.get("learning_selection", "none")),
         "source_quality": _safe_json(metadata.get("source_quality", {})),
         "quotes": _safe_json(metadata.get("quotes", {})),
+        "currency_context": _safe_json(metadata.get("currency_context", {})),
+        "dual_quote_alignment": _safe_json(metadata.get("dual_quote_alignment", {})),
         "cross_market_latest": _safe_json(metadata.get("cross_market_latest", {})),
         "evidence_snapshot": _safe_json(metadata.get("evidence_snapshot", {})),
         "web_research": _safe_json(metadata.get("web_research", {})),

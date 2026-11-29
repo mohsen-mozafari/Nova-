@@ -1345,3 +1345,85 @@ def test_missing_optional_web_and_news_does_not_silence_chart_direction():
     assert signal["recommendation"] == "BUY"
     assert "partial_evidence_coverage" in signal["limitations"]
     assert signal["evidence_coverage"] < signal["minimum_directional_coverage"]
+
+
+
+def test_android_dual_quote_crypto_analysis_prefers_usdt_history():
+    """The on-device watchlist must analyze USDT candles and retain IRT as a separate quote."""
+    watchlist = _load_android_module(
+        "_nova_dual_quote_watchlist_selection_test", "watchlist_analysis.py"
+    )
+    usdt = pd.DataFrame({"date": pd.date_range("2026-01-01", periods=40, freq="D", tz="UTC"),
+                         "close": [100.0 + i for i in range(40)]})
+    irt = pd.DataFrame({"date": pd.date_range("2026-01-01", periods=40, freq="D", tz="UTC"),
+                        "close": [300_000.0 + 1_000.0 * i for i in range(40)]})
+
+    analysis, local_quote, quote_code = watchlist._crypto_analysis_series(usdt, irt)
+    assert analysis is usdt
+    assert local_quote is irt
+    assert quote_code == "USDT"
+
+    fallback_analysis, fallback_local, fallback_code = watchlist._crypto_analysis_series(None, irt)
+    assert fallback_analysis is irt
+    assert fallback_local is None
+    assert fallback_code == "IRT"
+
+
+def test_android_crypto_fx_references_do_not_change_directional_factor_score():
+    """Identical FX movement must not add the same directional vote to BTC and ETH USDT analysis."""
+    engine = _load_android_module(
+        "_nova_crypto_fx_context_only_test", "multi_factor.py"
+    )
+    dates = pd.date_range("2026-01-01", periods=100, freq="D", tz="UTC")
+    base_close = [100.0 + i * 0.35 + (i % 6) * 0.12 for i in range(100)]
+
+    def frame(close):
+        return pd.DataFrame({
+            "date": dates, "open": close,
+            "high": [value * 1.01 for value in close],
+            "low": [value * 0.99 for value in close],
+            "close": close,
+            "volume": [1000.0 + (i % 9) * 25.0 for i in range(100)],
+        })
+
+    price = frame(base_close)
+    usdt_irt = frame([280_000.0 + i * 350.0 for i in range(100)])
+    usd_free = frame([275_000.0 + i * 300.0 for i in range(100)])
+
+    without_fx = engine.analyze_crypto("BTC/Nobitex", price, use_news=False)
+    with_fx = engine.analyze_crypto(
+        "BTC/Nobitex", price, use_news=False,
+        usd_free_market_df=usd_free, usdt_irt_reference_df=usdt_irt,
+    )
+    names = {item.name for item in with_fx.factors}
+    assert "افت ارزش ریال (تتر)" not in names
+    assert "روند دلار آزاد بازار ایران" not in names
+    assert with_fx.final_score == without_fx.final_score
+    assert with_fx.metadata["currency_context"]["directional_influence"] is False
+    assert with_fx.metadata["currency_context"]["usdt_irt"]["available"] is True
+
+
+def test_android_cross_market_alignment_normalizes_mixed_datetime_resolutions(monkeypatch):
+    """Normalize Pandas timestamp resolutions before point-in-time merge_asof."""
+    android_data_fetcher = _load_android_module(
+        "_nova_mixed_timestamp_fetcher_test", "data_fetcher.py"
+    )
+    android_multi_factor = _load_android_module(
+        "_nova_mixed_timestamp_factor_test", "multi_factor.py"
+    )
+    dates_ns = pd.date_range("2026-01-01", periods=60, freq="D", tz="UTC").astype("datetime64[ns, UTC]")
+    dates_us = dates_ns.astype("datetime64[us, UTC]")
+    fund = pd.DataFrame({"date": dates_ns, "close": [100.0 + i * 0.2 for i in range(60)]})
+    metal = pd.DataFrame({"date": dates_us, "close": [200.0 + i * 0.1 for i in range(60)]})
+
+    aligned = android_data_fetcher.align_time_series({"fund": fund, "global": metal}, tolerance="1D")
+    assert len(aligned["fund"]) == 60
+    assert len(aligned["global"]) == 60
+    assert str(aligned["fund"]["date"].dtype) == "datetime64[ns, UTC]"
+    assert str(aligned["global"]["date"].dtype) == "datetime64[ns, UTC]"
+
+    import sys
+    monkeypatch.setitem(sys.modules, "data_fetcher", android_data_fetcher)
+    factors = android_multi_factor.relative_strength_factor(fund, metal, lookback=20)
+    assert factors.metadata["alignment"] == "strict"
+    assert factors.weight == 1.0

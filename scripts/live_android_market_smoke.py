@@ -125,6 +125,16 @@ def main() -> int:
                 "price_is_live": item.get("price_is_live"),
                 "price_updated_at": item.get("price_updated_at"),
                 "internal_research_signal": item.get("internal_research_signal"),
+                "decision": {
+                    "code": item.get("decision_code"),
+                    "risk_gate": (item.get("final_decision") or {}).get("risk_gate"),
+                    "reason": (item.get("final_decision") or {}).get("reasoning"),
+                    "factor_score": (item.get("final_decision") or {}).get("factor_score"),
+                    "directional_factor_count": (item.get("final_decision") or {}).get("directional_factor_count"),
+                    "directional_factor_support_pct": (item.get("final_decision") or {}).get("directional_factor_support_pct"),
+                    "trade_quality_score": (item.get("final_decision") or {}).get("trade_quality_score"),
+                    "decision_basis": (item.get("final_decision") or {}).get("decision_basis"),
+                },
             }
             for item in assets
         ],
@@ -147,6 +157,31 @@ def main() -> int:
         "both_fresh_and_toman": fx_quotes_ok,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    decision_matrix = []
+    for item in assets:
+        final = item.get("final_decision") if isinstance(item.get("final_decision"), dict) else {}
+        research = item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        decision_matrix.append({
+            "symbol": item.get("symbol"),
+            "research_recommendation": research.get("recommendation"),
+            "research_score": research.get("score"),
+            "decision_code": item.get("decision_code"),
+            "risk_gate": final.get("risk_gate"),
+            "wait_reason": final.get("reasoning") if item.get("decision_code") == "WAIT" else None,
+            "factor_score": final.get("factor_score"),
+            "directional_factor_count": final.get("directional_factor_count"),
+            "directional_factor_support_pct": final.get("directional_factor_support_pct"),
+            "trade_quality_score": final.get("trade_quality_score"),
+            "decision_basis": final.get("decision_basis"),
+        })
+    print(json.dumps({
+        "stage": "four_asset_decision_matrix",
+        "assets": decision_matrix,
+        "wait_count": sum(1 for item in decision_matrix if item["decision_code"] == "WAIT"),
+        "buy_count": sum(1 for item in decision_matrix if item["decision_code"] == "BUY"),
+        "sell_count": sum(1 for item in decision_matrix if item["decision_code"] == "SELL"),
+        "note": "WAIT is evaluated per asset from the recorded risk gate; this smoke test reports reasons without forcing a trade signal.",
+    }, ensure_ascii=False, indent=2, default=str))
 
     signals_present = len(assets) == 4 and all(
         isinstance(item.get("internal_research_signal"), dict)

@@ -1,16 +1,18 @@
-# NOVA Android 15.15.6 — learning and news reliability
+# NOVA Android 15.15.7 — learning memory and release reliability
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
 
-## 15.15.6 — learning and news reliability
+## 15.15.7 — learning memory and release reliability
 
-- News cards appear before optional provider diagnostics; null values are not rendered as textual errors.
-- Firecrawl retries a connection-establishment timeout once and does not retry read timeouts.
-- First-time learned champions must beat the equal-weight baseline and earn positive net return after round-trip costs.
-- Rejected learning challengers are not persisted as champion weights.
-- The bundled Android learner and desktop learner are covered by separate regression tests.
-- Android package metadata: versionCode 197 / versionName 15.15.6.
+- Release/Debug status is detected from the installed Android package instead of hard-coded release-page text.
+- The updater discovers stable GitHub Releases, compares semantic versions, and offers only a newer APK asset.
+- Valid per-asset research observations are journaled even when a separate report-wide trade gate blocks BUY/SELL; observation rows remain NO_ACTION.
+- The learning archive retains raw factor scores/weights, source quality, analysis timestamp and horizon. A guarded backfill imports only complete live four-asset archive rows with raw features; older archives that kept only transformed scores are excluded to avoid feedback leakage.
+- Duplicate observations from the same market timestamp and raw feature snapshot are deduplicated.
+- Learning UI separates total observations, resolved outcomes, unresolved rows and safely recovered archive rows. Champion promotion still requires independent walk-forward validation and baseline superiority.
+- Live four-asset smoke output exposes each asset's WAIT reason, factor score, aligned factor count and support percentage without weakening safety thresholds.
+- Android package metadata: versionCode 198 / versionName 15.15.7.
 
 ## 15.11.6 — quality-gated evidence coverage
 

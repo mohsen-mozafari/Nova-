@@ -2226,3 +2226,45 @@ def test_learning_reports_per_context_sample_shortfall_separately(tmp_path, monk
     assert set(result["contexts_below_minimum"].values()) == {60}
     assert not (tmp_path / "weights.json").exists()
     assert not (tmp_path / "health.json").exists()
+
+
+def test_ai_health_probe_uses_real_provider_failover_without_exposing_keys(monkeypatch):
+    import types
+
+    router = types.ModuleType("ai_router")
+    router.provider_status = lambda: {"ready_count": 1, "active_provider": "xai"}
+    router.get_opinion = lambda symbol, evidence: {
+        "status": "success",
+        "provider": "xai",
+        "provider_label": "Grok / xAI",
+        "model": "grok-test",
+        "fallback": False,
+        "attempts": [{"provider": "xai", "status": "success"}],
+    }
+    router._redact_provider_error = lambda value: str(value).replace("secret-test-token", "[REDACTED]")
+    monkeypatch.setitem(sys.modules, "ai_router", router)
+    health = _load_android_module("_nova_ai_provider_health_test", "integration_health.py")
+
+    result = health.probe_ai_provider_chain()
+
+    assert result.status == "PASS"
+    assert result.name == "ai_provider_chain"
+    assert "xAI" in result.detail
+    assert "grok-test" in result.detail
+    assert "secret-test-token" not in result.detail
+
+
+def test_ai_health_probe_skips_cleanly_when_no_provider_is_configured(monkeypatch):
+    import types
+
+    router = types.ModuleType("ai_router")
+    router.provider_status = lambda: {"ready_count": 0, "active_provider": None}
+    router.get_opinion = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network call must not run"))
+    router._redact_provider_error = lambda value: str(value)
+    monkeypatch.setitem(sys.modules, "ai_router", router)
+    health = _load_android_module("_nova_ai_provider_health_empty_test", "integration_health.py")
+
+    result = health.probe_ai_provider_chain()
+
+    assert result.status == "SKIP"
+    assert "save at least one API key" in result.detail

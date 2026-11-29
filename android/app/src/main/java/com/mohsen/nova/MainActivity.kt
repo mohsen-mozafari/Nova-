@@ -3348,6 +3348,7 @@ private fun NewsPage(
                             val statusLabel = when (statusCode) {
                                 "connected" -> "دریافت شد"
                                 "empty" -> "اتصال برقرار بود؛ خبر مرتبطی پیدا نشد"
+                                "partial" -> "دریافت ناقص"
                                 "not_configured" -> "کلید اختیاری تنظیم نشده"
                                 "deferred" -> "در نوبت بعدی جست‌وجو"
                                 else -> "خطا در دریافت"
@@ -3355,6 +3356,7 @@ private fun NewsPage(
                             val statusColor = when (statusCode) {
                                 "connected" -> MaterialTheme.colorScheme.primary
                                 "failed" -> MaterialTheme.colorScheme.error
+                                "partial" -> MaterialTheme.colorScheme.tertiary
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                             Text(

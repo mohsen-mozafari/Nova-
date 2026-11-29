@@ -1990,3 +1990,23 @@ def test_android_rejected_first_challenger_is_not_persisted(tmp_path, monkeypatc
     assert result["contexts_rejected"] == 1
     assert not (tmp_path / "weights.json").exists()
     assert not (tmp_path / "health.json").exists()
+
+
+def test_android_package_and_python_runtime_versions_stay_synchronized():
+    import re
+
+    root = Path(__file__).parent
+    gradle = (root / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    desktop_version = (root / "VERSION.py").read_text(encoding="utf-8")
+    android_version = (
+        root / "android" / "app" / "src" / "main" / "python" / "VERSION.py"
+    ).read_text(encoding="utf-8")
+
+    version_code = re.search(r"versionCode\s*=\s*(\d+)", gradle)
+    version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+    assert version_code and version_code.group(1) == "197"
+    assert version_name and version_name.group(1) == "15.15.6"
+    assert '__version__ = "15.15.6"' in desktop_version
+    assert '__version__ = "15.15.6"' in android_version
+    assert "NOVA 15.15.6" in desktop_version
+    assert "NOVA 15.15.6" in android_version

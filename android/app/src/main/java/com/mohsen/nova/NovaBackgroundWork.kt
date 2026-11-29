@@ -1,0 +1,325 @@
+package com.mohsen.nova
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+internal object NovaBackgroundScheduler {
+    const val PREFS = "nova_local_ui_state"
+    const val ENABLED_KEY = "background_enabled"
+    private const val PERIODIC_NAME = "nova_background_market_research_v1"
+    private const val INTERVAL_MINUTES = 15L
+
+    fun enable(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
+            .build()
+        val request = PeriodicWorkRequestBuilder<NovaBackgroundWorker>(
+            INTERVAL_MINUTES, TimeUnit.MINUTES
+        )
+            .setConstraints(constraints)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+            .addTag(PERIODIC_NAME)
+            .build()
+        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            PERIODIC_NAME,
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
+    }
+
+    fun disable(context: Context) {
+        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_NAME)
+        WorkManager.getInstance(context.applicationContext).cancelUniquePeriodicWork(PERIODIC_NAME)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(ENABLED_KEY, false).apply()
+    }
+
+    fun ensureEnabled(context: Context) {
+        val enabled = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(ENABLED_KEY, false)
+        if (enabled) enable(context)
+    }
+}
+
+internal class NovaBackgroundWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val context = applicationContext
+        val prefs = context.getSharedPreferences(NovaBackgroundScheduler.PREFS, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(NovaBackgroundScheduler.ENABLED_KEY, false)) {
+            return@withContext Result.success()
+        }
+
+        val stateFile = File(context.filesDir, "nova_state/background_state.json")
+        val oldState = readJson(stateFile)
+        val wasInterrupted = oldState.optString("status") == "running"
+        writeState(stateFile, JSONObject()
+            .put("status", "running")
+            .put("stage", "refreshing_current_market_data")
+            .put("started_at", System.currentTimeMillis())
+            .put("recovered_interrupted_cycle", wasInterrupted)
+            .put("attempt", runAttemptCount + 1)
+            .put("note", "هر اجرا با مظنه‌های تازه شروع می‌شود؛ گزارش‌های تکمیل‌شدهٔ قبلی بازپخش نمی‌شوند."))
+
+        try {
+            val gemini = SecretVault.get(context, "gemini").orEmpty()
+            val xai = SecretVault.get(context, "xai").orEmpty()
+            val cloudflareToken = SecretVault.get(context, "cloudflare_token").orEmpty()
+            val cloudflareAccount = SecretVault.get(context, "cloudflare_account").orEmpty()
+            val openRouter = SecretVault.get(context, "openrouter").orEmpty()
+            val firecrawl = SecretVault.get(context, "firecrawl").orEmpty()
+            val aiConfigured = gemini.isNotBlank() || xai.isNotBlank() ||
+                (cloudflareToken.isNotBlank() && cloudflareAccount.isNotBlank()) ||
+                openRouter.isNotBlank()
+
+            val stateDir = File(context.filesDir, "nova_state").absolutePath
+            val init = JSONObject(PythonBridge.initialize(
+                stateDir, gemini, xai, cloudflareToken, cloudflareAccount, openRouter, firecrawl
+            ))
+            if (!init.optBoolean("ok", false)) {
+                throw IOException(init.optString("error", "NOVA initialization failed"))
+            }
+
+            val quoteRaw = PythonBridge.call("market_sources_json")
+            val quoteRoot = JSONObject(quoteRaw)
+            if (!quoteRoot.optBoolean("ok", false)) {
+                throw IOException(quoteRoot.optString("error", "Market quote refresh failed"))
+            }
+            writeSnapshot(context, "market_sources.json", quoteRaw)
+            writeState(stateFile, JSONObject()
+                .put("status", "running")
+                .put("stage", "analyzing_fresh_market_snapshot")
+                .put("started_at", oldState.optLong("started_at", System.currentTimeMillis()))
+                .put("market_refreshed_at", System.currentTimeMillis())
+                .put("recovered_interrupted_cycle", wasInterrupted)
+                .put("attempt", runAttemptCount + 1))
+
+            // Do not backfill historical runs. Each worker execution pulls current provider
+            // quotes first, then computes one fresh, paper-only watchlist analysis.
+            val analysisRaw = PythonBridge.call(
+                "analysis_json", false, true, aiConfigured, true, true
+            )
+            val analysisRoot = JSONObject(analysisRaw)
+            if (!analysisRoot.optBoolean("ok", false)) {
+                throw IOException(analysisRoot.optString("error", "NOVA analysis failed"))
+            }
+            val payload = analysisRoot.optJSONObject("result")
+                ?: throw IOException("NOVA analysis returned no result payload")
+            if (payload.optBoolean("is_synthetic", false)) {
+                throw IOException("Synthetic data cannot trigger background signal notifications")
+            }
+
+            writeSnapshot(context, "analysis.json", analysisRaw)
+            writeState(stateFile, JSONObject()
+                .put("status", "running")
+                .put("stage", "checking_important_directional_signals")
+                .put("started_at", oldState.optLong("started_at", System.currentTimeMillis()))
+                .put("market_refreshed_at", System.currentTimeMillis())
+                .put("analysis_generated_at", payload.optString("generated_at"))
+                .put("asset_count", payload.optInt("asset_count", 0))
+                .put("recovered_interrupted_cycle", wasInterrupted)
+                .put("attempt", runAttemptCount + 1))
+
+            val notificationCount = notifyImportantSignals(context, payload)
+            writeState(stateFile, JSONObject()
+                .put("status", "completed")
+                .put("stage", "idle_until_next_scheduled_cycle")
+                .put("completed_at", System.currentTimeMillis())
+                .put("analysis_generated_at", payload.optString("generated_at"))
+                .put("asset_count", payload.optInt("asset_count", 0))
+                .put("notifications_sent", notificationCount)
+                .put("recovered_interrupted_cycle", wasInterrupted)
+                .put("note", "تحلیل تازه ذخیره شد؛ فقط کار زمان‌بندی‌شدهٔ بعدی اجرا می‌شود."))
+            Result.success()
+        } catch (error: Exception) {
+            writeState(stateFile, JSONObject()
+                .put("status", "retry_scheduled")
+                .put("stage", "waiting_for_network_or_provider")
+                .put("updated_at", System.currentTimeMillis())
+                .put("attempt", runAttemptCount + 1)
+                .put("error", "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500))
+                .put("note", "خروجی‌های ذخیره‌شده حفظ شدند؛ تلاش بعدی دوباره با مظنه‌های جدید شروع می‌شود."))
+            if (runAttemptCount < 4) Result.retry() else Result.failure()
+        }
+    }
+
+    private fun notifyImportantSignals(context: Context, payload: JSONObject): Int {
+        if (!payload.optBoolean("complete_watchlist", false) || payload.optInt("asset_count", 0) < 4) {
+            return 0
+        }
+        val assets = payload.optJSONArray("assets") ?: JSONArray()
+        val prefs = context.getSharedPreferences("nova_signal_notifications", Context.MODE_PRIVATE)
+        val previouslyNotified = prefs.getStringSet("keys", emptySet()).orEmpty().toMutableSet()
+        val additions = mutableSetOf<String>()
+        var sent = 0
+
+        for (index in 0 until assets.length()) {
+            val asset = assets.optJSONObject(index) ?: continue
+            val signal = asset.optJSONObject("internal_research_signal") ?: continue
+            val direction = signal.optString("recommendation")
+            if (direction != "BUY" && direction != "SELL") continue
+
+            val gate = asset.optJSONObject("decision_gate") ?: continue
+            if (gate.optString("status") != "READY") continue
+            val finalDecision = asset.optJSONObject("final_decision") ?: JSONObject()
+            if (finalDecision.optString("risk_gate").startsWith("blocked", ignoreCase = true)) continue
+
+            val coverage = signal.optDouble("evidence_coverage", 0.0)
+            val dataQuality = signal.optDouble("data_quality", asset.optDouble("data_quality", 0.0))
+            val strength = signal.optDouble("evidence_strength_pct", 0.0)
+            if (coverage < 0.75 || dataQuality < 0.55 || strength < 15.0) continue
+
+            val quote = asset.optJSONObject("price_quote") ?: JSONObject()
+            if (quote.optString("timestamp_status") == "unverified") continue
+            val quoteAge = quote.optDouble("age_seconds", -1.0)
+            if (quoteAge > 24.0 * 60.0 * 60.0) continue
+
+            val symbol = asset.optString("symbol", "دارایی")
+            val asOf = asset.optString("as_of", payload.optString("generated_at"))
+            val timeBucket = asOf.take(13).ifBlank { payload.optString("generated_at").take(13) }
+            val dedupeKey = "$symbol|$direction|$timeBucket"
+            if (dedupeKey in previouslyNotified) continue
+
+            NovaSignalNotifications.post(
+                context = context,
+                symbol = symbol,
+                direction = direction,
+                evidenceStrength = strength,
+                evidenceCoverage = coverage,
+                asOf = asOf
+            )
+            additions.add(dedupeKey)
+            sent++
+        }
+
+        if (additions.isNotEmpty()) {
+            val updated = (previouslyNotified + additions).toList().takeLast(120).toSet()
+            prefs.edit().putStringSet("keys", updated).apply()
+        }
+        return sent
+    }
+
+    private fun writeSnapshot(context: Context, name: String, value: String) {
+        if (value.isBlank() || value.length > 8 * 1024 * 1024) return
+        val directory = File(context.filesDir, "nova_state/ui_cache")
+        if (!directory.exists()) directory.mkdirs()
+        val target = File(directory, name)
+        val temporary = File(directory, "$name.tmp")
+        temporary.writeText(value, Charsets.UTF_8)
+        if (!temporary.renameTo(target)) {
+            target.writeText(value, Charsets.UTF_8)
+            temporary.delete()
+        }
+    }
+
+    private fun writeState(file: File, value: JSONObject) {
+        try {
+            file.parentFile?.mkdirs()
+            val temp = File(file.parentFile, file.name + ".tmp")
+            temp.writeText(value.toString(), Charsets.UTF_8)
+            if (!temp.renameTo(file)) {
+                file.writeText(value.toString(), Charsets.UTF_8)
+                temp.delete()
+            }
+        } catch (_: Exception) { }
+    }
+
+    private fun readJson(file: File): JSONObject = try {
+        if (file.isFile && file.length() < 64 * 1024) JSONObject(file.readText(Charsets.UTF_8))
+        else JSONObject()
+    } catch (_: Exception) { JSONObject() }
+}
+
+internal object NovaSignalNotifications {
+    const val EXTRA_SIGNAL_SYMBOL = "com.mohsen.nova.extra.SIGNAL_SYMBOL"
+    private const val CHANNEL_ID = "nova_important_market_signals"
+
+    fun ensureChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "هشدارهای مهم پژوهشی NOVA",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "اعلان‌های جهت‌دار مهم از تحلیل فقط‌شبیه‌سازی NOVA"
+                enableVibration(true)
+            }
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun post(
+        context: Context,
+        symbol: String,
+        direction: String,
+        evidenceStrength: Double,
+        evidenceCoverage: Double,
+        asOf: String
+    ) {
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val isBuy = direction == "BUY"
+        val actionText = if (isBuy) "تمایل صعودی · خرید آزمایشی" else "تمایل نزولی · فروش آزمایشی"
+        val title = "NOVA · هشدار پژوهشی مهم"
+        val body = "$symbol: $actionText"
+        val details = "قدرت شواهد: ${evidenceStrength.toInt()}٪ · پوشش شواهد: ${(evidenceCoverage * 100).toInt()}٪. برای دیدن دلایل، محدودیت‌ها و منابع، گزارش را داخل برنامه باز کن. این اعلان سفارش یا توصیهٔ معاملهٔ واقعی نیست."
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            putExtra(EXTRA_SIGNAL_SYMBOL, symbol)
+        }
+        val requestCode = (symbol + direction + asOf.take(13)).hashCode()
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(context, CHANNEL_ID)
+        } else {
+            Notification.Builder(context).setPriority(Notification.PRIORITY_HIGH)
+        }
+        val notification = builder
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText("$body\n$details"))
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_STATUS)
+            .setOnlyAlertOnce(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java)
+            .notify(requestCode, notification)
+    }
+}

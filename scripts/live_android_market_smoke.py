@@ -28,7 +28,7 @@ for name in (
 state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
 os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 
-from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json  # noqa: E402
+from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json, news_json  # noqa: E402
 
 
 def main() -> int:
@@ -70,6 +70,20 @@ def main() -> int:
     if not initialized.get("ok"):
         print(json.dumps({"stage": "initialize", "response": initialized}, ensure_ascii=False))
         return 3
+
+    # Exercise the exact Android news bridge independently from Firecrawl.
+    # RSS and publisher RSS must still return useful articles with no API key.
+    news_raw = news_json("all", 40, False)
+    try:
+        news_payload = json.loads(news_raw)
+        news_result = news_payload.get("result") or {}
+        news_articles = news_result.get("articles") or []
+        news_status = news_result.get("source_status") or []
+    except Exception as exc:
+        news_payload = {"ok": False, "error": f"news_json_decode_failed: {exc}"}
+        news_result = {}
+        news_articles = []
+        news_status = []
 
     fx_raw = market_sources_json()
     try:
@@ -121,6 +135,22 @@ def main() -> int:
     report = {
         "stage": "complete",
         "initialize": initialized,
+        "news_without_firecrawl": {
+            "ok": news_payload.get("ok", False),
+            "count": len(news_articles),
+            "declared_count": news_result.get("count"),
+            "iranian_publishers_present": news_result.get("iranian_sources_present"),
+            "international_publishers_present": news_result.get("international_sources_present"),
+            "source_counts": news_result.get("source_counts"),
+            "source_status": [{
+                "publisher": item.get("publisher"),
+                "status": item.get("status"),
+                "count": item.get("count"),
+                "error": item.get("error"),
+            } for item in news_status if isinstance(item, dict)],
+            "errors": news_result.get("errors"),
+            "message": news_result.get("message"),
+        },
         "data_mode": result.get("data_mode"),
         "asset_count": result.get("asset_count"),
         "required_asset_count": result.get("required_asset_count"),
@@ -260,6 +290,30 @@ def main() -> int:
         "note": "An insufficient_data learner status is valid before 120 resolved observations in that specific context; the learning endpoint itself must complete successfully.",
     }, ensure_ascii=False))
 
+    news_source_ok = bool(
+        news_payload.get("ok") is True
+        and isinstance(news_articles, list)
+        and len(news_articles) == int(news_result.get("count", len(news_articles)) or 0)
+    )
+    news_has_headlines = len(news_articles) > 0
+    print(json.dumps({
+        "stage": "news_feed_validation",
+        "ok": news_source_ok and news_has_headlines,
+        "api_key_free_rss_count": len(news_articles),
+        "iranian_publishers_present": news_result.get("iranian_sources_present"),
+        "international_publishers_present": news_result.get("international_sources_present"),
+        "source_counts": news_result.get("source_counts"),
+        "source_status": [{
+            "publisher": item.get("publisher"),
+            "status": item.get("status"),
+            "count": item.get("count"),
+            "error": item.get("error"),
+        } for item in news_status if isinstance(item, dict)],
+        "errors": news_result.get("errors"),
+        "message": news_result.get("message"),
+        "note": "The Android news_json bridge was executed with Firecrawl disabled; this isolates free RSS feeds and publisher filters.",
+    }, ensure_ascii=False, default=str))
+
     signals_present = len(assets) == 4 and all(
         isinstance(item.get("internal_research_signal"), dict)
         and item["internal_research_signal"].get("recommendation") in {"BUY", "SELL", "WAIT"}
@@ -345,6 +399,8 @@ def main() -> int:
         and fx_quotes_ok
         and not journal_missing
         and learning_cycle_ok
+        and news_source_ok
+        and news_has_headlines
     ) else 2
 
 

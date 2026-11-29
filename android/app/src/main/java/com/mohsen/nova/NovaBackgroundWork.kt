@@ -121,6 +121,7 @@ internal class NovaBackgroundWorker(
                     .put("recovered_interrupted_cycle", wasInterrupted)
                     .put("attempt", runAttemptCount + 1))
                 learningStatus = "attempted"
+                var stampLearningAttempt = false
                 try {
                     val learningRaw = PythonBridge.call("learning_json", true, 120)
                     val learningRoot = JSONObject(learningRaw)
@@ -133,16 +134,21 @@ internal class NovaBackgroundWorker(
                             " · resolved_outcomes=" + learningResult.optInt("outcomes_updated", 0) +
                             " · evaluated=" + performance.optInt("resolved", 0) +
                             " · direction_accuracy=" + performance.optString("direction_accuracy_pct", "—") + "%"
+                        stampLearningAttempt = true
                     } else {
                         learningStatus = "failed"
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     learningStatus = "failed"
                 } finally {
-                    // Stamp only after the attempt returns. If Android force-stops
-                    // the worker mid-check, the next launch retries this unfinished
-                    // evaluation instead of silently skipping a whole day.
-                    learningPrefs.edit().putLong("last_attempt_at", System.currentTimeMillis()).apply()
+                    // Stamp only a completed bridge response. If Android force-stops
+                    // or cancels the worker mid-check, the next launch retries this
+                    // unfinished evaluation instead of silently skipping a day.
+                    if (stampLearningAttempt) {
+                        learningPrefs.edit().putLong("last_attempt_at", System.currentTimeMillis()).apply()
+                    }
                 }
             }
 

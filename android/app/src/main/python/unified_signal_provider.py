@@ -43,9 +43,9 @@ class UnifiedCryptoSignalProvider:
         if cross_df is None or cross_df.empty:
             return None
         left = price_df[["date"]].copy()
-        left["date"] = pd.to_datetime(left["date"], utc=True, errors="coerce")
+        left["date"] = pd.to_datetime(left["date"], utc=True, errors="coerce").astype("datetime64[ns, UTC]")
         right = cross_df.copy()
-        right["date"] = pd.to_datetime(right["date"], utc=True, errors="coerce")
+        right["date"] = pd.to_datetime(right["date"], utc=True, errors="coerce").astype("datetime64[ns, UTC]")
         return pd.merge_asof(
             left.sort_values("date"), right.sort_values("date"), on="date",
             direction="backward", tolerance=pd.Timedelta(tolerance_for_timeframe(infer_timeframe_minutes(price_df["date"]) or 1440, multiplier=CROSS_MARKET_MAX_AGE_MULTIPLIER)),

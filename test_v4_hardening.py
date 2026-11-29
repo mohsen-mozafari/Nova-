@@ -95,3 +95,19 @@ def test_unified_crypto_signal_provider_end_to_end(monkeypatch):
     assert out["signal"].iloc[-1] in (-1, 0, 1)
     assert provider.last_decision is not None
     assert provider.last_decision.decision_id
+
+
+
+def test_unified_provider_cross_feature_alignment_handles_mixed_timestamp_units():
+    import unified_signal_provider as usp
+
+    provider = usp.UnifiedCryptoSignalProvider("BTC/USDT")
+    price_df = _hourly_df(80, seed=101)
+    cross_df = _hourly_df(80, seed=102)
+    price_df["date"] = price_df["date"].astype("datetime64[us, UTC]")
+    cross_df["date"] = cross_df["date"].astype("datetime64[ns, UTC]")
+
+    aligned = provider._align_cross_features(price_df, cross_df)
+
+    assert len(aligned) == len(price_df)
+    assert str(aligned["date"].dtype) == "datetime64[ns, UTC]"

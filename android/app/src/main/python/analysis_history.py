@@ -82,8 +82,9 @@ def _compact_asset(asset: Any) -> dict:
         return {}
     out = _pick(asset, (
         "symbol", "price", "price_unit", "price_provider", "price_is_live",
-        "price_updated_at", "as_of", "as_of_source", "score", "factor_recommendation",
-        "horizon", "probability_status", "data_quality", "regime", "journal_id",
+        "price_updated_at", "observation_as_of", "as_of", "as_of_source", "score",
+        "factor_recommendation", "horizon", "horizon_days", "probability_status",
+        "data_quality", "regime", "journal_id",
     ))
     out["decision_gate"] = _pick(asset.get("decision_gate"), ("status", "reasons", "optional_missing"))
     out["decision_gate"]["reasons"] = _safe_list(out["decision_gate"].get("reasons"), 12)
@@ -94,7 +95,8 @@ def _compact_asset(asset: Any) -> dict:
     if "reasoning" in out["final_decision"]:
         out["final_decision"]["reasoning"] = _safe_text(out["final_decision"]["reasoning"], 700)
     out["internal_research_signal"] = _pick(asset.get("internal_research_signal"), (
-        "recommendation", "label", "evidence_strength_pct", "evidence_coverage",
+        "recommendation", "label", "score", "evidence_strength_pct",
+        "directional_strength_pct", "evidence_confidence_pct", "evidence_coverage",
         "chart_score", "news_score", "web_score", "method", "limitations",
     ))
     out["ai_second_opinion"] = _compact_ai(asset.get("ai_second_opinion"))
@@ -111,7 +113,9 @@ def _compact_asset(asset: Any) -> dict:
     out["factors"] = [{
         "name": _safe_text(item.get("name"), 100),
         "score": item.get("score"),
+        "raw_score": item.get("raw_score"),
         "weight": item.get("weight"),
+        "raw_weight": item.get("raw_weight"),
         "quality": item.get("quality"),
         "active": item.get("active"),
         "detail": _safe_text(item.get("detail"), 350),

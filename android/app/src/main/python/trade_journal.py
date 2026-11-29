@@ -101,7 +101,7 @@ def _json_safe(value):
     return str(value)
 
 
-def record_analysis(report, current_price: float, horizon_days: int = 5, ai_score: float = None, *, timeframe_minutes: int = 1440, horizon_spec=None, decision=None, ai_opinion=None) -> str:
+def record_analysis(report, current_price: float, horizon_days: int = 5, ai_score: float = None, *, timeframe_minutes: int = 1440, horizon_spec=None, decision=None, ai_opinion=None, prediction_kind="trade_candidate", research_signal=None) -> str:
     """Persist a prediction with explicit horizon semantics and auditable decision metadata."""
     from horizon import HorizonSpec
     entries = _load_journal()
@@ -148,6 +148,8 @@ def record_analysis(report, current_price: float, horizon_days: int = 5, ai_scor
         "decision_snapshot_path": str(snapshot_path),
         "provenance_root_hash": provenance.get("root_hash"),
         "date": now.isoformat(), "symbol": report.symbol,
+        "prediction_kind": str(prediction_kind or "trade_candidate"),
+        "research_signal": _json_safe(research_signal if research_signal is not None else report_meta.get("internal_research_signal", {})),
         "regime": str(getattr(report, "regime", "unknown") or report_meta.get("regime", {}).get("label", "unknown")),
         "learning_context": _json_safe(learned_context),
         "instrument_id": report_meta.get("instrument_id") or report.symbol,
@@ -225,6 +227,14 @@ def record_manual_outcome(entry_id: str, outcome_price: float = None,
 
 
 def _entry_direction(entry: dict) -> str:
+    # A saved research forecast is evaluated even when the separate risk gate blocked a trade action.
+    if str(entry.get("prediction_kind", "")) == "research_observation":
+        recommendation = str((entry.get("research_signal") or {}).get("recommendation", "WAIT")).upper()
+        if recommendation == "BUY":
+            return "buy"
+        if recommendation == "SELL":
+            return "sell"
+        return "hold"
     decision = entry.get("decision") or {}
     label = str(decision.get("label") or entry.get("recommendation") or "").lower()
     if "خرید" in label or label == "buy":

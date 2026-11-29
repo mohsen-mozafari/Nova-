@@ -1,5 +1,6 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
 from multi_horizon import fit_all_horizons
@@ -845,7 +846,8 @@ def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbo
     if usd is None: optional_missing.append("global_market_context_missing")
     if not use_news: optional_missing.append("news_not_requested")
     if not use_orderbook: optional_missing.append("orderbook_not_requested")
-    if use_ai and (not ai_results or len(ai_results)<len(reports or [])): optional_missing.append("ai_second_opinion_unavailable")
+    successful_ai = sum(1 for value in (ai_results or {}).values() if isinstance(value, dict) and str(value.get("status", "")).lower() == "success")
+    if use_ai and successful_ai < len(reports or []): optional_missing.append("ai_second_opinion_unavailable")
     return {
         "ok": bool(required_ok),
         "reasons": [] if required_ok else ["four_asset_reports_incomplete"],
@@ -1124,22 +1126,26 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
     # External web evidence is queried independently for each instrument.
     web_research_by_asset = {}
     if use_news and not use_synthetic and os.environ.get("FIRECRAWL_API_KEY", "").strip():
-        from mobile_research import firecrawl_search
-        for report, _price in reports:
+        from mobile_research import firecrawl_search, record_research_activity
+
+        def build_web_spec(report):
             symbol = str(getattr(report, "symbol", ""))
             if "BTC" in symbol.upper():
-                query, asset_key = "Bitcoin BTC spot market price liquidity ETF flows macro latest market research", "BTC"
-            elif "ETH" in symbol.upper():
-                query, asset_key = "Ethereum ETH spot market price network activity ETF flows macro latest market research", "ETH"
-            elif "سیلور" in symbol or "نقره" in symbol:
-                query, asset_key = "صندوق سیلور نقره ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی نقره", "سیلور"
-            else:
-                query, asset_key = "صندوق عیار طلا ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی طلا", "عیار"
+                return ("BTC", "Bitcoin BTC spot market price liquidity ETF flows macro latest market research", "btc")
+            if "ETH" in symbol.upper():
+                return ("ETH", "Ethereum ETH spot market price network activity ETF flows macro latest market research", "eth")
+            if "سیلور" in symbol or "نقره" in symbol:
+                return ("سیلور", "صندوق سیلور نقره ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی نقره", "silver")
+            return ("عیار", "صندوق عیار طلا ایران قیمت NAV معاملات TSETMC اخبار بازار جهانی طلا", "gold")
+
+        web_specs = [build_web_spec(report) for report, _price in reports]
+
+        def run_asset_web_search(spec):
+            asset_key, query, target_key = spec
             try:
                 result = firecrawl_search(query, limit=8)
                 payload = result if isinstance(result, dict) else {"results": []}
                 from news_analyzer import is_market_economic_news
-                target_key = "btc" if asset_key == "BTC" else "eth" if asset_key == "ETH" else "silver" if asset_key == "سیلور" else "gold"
                 raw_results = payload.get("results") or []
                 filtered_results = [
                     item for item in raw_results
@@ -1147,19 +1153,39 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                         item.get("title", ""), item.get("description", ""), target=target_key
                     )
                 ]
-                web_research_by_asset[asset_key] = {
+                normalized = {
                     **payload,
                     "results": filtered_results,
                     "count": len(filtered_results),
+                    "raw_count": len(raw_results),
                     "excluded_non_economic": max(0, len(raw_results) - len(filtered_results)),
                     "economic_market_filter": True,
-                    "asset": asset_key, "query": query,
+                    "asset": asset_key,
+                    "query": query,
+                    "status": "success",
                 }
+                record_research_activity(
+                    "جست‌وجوی وب مرتبط با تحلیل", "success",
+                    asset=asset_key, query=query, count=len(filtered_results),
+                    raw_count=len(raw_results), provider=payload.get("provider", "Firecrawl"),
+                    cached=bool(payload.get("cached", False)),
+                )
+                return asset_key, normalized
             except Exception as exc:
-                web_research_by_asset[asset_key] = {
-                    "results": [], "count": 0, "asset": asset_key, "query": query,
-                    "error": f"{type(exc).__name__}: {str(exc)[:220]}",
+                error = f"{type(exc).__name__}: {str(exc)[:220]}"
+                record_research_activity(
+                    "جست‌وجوی وب مرتبط با تحلیل", "failed",
+                    asset=asset_key, query=query, provider="Firecrawl", error=error,
+                )
+                return asset_key, {
+                    "results": [], "count": 0, "raw_count": 0,
+                    "asset": asset_key, "query": query, "status": "failed",
+                    "error": error,
                 }
+
+        with ThreadPoolExecutor(max_workers=max(1, min(4, len(web_specs)))) as executor:
+            for asset_key, payload in executor.map(run_asset_web_search, web_specs):
+                web_research_by_asset[asset_key] = payload
     for report, _price in reports:
         symbol = str(getattr(report, "symbol", ""))
         asset_key = "BTC" if "BTC" in symbol.upper() else (
@@ -1173,21 +1199,64 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
              "note": "جست‌وجوی وب مستقل برای این دارایی در دسترس نیست."},
         )
 
-    ai_results={}; decisions=[]
+    ai_results = {}
+    decisions = []
     if use_ai:
         from ai_second_opinion import get_independent_ai_opinion
-        for r,_ in reports:
+        from mobile_research import record_research_activity
+
+        def request_ai_opinion(pair):
+            report, _price = pair
             try:
-                ai_results[r.symbol]=get_independent_ai_opinion(
-                    r.symbol, evidence=_ai_evidence(
-                        r, r.metadata.get("quotes") or r.metadata.get("evidence_snapshot") or r.metadata.get("cross_market_latest"),
-                        price_df=r.metadata.get("_ai_price_history"),
-                        cross_df=r.metadata.get("_ai_cross_history"),
-                    )
+                opinion = get_independent_ai_opinion(
+                    report.symbol,
+                    evidence=_ai_evidence(
+                        report,
+                        report.metadata.get("quotes") or report.metadata.get("evidence_snapshot") or report.metadata.get("cross_market_latest"),
+                        price_df=report.metadata.get("_ai_price_history"),
+                        cross_df=report.metadata.get("_ai_cross_history"),
+                    ),
                 )
-            except Exception as e:
-                ai_failures.append({"provider":"AI second opinion","symbol":str(r.symbol),"error":f"{type(e).__name__}: {e}"[:320]})
-                print("AI رد شد:",e)
+                if not isinstance(opinion, dict):
+                    raise TypeError("AI provider returned a non-object response")
+                if str(opinion.get("status", "")).lower() != "success":
+                    error = str(opinion.get("summary") or opinion.get("errors") or "هیچ سرویس هوش مصنوعی پاسخ معتبر نداد")[:320]
+                    record_research_activity(
+                        "نظر دوم هوش مصنوعی", "failed",
+                        asset=str(report.symbol), provider=opinion.get("provider", ""),
+                        error=error, attempts=opinion.get("attempts", []),
+                    )
+                    return report.symbol, opinion, error
+                record_research_activity(
+                    "نظر دوم هوش مصنوعی", "success",
+                    asset=str(report.symbol), provider=opinion.get("provider_label") or opinion.get("provider", ""),
+                    model=opinion.get("model", ""), recommendation=opinion.get("recommendation", ""),
+                    confidence_pct=opinion.get("confidence_pct", 0),
+                )
+                return report.symbol, opinion, None
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"[:320]
+                failure = {
+                    "symbol": str(report.symbol), "status": "failed",
+                    "recommendation": "HOLD", "confidence_pct": 0,
+                    "summary": "نظر دوم هوش مصنوعی دریافت نشد؛ تحلیل مستقل NOVA ادامه دارد.",
+                    "error": error,
+                }
+                record_research_activity(
+                    "نظر دوم هوش مصنوعی", "failed",
+                    asset=str(report.symbol), provider="AI router", error=error,
+                )
+                return report.symbol, failure, error
+
+        with ThreadPoolExecutor(max_workers=max(1, min(4, len(reports)))) as executor:
+            for symbol, opinion, error in executor.map(request_ai_opinion, reports):
+                ai_results[symbol] = opinion
+                if error:
+                    ai_failures.append({
+                        "provider": str(opinion.get("provider_label") or opinion.get("provider") or "AI second opinion"),
+                        "symbol": str(symbol), "error": str(error)[:320],
+                        "attempts": opinion.get("attempts", []),
+                    })
     ids={}
     gate = _full_decision_evidence_gate(use_synthetic=use_synthetic, use_news=use_news, use_ai=use_ai, use_orderbook=use_orderbook, reports=reports, fx=fx, usd=usd, ai_results=ai_results)
     if not gate["ok"]:
@@ -1198,17 +1267,17 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         if DECISION_MODE != "research" and record_to_journal:
             record_to_journal = False
     for r,price in reports:
-        d = None
-        if r.symbol in ai_results:
-            from decision_engine import make_final_decision
-            d = make_final_decision(r, ai_results[r.symbol])
-            ai_score = d.ai_score
-            # Keep the full independent opinion available to the report UI.
-            r.metadata["ai_second_opinion"] = dict(ai_results[r.symbol]) if isinstance(ai_results[r.symbol], dict) else {"summary": str(ai_results[r.symbol])[:1200]}
-        else:
-            from decision_engine import make_final_decision
-            d = make_final_decision(r, {})
-            ai_score = None
+        from decision_engine import make_final_decision
+        opinion = ai_results.get(r.symbol)
+        opinion_is_successful = (
+            isinstance(opinion, dict)
+            and str(opinion.get("status", "")).lower() == "success"
+        )
+        d = make_final_decision(r, opinion if opinion_is_successful else {})
+        ai_score = d.ai_score if opinion_is_successful else None
+        if isinstance(opinion, dict):
+            # Keep both successful opinions and provider failures visible to the report UI.
+            r.metadata["ai_second_opinion"] = dict(opinion)
 
         if gate["ok"]:
             r.metadata["decision_gate"] = {
@@ -1242,14 +1311,28 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         )
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
         print(f"{r.symbol}: research={r.metadata['internal_research_signal']['recommendation']}, decision={d.label}, risk_gate={d.risk_gate}")
-        if r.symbol in ai_results:
+        if r.symbol in ai_results and str(ai_results[r.symbol].get("status", "")).lower() == "success":
             decisions.append(d)
-        if record_to_journal and gate["ok"] and str(getattr(d,"risk_gate",""))=="passed":
-            ids[r.symbol] = trade_journal.record_analysis(
-                r, float(price), horizon_days=horizon_days, ai_score=ai_score,
-                timeframe_minutes=int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes", 1440)),
-                decision=d,
-            )
+        if record_to_journal and gate["ok"] and not use_synthetic:
+            research_signal = r.metadata.get("internal_research_signal") or {}
+            if research_signal and float(getattr(r, "data_quality", 0.0) or 0.0) >= 0.50:
+                journal_decision = dict(getattr(d, "__dict__", {}) or {})
+                research_direction = str(research_signal.get("recommendation", "WAIT")).upper()
+                journal_decision["label"] = {
+                    "BUY": "گرایش صعودی پژوهشی",
+                    "SELL": "گرایش نزولی پژوهشی",
+                    "WAIT": "خنثی یا شواهد متعارض",
+                }.get(research_direction, "جهت پژوهشی نامشخص")
+                journal_decision["action_type"] = "NO_ACTION"
+                journal_decision["prediction_kind"] = "research_observation"
+                ids[r.symbol] = trade_journal.record_analysis(
+                    r, float(price), horizon_days=horizon_days, ai_score=ai_score,
+                    timeframe_minutes=int((r.metadata.get("probability_model", {}) or {}).get("horizon_spec", {}).get("timeframe_minutes", 1440)),
+                    decision=journal_decision,
+                    ai_opinion=r.metadata.get("ai_second_opinion") or {},
+                    prediction_kind="research_observation",
+                    research_signal=research_signal,
+                )
     if notify_telegram and decisions:
         try:
             from telegram_notifier import send_watchlist_summary; send_watchlist_summary(decisions)
@@ -1260,6 +1343,8 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         "macro_errors": macro_failures,
         "provider_fallbacks": provider_fallbacks,
         "ai_errors": ai_failures,
+        "ai_opinions_successful": sum(1 for value in ai_results.values() if isinstance(value, dict) and value.get("status") == "success"),
+        "research_observations_recorded": len([key for key in ids if not str(key).startswith("_")]),
         "successful_assets": [str(getattr(report, "symbol", "")) for report, _ in reports],
         "analysis_available": bool(reports),
         "decision_gate": gate,

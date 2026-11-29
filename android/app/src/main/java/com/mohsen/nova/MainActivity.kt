@@ -876,13 +876,15 @@ private fun HomePage(
                     val decision = asset?.optJSONObject("final_decision") ?: JSONObject()
                     val gate = asset?.optJSONObject("decision_gate") ?: JSONObject()
                     val signal = asset?.optJSONObject("internal_research_signal") ?: JSONObject()
+                    val riskGate = decision.optString("risk_gate", "unknown")
                     val approved = gate.optString("status") == "READY" &&
-                        !decision.optString("risk_gate").startsWith("blocked", ignoreCase = true)
-                    val directionRaw = decision.optString("label", signal.optString("recommendation")).uppercase()
-                    val direction = if (!approved) "فعلاً پیشنهاد قطعی ندارد" else when {
-                        directionRaw.contains("BUY") -> "خرید"
-                        directionRaw.contains("SELL") -> "فروش"
-                        else -> "صبر"
+                        !riskGate.startsWith("blocked", ignoreCase = true)
+                    val researchDirection = signal.optString("recommendation", "WAIT").uppercase()
+                    val direction = when (researchDirection) {
+                        "BUY" -> "گرایش صعودی"
+                        "SELL" -> "گرایش نزولی"
+                        "WAIT" -> "خنثی / صبر"
+                        else -> "تحلیل جهت‌دار در دسترس نیست"
                     }
                     val price = asset?.optDouble("price", Double.NaN) ?: Double.NaN
                     val priceText = if (price.isFinite() && price > 0.0)
@@ -896,15 +898,20 @@ private fun HomePage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text(direction, style = MaterialTheme.typography.labelLarge,
-                            color = when (direction) {
-                                "خرید" -> Color(0xFF70D6AC)
-                                "فروش" -> Color(0xFFFF858D)
+                            color = when (researchDirection) {
+                                "BUY" -> Color(0xFF70D6AC)
+                                "SELL" -> Color(0xFFFF858D)
                                 else -> MaterialTheme.colorScheme.secondary
                             })
                     }
+                    if (!approved) {
+                        Text("کنترل اعتبار معامله: " + humanRiskGate(riskGate),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (label != "اتریوم") Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                 }
-                Text("قیمت ورود و هدف خروج فقط وقتی نمایش داده می‌شود که موتور آن‌ها را با دادهٔ معتبر محاسبه کرده باشد؛ NOVA عددی را حدس نمی‌زند.",
+                Text("جهت پژوهشی، نتیجهٔ بررسی شواهد است؛ کنترل اعتبار مدل و ریسک جداگانه نمایش داده می‌شود. NOVA قیمت ورود یا هدفی را که محاسبه نکرده باشد حدس نمی‌زند.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text("برای دلیل، سطح ریسک و جزئیات هر دارایی وارد تب تحلیل شو.",
@@ -924,7 +931,7 @@ private fun HomePage(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MetricCard("مدل‌های تأییدشده", status.optString("champion_manifests", "۰"), Modifier.weight(1f))
-        MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
+        MetricCard("کلید هوش مصنوعی", if (aiConfigured) "تنظیم شده" else "تنظیم نشده", Modifier.weight(1f))
     }
     OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(42.dp),
         shape = RoundedCornerShape(12.dp)) { Text("همهٔ امکانات NOVA") }
@@ -1194,6 +1201,24 @@ private fun MissingAssetCard(assetName: String, reason: String) {
     }
 }
 
+private fun humanRiskGate(raw: String): String {
+    val value = raw.lowercase()
+    return when {
+        "blocked:model:not_fitted" in value -> "مدل احتمالاتی هنوز آموزش و ارزیابی نشده است."
+        "blocked:model:insufficient_oos" in value -> "نمونهٔ مستقل کافی برای ارزیابی مدل وجود ندارد."
+        "blocked:model:uncalibrated" in value -> "مدل هنوز کالیبره و قابل اتکا نشده است."
+        "blocked:model:" in value -> "یکی از کنترل‌های اعتبار مدل عبور نکرده است: " + value.substringAfter("blocked:model:")
+        "blocked:data_quality" in value -> "کیفیت یا تازگی داده از حداقل لازم پایین‌تر است."
+        "blocked:market:" in value -> "بازار بسته یا وضعیت نشست بازار نامشخص بوده است."
+        "blocked:extreme_volatility" in value -> "نوسان بازار غیرعادی بوده است."
+        "blocked:event_risk_unavailable" in value -> "ارزیابی ریسک رویدادها در دسترس نبوده است."
+        "blocked:event_risk" in value -> "ریسک رویداد یا خبر مهم تشخیص داده شده است."
+        "blocked:weak_edge" in value -> "قدرت جهت بازار برای نتیجه‌گیری کافی نبوده است."
+        value == "passed" -> "کنترل‌های مدل و ریسک عبور کرده‌اند."
+        else -> raw.ifBlank { "وضعیت کنترل مشخص نیست." }
+    }
+}
+
 private fun readableDiagnosticError(raw: String): String {
     val value = raw.lowercase()
     return when {
@@ -1441,11 +1466,12 @@ private fun AssetResearchCard(asset: JSONObject) {
                     MetricCard("قیمت محلی · تومان", priceText, Modifier.weight(1f))
                     MetricCard("آخرین کندل · USDT", usdtHistoryPriceText, Modifier.weight(1f))
                 }
-                MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.fillMaxWidth())
+                MetricCard("امتیاز جهت بازار", asset.optString("score", "—"), Modifier.fillMaxWidth())
+                Text("این عدد جهت و شدت ترکیبی عوامل را نشان می‌دهد؛ احتمال موفقیت یا درصد سود نیست. مثبت یعنی گرایش صعودی، منفی یعنی گرایش نزولی و نزدیک صفر یعنی خنثی.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("آخرین قیمت", priceText, Modifier.weight(1f))
-                    MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
+                    MetricCard("امتیاز جهت بازار", asset.optString("score", "—"), Modifier.weight(1f))
                 }
             }
             Text(
@@ -1455,25 +1481,21 @@ private fun AssetResearchCard(asset: JSONObject) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Final risk-gated decision is authoritative and appears before research bias.
-            DecisionReportCard(decision, gate)
+            // Show the evidence-based market direction independently of trade eligibility.
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
                 Text(
                     if (hasCryptoQuote)
-                        "جهت نمودار از کندل USDT محاسبه شده؛ قیمت تومانی فقط مظنهٔ محلی است. قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده است."
+                        "جهت نمودار از کندل USDT محاسبه شده؛ قیمت تومانی فقط مظنهٔ محلی است. این خروجی پژوهشی و غیر اجرایی است."
                     else
-                        "این گرایش پژوهشی به‌تنهایی مجوز معامله نیست؛ قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده است.",
+                        "این گرایش پژوهشی مجوز انجام معامله نیست؛ قیمت ورود یا هدف خروج فقط در صورت محاسبهٔ معتبر نمایش داده می‌شود.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                Text(
-                    "جهت پژوهشی فعلاً در دسترس نیست؛ جزئیات کیفیت داده و خطاهای منبع را باز کن.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                InfoCard("جهت پژوهشی در این نوبت ساخته نشد؛ وضعیت داده و خطاهای منبع را بررسی کن.")
             }
+            DecisionReportCard(decision, gate)
 
             TextButton(
                 onClick = { detailsExpanded = !detailsExpanded },
@@ -1620,10 +1642,10 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
         riskGate.equals("NO_TRADE", ignoreCase = true)
     val gateBlocked = gate.optString("status") != "READY" || riskBlocked
     val rawLabel = decision.optString("label", "نامشخص").uppercase()
-    val label = if (gateBlocked) "فعلاً پیشنهاد قابل اتکا صادر نشده" else when {
-        rawLabel.contains("BUY") -> "گرایش پژوهشی: خرید"
-        rawLabel.contains("SELL") -> "گرایش پژوهشی: فروش"
-        rawLabel.contains("WAIT") -> "فعلاً صبر"
+    val label = if (gateBlocked) "مجوز تصمیم نهایی صادر نشد" else when {
+        rawLabel.contains("BUY") -> "کنترل نهایی: جهت صعودی تأیید شد"
+        rawLabel.contains("SELL") -> "کنترل نهایی: جهت نزولی تأیید شد"
+        rawLabel.contains("WAIT") -> "کنترل نهایی: خنثی / صبر"
         else -> decision.optString("label", "نیازمند بررسی")
     }
     Card(
@@ -1635,7 +1657,7 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
         )
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("جمع‌بندی نهایی پژوهش NOVA", style = MaterialTheme.typography.titleSmall)
+            Text("کنترل اعتبار مدل و ریسک", style = MaterialTheme.typography.titleSmall)
             Text(label, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("اطمینان شواهد", percentText(decision.opt("confidence_pct")), Modifier.weight(1f))
@@ -1646,8 +1668,8 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
                 MetricCard("کیفیت تصمیم", percentText(decision.opt("trade_quality_score")), Modifier.weight(1f))
             }
             Text(
-                if (gateBlocked) "وضعیت بررسی: یک یا چند شرط داده، مدل یا ریسک هنوز تأیید نشده است."
-                else "وضعیت بررسی: شرط‌های لازم تأیید شده‌اند.",
+                if (gateBlocked) "علت توقف: " + humanRiskGate(riskGate) + "؛ جهت پژوهشی در کارت بالاتر همچنان قابل مشاهده است."
+                else "کنترل‌های مدل و ریسک برای این نوبت تأیید شده‌اند.",
                 style = MaterialTheme.typography.labelMedium
             )
             val levels = decision.optJSONObject("price_levels") ?: JSONObject()
@@ -1691,9 +1713,10 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
                 Text("بازده خالص برآوردی مدل: " + decision.optString("expected_net_return_pct") + "% · تضمین‌شده نیست",
                     style = MaterialTheme.typography.labelSmall)
             }
+            val aiStatusText = if (decision.optBoolean("ai_available", false)) "پاسخ موفق دریافت شد" else "پاسخ موفق دریافت نشد"
             Text(
                 "اجماع منابع: " + decision.optString("agreement", "نامشخص") +
-                    " · نظر AI حاضر: " + decision.optString("ai_available", "خیر") +
+                    " · هوش مصنوعی: " + aiStatusText +
                     " · زمینهٔ نوسان: " + decision.optString("volatility_context", "نامشخص"),
                 style = MaterialTheme.typography.labelSmall
             )
@@ -1762,6 +1785,10 @@ private fun HorizonModelsPanel(model: JSONObject) {
 private fun humanizeModelError(raw: String): String {
     val value = raw.lowercase()
     return when {
+        "not_fitted" in value || "not fitted" in value ->
+            "مدل احتمالاتی هنوز آموزش و ارزیابی لازم را تکمیل نکرده است؛ تحلیل عوامل مستقل ادامه دارد."
+        "uncalibrated" in value ->
+            "مدل هنوز با دادهٔ مستقل کالیبره نشده و خروجی آن احتمال قابل اتکا محسوب نمی‌شود."
         "no champion model" in value || "no champion" in value ->
             "برای این افق مدل منتخبِ آموزش‌دیده و آمادهٔ اجرا ثبت نشده است؛ بنابراین احتمال مدل ارائه نمی‌شود."
         "insufficient_oos" in value || "insufficient" in value || "oos" in value ->

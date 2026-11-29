@@ -190,7 +190,7 @@ missing information, and state what would invalidate the thesis. Never claim a g
     # Defense-in-depth: even if the hard block above were bypassed, live search
     # is forced OFF whenever historical mode is active.
     use_search = (
-        os.environ.get("GEMINI_SEARCH_ENABLED", "1").lower() not in {"0", "false", "no"}
+        os.environ.get("GEMINI_SEARCH_ENABLED", "0").lower() not in {"0", "false", "no"}
         and not _historical
     )
     last_exc = None

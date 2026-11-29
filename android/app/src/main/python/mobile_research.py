@@ -4,6 +4,9 @@ from __future__ import annotations
 import os
 import re
 import time
+import json
+from datetime import datetime, timezone
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlparse
 
@@ -16,6 +19,27 @@ _CACHE = {}
 _CACHE_SECONDS = 180
 _WEB_SEARCH_CACHE = {}
 _WEB_SEARCH_CACHE_SECONDS = 900
+
+
+def record_research_activity(event: str, status: str = "success", **details) -> None:
+    """Append a private, bounded event for NOVA's activity report."""
+    try:
+        from runtime_config import STATE_DIR
+        path = Path(STATE_DIR) / "activity_log.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "at": datetime.now(timezone.utc).isoformat(),
+            "event": str(event),
+            "status": str(status),
+            **details,
+        }
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
+        if path.stat().st_size > 1_000_000:
+            lines = path.read_text(encoding="utf-8").splitlines()[-500:]
+            path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def _firecrawl_key():
@@ -56,10 +80,10 @@ def firecrawl_search(query: str, limit: int = 6) -> dict:
             "limit": limit,
             "sources": ["web", "news"],
             "scrapeOptions": {"formats": ["markdown"]},
-            "timeout": 60000,
+            "timeout": 25000,
             "highlights": True,
         },
-        timeout=75,
+        timeout=(5, 25),
     )
     if response.status_code >= 400:
         raise RuntimeError(_response_error(response))

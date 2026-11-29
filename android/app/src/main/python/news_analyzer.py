@@ -43,6 +43,7 @@ from urllib.parse import quote_plus
 import re
 import hashlib
 import time as _time
+from concurrent.futures import ThreadPoolExecutor
 
 from http_utils import get_with_retry
 
@@ -262,11 +263,16 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
     cached=_FREE_CRYPTO_NEWS_CACHE.get(key)
     if cache_seconds>0 and cached and now-cached[0] < float(cache_seconds):
         return cached[1].copy()
-    rows = []
     ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
-    for source_name, feed_url in CRYPTO_RSS_FEEDS.items():
+
+    def fetch_one_feed(spec):
+        source_name, feed_url = spec
+        feed_rows = []
         try:
-            resp = get_with_retry(feed_url, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
+            resp = get_with_retry(
+                feed_url, max_retries=1, base_delay=0.25, max_delay=0.75,
+                timeout=8, headers={"User-Agent": "Mozilla/5.0"},
+            )
             resp.raise_for_status()
             root = ET.fromstring(resp.content)
             for item in root.findall(".//item"):
@@ -274,14 +280,21 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
                 description = (item.findtext("description") or "").strip()
                 link = (item.findtext("link") or "").strip()
                 pub_date = (item.findtext("pubDate") or "").strip()
-                rows.append({
+                feed_rows.append({
                     "title": title, "description": description,
-                    "published_at": pub_date, "available_at": ingested_at, "ingested_at": ingested_at, "source": source_name, "url": link,
+                    "published_at": pub_date, "available_at": ingested_at,
+                    "ingested_at": ingested_at, "source": source_name, "url": link,
                     "image_url": _feed_item_image_url(item) or None,
                 })
         except Exception:
-            # یه فید که در دسترس نیست نباید کل تابع رو خراب کنه - از فید بعدی ادامه بده
-            continue
+            # A failing feed must not block the remaining publishers.
+            pass
+        return feed_rows
+
+    feed_specs = list(CRYPTO_RSS_FEEDS.items())
+    with ThreadPoolExecutor(max_workers=max(1, min(5, len(feed_specs)))) as executor:
+        for feed_rows in executor.map(fetch_one_feed, feed_specs):
+            rows.extend(feed_rows)
 
     df = pd.DataFrame(rows)
     if df.empty:
@@ -591,7 +604,7 @@ def _google_news_rss(query, lang="fa", country="IR", limit=20, as_of=None, publi
     url = f"https://news.google.com/rss/search?q={quote_plus(query)}&hl={lang}&gl={country}&ceid={country}:{lang}"
     label = str(publisher or query)
     try:
-        response = get_with_retry(url, timeout=15, headers={"User-Agent": "NOVA/15.10 Android Research"})
+        response = get_with_retry(url, max_retries=1, base_delay=0.25, max_delay=0.75, timeout=8, headers={"User-Agent": "NOVA/15.10 Android Research"})
         response.raise_for_status()
         root = ET.fromstring(response.content)
     except Exception as exc:
@@ -658,7 +671,8 @@ def _fetch_iran_publisher_feed(publisher: str, feed_url: str, limit: int) -> pd.
     try:
         response = get_with_retry(
             feed_url,
-            timeout=18,
+            max_retries=1, base_delay=0.25, max_delay=0.75,
+            timeout=8,
             headers={
                 "User-Agent": "Mozilla/5.0 (Linux; Android 13) NOVA/15.10 news-reader",
                 "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
@@ -712,8 +726,13 @@ def fetch_iran_publisher_news(limit=40, *, as_of=None) -> pd.DataFrame:
     per_source = max(12, min(60, (limit + 2) // 3 * 2))
     frames = []
     statuses = []
-    for publisher, feed_url in IRAN_NEWS_PUBLISHERS.items():
-        frame = _fetch_iran_publisher_feed(publisher, feed_url, per_source)
+    publisher_specs = list(IRAN_NEWS_PUBLISHERS.items())
+    with ThreadPoolExecutor(max_workers=max(1, min(3, len(publisher_specs)))) as executor:
+        publisher_frames = list(executor.map(
+            lambda spec: _fetch_iran_publisher_feed(spec[0], spec[1], per_source),
+            publisher_specs,
+        ))
+    for frame in publisher_frames:
         statuses.extend(frame.attrs.get("provider_status") or [])
         if not frame.empty:
             frames.append(frame)
@@ -749,15 +768,20 @@ def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None, extra_keywords
     key = str(asset or "all").lower()
     terms = list(extra_keywords or keyword_map.get(key, keyword_map["all"]))
     query = " OR ".join(str(item) for item in terms[:10])
-    for publisher, domain in IRAN_MARKET_PUBLISHERS.items():
+    publisher_specs = list(IRAN_MARKET_PUBLISHERS.items())
+    def search_iran_publisher(spec):
+        publisher, domain = spec
         frame = _google_news_rss(
             f"({query}) site:{domain}", "fa", "IR",
             max(6, min(14, int(limit) // 2)), as_of=as_of, publisher=publisher
         )
-        statuses.extend(frame.attrs.get("provider_status") or [])
-        if not frame.empty:
-            frame["publisher_group"] = publisher
-            frames.append(frame)
+        return publisher, frame
+    with ThreadPoolExecutor(max_workers=max(1, min(3, len(publisher_specs)))) as executor:
+        for publisher, frame in executor.map(search_iran_publisher, publisher_specs):
+            statuses.extend(frame.attrs.get("provider_status") or [])
+            if not frame.empty:
+                frame["publisher_group"] = publisher
+                frames.append(frame)
     if not frames:
         return _empty_news_frame(statuses)
     combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
@@ -791,14 +815,20 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None, asset="all"
     frames = []
     statuses = []
     per_source = max(6, min(18, int(limit) // max(1, len(publishers)) + 4))
-    for name, domain in publishers.items():
+    publisher_specs = list(publishers.items())
+    def search_global_publisher(spec):
+        name, domain = spec
         frame = _google_news_rss(
-            f"({keywords}) site:{domain}", "en", "US", per_source, as_of=as_of, publisher=name
+            f"({keywords}) site:{domain}", "en", "US", per_source,
+            as_of=as_of, publisher=name
         )
-        statuses.extend(frame.attrs.get("provider_status") or [])
-        if not frame.empty:
-            frame["publisher_group"] = name
-            frames.append(frame)
+        return name, frame
+    with ThreadPoolExecutor(max_workers=max(1, min(6, len(publisher_specs)))) as executor:
+        for name, frame in executor.map(search_global_publisher, publisher_specs):
+            statuses.extend(frame.attrs.get("provider_status") or [])
+            if not frame.empty:
+                frame["publisher_group"] = name
+                frames.append(frame)
     if not frames:
         return _empty_news_frame(statuses)
     combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))

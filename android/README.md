@@ -1,7 +1,16 @@
-# NOVA Android 15.11.6 — quality-gated evidence coverage
+# NOVA Android 15.15.6 — learning and news reliability
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+## 15.15.6 — learning and news reliability
+
+- News cards appear before optional provider diagnostics; null values are not rendered as textual errors.
+- Firecrawl retries a connection-establishment timeout once and does not retry read timeouts.
+- First-time learned champions must beat the equal-weight baseline and earn positive net return after round-trip costs.
+- Rejected learning challengers are not persisted as champion weights.
+- The bundled Android learner and desktop learner are covered by separate regression tests.
+- Android package metadata: versionCode 197 / versionName 15.15.6.
 
 ## 15.11.6 — quality-gated evidence coverage
 
@@ -9,7 +18,7 @@ NOVA embeds the Python research core inside the APK using Chaquopy. The UI is na
 - Low-quality news (e.g. quality 0.05) no longer contributes a false 25% coverage credit or supports BUY/SELL.
 - Excluded factors remain visible with an explicit exclusion reason and zero effective weight.
 - Added regression coverage for low-quality news exclusion.
-- Android package metadata is synchronized to versionCode 171 / versionName 15.11.6.
+- Historical Android package metadata: versionCode 171 / versionName 15.11.6.
 
 - Nobitex recent-trade size fields are normalized across amount, volume, quantity, qty and vol.
 - Missing trade size no longer interrupts exchange timestamp extraction; buy/sell volume falls back safely to zero when unavailable.

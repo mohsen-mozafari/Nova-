@@ -172,6 +172,9 @@ internal class NovaBackgroundWorker(
     }
 
     private fun notifyImportantSignals(context: Context, payload: JSONObject): Int {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return 0
         if (!payload.optBoolean("complete_watchlist", false) || payload.optInt("asset_count", 0) < 4) {
             return 0
         }
@@ -197,10 +200,11 @@ internal class NovaBackgroundWorker(
             val strength = signal.optDouble("evidence_strength_pct", 0.0)
             if (coverage < 0.75 || dataQuality < 0.55 || strength < 15.0) continue
 
-            val quote = asset.optJSONObject("price_quote") ?: JSONObject()
-            if (quote.optString("timestamp_status") == "unverified") continue
-            val quoteAge = quote.optDouble("age_seconds", -1.0)
-            if (quoteAge > 24.0 * 60.0 * 60.0) continue
+            val quote = asset.optJSONObject("price_quote") ?: continue
+            if (quote.optString("timestamp_status") != "verified") continue
+            if (!quote.optBoolean("is_live_quote", false)) continue
+            val quoteAge = quote.optDouble("age_seconds", Double.NaN)
+            if (!quoteAge.isFinite() || quoteAge < 0.0 || quoteAge > 24.0 * 60.0 * 60.0) continue
 
             val symbol = asset.optString("symbol", "دارایی")
             val asOf = asset.optString("as_of", payload.optString("generated_at"))

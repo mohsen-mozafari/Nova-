@@ -54,8 +54,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = android.graphics.Color.BLACK
+        window.navigationBarColor = android.graphics.Color.BLACK
+        window.decorView.systemUiVisibility = 0
         setContent { NovaApp() }
     }
 }
@@ -681,7 +685,7 @@ private fun NovaBottomBar(
             shadowElevation = 0.dp
         ) {
             NavigationBar(
-                modifier = Modifier.height(72.dp),
+                modifier = Modifier.height(80.dp),
                 containerColor = Color.Transparent,
                 tonalElevation = 0.dp
             ) {

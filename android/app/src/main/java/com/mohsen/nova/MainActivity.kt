@@ -122,6 +122,14 @@ private object NovaLocalStorage {
 private fun NovaApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val installedVersionName = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+            .getOrNull() ?: "نامشخص"
+    }
+    val isDebugInstall = remember(context) {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            || context.packageName.endsWith(".debug")
+    }
     val lifecycleOwner = context as? ComponentActivity
     var isForeground by remember {
         mutableStateOf(lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
@@ -554,7 +562,7 @@ private fun NovaApp() {
                             onOpenUrl = ::openExternal
                         )
                         NovaPage.UPDATES -> UpdatesPage(
-                            updateJson, busy,
+                            updateJson, busy, isDebugInstall, installedVersionName,
                             onCheck = { task({ PythonBridge.call("app_update_json") }) { updateJson = it } },
                             onOpenUrl = ::openExternal
                         )
@@ -2867,16 +2875,56 @@ private fun JournalPage(
     minSamples: String, setMinSamples: (String) -> Unit,
     busy: Boolean, onLoad: () -> Unit, onSave: () -> Unit, onLearn: () -> Unit
 ) {
+    val journalRoot = remember(journal) { try { JSONObject(journal) } catch (_: Exception) { JSONObject() } }
+    val entries = journalRoot.optJSONArray("entries") ?: JSONArray()
+    val journalSummary = journalRoot.optJSONObject("summary") ?: JSONObject()
+    val learningRoot = remember(learning) { try { JSONObject(learning) } catch (_: Exception) { JSONObject() } }
+    val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
+    val stats = learningResult.optJSONObject("journal_stats") ?: JSONObject()
+    val backfill = learningResult.optJSONObject("archive_backfill") ?: JSONObject()
+    val learner = learningResult.optJSONObject("learning") ?: JSONObject()
+    val total = stats.optInt("total_observations", entries.length())
+    val resolved = stats.optInt("resolved_observations", journalSummary.optInt("resolved", 0))
+    val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
+    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 120)
+    val learnerStatus = learner.optString("status", "")
     Text("دفتر تصمیم‌ها و چرخهٔ یادگیری", style = MaterialTheme.typography.titleLarge)
-    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری دفتر تصمیم‌ها") }
-    if (journal.isNotBlank()) JsonPanel("دفتر تصمیم‌ها", journal)
+    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("بارگذاری و تازه‌سازی دفتر تصمیم‌ها")
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("مشاهده‌های ثبت‌شده", total.toString(), Modifier.weight(1f))
+        MetricCard("نتیجهٔ واقعی ثبت‌شده", resolved.toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("در انتظار سررسید", unresolvedCount.toString(), Modifier.weight(1f))
+        MetricCard("بازیابی امن از آرشیو", backfill.optInt("imported", 0).toString(), Modifier.weight(1f))
+    }
+    if (journalRoot.optString("error").isNotBlank()) {
+        InfoCard("خطای دفتر: ${journalRoot.optString("error")}")
+    }
+    if (learning.isNotBlank()) {
+        when (learnerStatus) {
+            "insufficient_data" -> InfoCard(
+                "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده است. برای شروع ارزیابی هر context، حداقل $needed نتیجهٔ مستقل لازم است؛ context یعنی نماد، افق زمانی و رژیم بازار. مشاهده‌های ثبت‌شده تا سررسید واقعی در حافظه می‌مانند و هیچ نتیجهٔ ساختگی برای پرکردن حد نصاب تولید نمی‌شود."
+            )
+            "insufficient_validation" -> InfoCard(
+                "داده‌ها به مرحلهٔ آزمون رسیده‌اند، اما اعتبارسنجی زمانی مستقل برای ارتقای مدل کافی نیست. وزن‌های فعلی دست‌نخورده باقی مانده‌اند."
+            )
+            "updated" -> InfoCard("یک یا چند context پس از عبور از آزمون خارج‌ازنمونه ارتقا یافتند.")
+            "rejected_challenger" -> InfoCard("نسل جدید از baseline بهتر نبود؛ Champion قبلی حفظ شد.")
+        }
+        if (backfill.optInt("imported", 0) > 0) {
+            Text("از آرشیو خام قبلی ${backfill.optInt("imported")} مشاهدهٔ معتبر بازیابی شد.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+    }
     Divider()
     Text("ثبت دستی نتیجهٔ یک تحلیل", style = MaterialTheme.typography.titleMedium)
     val unresolved = remember(journal) {
         try {
-            val rows = JSONObject(journal).optJSONArray("entries") ?: JSONArray()
-            (0 until rows.length()).mapNotNull { idx ->
-                val row = rows.optJSONObject(idx) ?: return@mapNotNull null
+            (0 until entries.length()).mapNotNull { idx ->
+                val row = entries.optJSONObject(idx) ?: return@mapNotNull null
                 if (row.isNull("outcome_return_pct")) row else null
             }
         } catch (_: Exception) { emptyList() }
@@ -2900,14 +2948,22 @@ private fun JournalPage(
     }
     OutlinedTextField(value, setValue, label = { Text(if (outcomeType == "price") "قیمت نتیجه" else "بازده بازار (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
     OutlinedTextField(feedback, setFeedback, label = { Text("بازخورد اختیاری") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) { Text("ثبت نتیجه") }
+    Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) {
+        Text("ثبت نتیجه")
+    }
     Divider()
     Text("ارزیابی پیش‌بینی‌های گذشته و یادگیری", style = MaterialTheme.typography.titleMedium)
     ToggleRow("ابتدا پیش‌بینی‌های سررسیدشده را با تاریخچهٔ واقعی بازار ارزیابی کن", updateOutcomes, setUpdateOutcomes)
-    OutlinedTextField(minSamples, setMinSamples, label = { Text("حداقل نمونه برای یادگیری (پیش‌فرض ۱۲۰)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) { Text("ارزیابی نتایج و اجرای یادگیری") }
-    if (learning.isNotBlank()) JsonPanel("گزارش یادگیری", learning)
-    InfoCard("نمونهٔ کم، مدل قابل‌اعتماد نمی‌سازد. آموزش و ارتقای Champion همچنان تابع gateهای پژوهشی هسته است.")
+    OutlinedTextField(
+        minSamples, setMinSamples,
+        label = { Text("حداقل نتیجهٔ resolveشده برای هر نماد/افق/رژیم (پیش‌فرض ۱۲۰)") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) {
+        Text("ارزیابی نتایج و اجرای یادگیری")
+    }
+    InfoCard("تحلیل معتبر از همان ابتدا در دفتر مشاهده‌ها ذخیره می‌شود؛ پس از گذشت افق زمانی و دریافت قیمت واقعی، نتیجه resolve می‌شود. فقط نمونه‌های resolveشده و دارای عوامل خام وارد آموزش می‌شوند. ارتقای Champion همچنان باید در آزمون walk-forward از baseline بهتر باشد.")
 }
 
 @Composable
@@ -3414,21 +3470,58 @@ private fun WebPage(
 }
 
 @Composable
-private fun UpdatesPage(raw: String, busy: Boolean, onCheck: () -> Unit, onOpenUrl: (String) -> Unit) {
+private fun UpdatesPage(
+    raw: String, busy: Boolean, isDebugInstall: Boolean, installedVersion: String,
+    onCheck: () -> Unit, onOpenUrl: (String) -> Unit
+) {
     Text("به‌روزرسانی برنامه", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("این نصب فعلی Debug است. نسخه‌های Debug روی runnerهای ابری ممکن است با کلید موقت متفاوت امضا شوند و نصب مستقیم روی نسخهٔ قبلی تضمین نیست. نسخهٔ پایدار Release با شناسهٔ جداگانه و کلید ثابت GitHub ساخته می‌شود.")
-    Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بررسی نسخهٔ جدید") }
-    if (raw.isBlank()) InfoCard("هنوز نسخه‌ای بررسی نشده است.") else {
-        val result = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
-        Text(result.optString("name", result.optString("tag", "وضعیت نسخه")), style = MaterialTheme.typography.titleMedium)
-        Text(result.optString("message", "وضعیت به‌روزرسانی"), style = MaterialTheme.typography.bodyMedium)
-        if (result.optString("published_at").isNotBlank()) Text("تاریخ انتشار: ${result.optString("published_at")}", style = MaterialTheme.typography.labelSmall)
-        val apk = result.optString("apk_url")
-        if (apk.startsWith("https://")) Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) { Text("دریافت APK جدید") }
-        val release = result.optString("release_url")
-        if (release.startsWith("https://")) TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
+    InfoCard(
+        "نسخهٔ نصب‌شده: $installedVersion · نوع ساخت: " +
+            if (isDebugInstall) "آزمایشی (Debug)" else "پایدار (Release امضاشده)"
+    )
+    Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text(if (busy) "در حال بررسی…" else "بررسی نسخهٔ جدید")
     }
-    InfoCard("Debug و Release شناسهٔ نصب و فضای دادهٔ جدا دارند؛ می‌توانند کنار هم نصب شوند اما تنظیمات و کلیدهای رمز‌شده منتقل نمی‌شوند. برای به‌روزرسانی مطمئن Release، چهار GitHub Secret امضای NOVA باید تنظیم شده باشند و همان keystore برای همهٔ نسخه‌ها حفظ شود.")
+    if (raw.isBlank()) {
+        InfoCard("برای دریافت وضعیت نسخه، دکمهٔ بررسی را بزن.")
+    } else {
+        val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+        val result = remember(raw) { root.optJSONObject("result") ?: JSONObject() }
+        val current = result.optString("current_version", installedVersion)
+        val latest = result.optString("latest_version", result.optString("tag", ""))
+        val updateAvailable = result.optBoolean("update_available", false)
+        val available = result.optBoolean("available", false)
+        Text(
+            if (latest.isNotBlank()) "آخرین نسخهٔ پایدار: $latest" else "وضعیت انتشار",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(result.optString("message", root.optString("error", "وضعیت به‌روزرسانی مشخص نیست.")),
+            style = MaterialTheme.typography.bodyMedium)
+        if (current.isNotBlank()) Text("نسخهٔ روی دستگاه: $current", style = MaterialTheme.typography.labelSmall)
+        if (result.optString("published_at").isNotBlank()) {
+            Text("تاریخ انتشار: ${result.optString("published_at")}", style = MaterialTheme.typography.labelSmall)
+        }
+        val apk = result.optString("apk_url")
+        if (available && updateAvailable && apk.startsWith("https://")) {
+            Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) {
+                Text("دریافت و نصب نسخهٔ جدید")
+            }
+        } else if (available && !updateAvailable) {
+            InfoCard("برنامه به آخرین نسخهٔ پایدار منتشرشده رسیده است.")
+        } else if (latest.isBlank()) {
+            InfoCard("فقط Releaseهای پایدار و دارای APK در این بخش نمایش داده می‌شوند؛ بیلدهای آزمایشی Actions به‌روزرسانی رسمی محسوب نمی‌شوند.")
+        }
+        val release = result.optString("release_url")
+        if (release.startsWith("https://")) {
+            TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
+        }
+    }
+    InfoCard(
+        if (isDebugInstall)
+            "این نصب آزمایشی فضای دادهٔ جداگانه دارد. برای حفظ تنظیمات، نسخهٔ پایدار Release را با امضای رسمی NOVA نصب کن."
+        else
+            "به‌روزرسانی Release با شناسهٔ برنامه و گواهی امضای ثابت NOVA انجام می‌شود؛ پیش از نصب نسخهٔ جدید، برنامهٔ فعلی را حذف نکن."
+    )
 }
 
 @Composable

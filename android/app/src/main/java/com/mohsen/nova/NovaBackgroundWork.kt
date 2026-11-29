@@ -17,6 +17,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -52,7 +53,6 @@ internal object NovaBackgroundScheduler {
 
     fun disable(context: Context) {
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(PERIODIC_NAME)
-        WorkManager.getInstance(context.applicationContext).cancelUniquePeriodicWork(PERIODIC_NAME)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(ENABLED_KEY, false).apply()
     }
@@ -157,6 +157,8 @@ internal class NovaBackgroundWorker(
                 .put("recovered_interrupted_cycle", wasInterrupted)
                 .put("note", "تحلیل تازه ذخیره شد؛ فقط کار زمان‌بندی‌شدهٔ بعدی اجرا می‌شود."))
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             writeState(stateFile, JSONObject()
                 .put("status", "retry_scheduled")

@@ -224,8 +224,6 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
@@ -286,10 +284,10 @@ jobs:
         shell: bash
         env:
           STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
           KEYSTORE_PATH: ${{ env.NOVA_RELEASE_STORE_FILE }}
         run: |
           set -euo pipefail
+          KEY_ALIAS="nova-release"
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"

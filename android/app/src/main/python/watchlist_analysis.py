@@ -748,7 +748,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                     f"{asset}/{provider_name}",primary_df,use_news,
                     (f"{asset}USDT" if use_orderbook and not use_synthetic and primary_is_nobitex else None),
                     irt if primary_is_nobitex else None,
-                    crypto_fx if primary_is_nobitex else None,
+                    crypto_fx,
                     as_of=pd.to_datetime(primary_df["date"].iloc[-1],utc=True,errors="coerce"),
                     horizon_days=horizon_days,
                 )
@@ -758,7 +758,8 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 quality_sources={"primary":primary_df}
                 if usdt is not None and irt is not None:
                     quality_sources={"usdt":usdt,"irt":irt}
-                    if crypto_fx is not None: quality_sources["fx"]=crypto_fx
+                if crypto_fx is not None: quality_sources["usdt_irt_reference"]=crypto_fx
+                if usd_irr is not None: quality_sources["usd_free_market_irt"]=usd_irr
                 _attach_source_quality(report,market="nobitex" if primary_is_nobitex else "crypto",**quality_sources)
                 report.metadata["quotes"]={}
                 if usdt is not None: report.metadata["quotes"]["USDT"]=float(usdt.close.iloc[-1])
@@ -767,6 +768,17 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 report.metadata["price_quote"]=live_quote
                 report.metadata["data_source"]=dict(source_info)
                 report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if primary_is_nobitex and not cross.empty else {}
+                report.metadata["data_sources"] = {
+                    "crypto_history": source_info.get("primary_provider"),
+                    "usdt_irt_reference": crypto_fx.attrs.get("provider") if crypto_fx is not None else None,
+                    "usd_free_market_irt": usd_irr.attrs.get("provider") if usd_irr is not None else None,
+                }
+                report.metadata["evidence_snapshot"] = {
+                    "primary_history_last": float(primary_df.close.iloc[-1]),
+                    "primary_history_unit": "IRT_toman" if primary_is_nobitex else "USDT",
+                    "usdt_irt_last": float(crypto_fx.close.iloc[-1]) if crypto_fx is not None and not crypto_fx.empty else None,
+                    "usd_free_market_irt_last": float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,
+                }
                 report.metadata["_ai_price_history"]=primary_df.tail(168).copy()
                 report.metadata["_ai_cross_history"]=cross.tail(120).copy() if primary_is_nobitex and not cross.empty else None
                 reports.append((report,float(live_price)))

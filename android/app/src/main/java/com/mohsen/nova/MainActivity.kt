@@ -531,7 +531,10 @@ private fun NovaApp() {
                             },
                             onLearn = {
                                 val samples = minSamples.toIntOrNull() ?: 120
-                                task({ PythonBridge.call("learning_json", updateOutcomes, samples) }) { learningJson = it }
+                                task({ PythonBridge.call("learning_json", updateOutcomes, samples) }) {
+                                    learningJson = it
+                                    task({ PythonBridge.call("journal_json") }) { journalJson = it }
+                                }
                             }
                         )
                         NovaPage.MODELS -> DataPage("مدل‌ها و Champion registry", modelsJson, busy, {
@@ -3523,8 +3526,10 @@ private fun UpdatesPage(
             Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) {
                 Text("دریافت و نصب نسخهٔ جدید")
             }
-        } else if (available && !updateAvailable) {
-            InfoCard("برنامه به آخرین نسخهٔ پایدار منتشرشده رسیده است.")
+        } else if (available && !updateAvailable && latest == current) {
+            InfoCard("همین آخرین نسخهٔ پایدار منتشرشده روی دستگاه نصب است.")
+        } else if (available && !updateAvailable && latest.isNotBlank()) {
+            InfoCard("نسخهٔ نصب‌شده از آخرین Release موجود جدیدتر است؛ نسخهٔ قدیمی‌تر برای نصب پیشنهاد نمی‌شود.")
         } else if (latest.isBlank()) {
             InfoCard("فقط Releaseهای پایدار و دارای APK در این بخش نمایش داده می‌شوند؛ بیلدهای آزمایشی Actions به‌روزرسانی رسمی محسوب نمی‌شوند.")
         }

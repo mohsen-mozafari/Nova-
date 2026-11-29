@@ -2,7 +2,33 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — verified after Cycle 8
+## Current checkpoint — verified after Cycle 10; Cycle 11 committed, validation pending
+
+- Mission state: active; target remains 20 qualified cycles. Work hours are not measured and are not claimed.
+- Branch: `main`.
+- Current engineering head: `8068dfae8feb159892361a5f1bcdf0790d30786f` (Cycle 10). Cycle 11 reference-time correction is being prepared in the next commit.
+- Current verified Android Release: versionName `15.14.7`, versionCode `188`.
+- Qualified engineering cycles: **10 of 20**. Each counted cycle requires distinct code, relevant tests, a signed Release APK, package/version/signature checks, a downloadable Artifact, and live validation where applicable.
+- Cycle 9: Bootstrap #205 run `46250463722` and Live #40 run `46250463719`, both successful. Release `15.14.6`, versionCode `187`, Artifact ID `15305513769`. The verified release signer is the permanent NOVA key.
+- Cycle 10 code commit: `8068dfae8feb159892361a5f1bcdf0790d30786f`. Added per-provider OHLCV quality components, source-quality summary, explicit 0.70 data-quality gate details, JSON serialization, and live smoke validation. No risk threshold was lowered.
+- Cycle 10 Bootstrap #206 run `46252978467`, job `141315182088`: **458 passed, 2 warnings in 233.30s**; Android factor smoke and synthetic Bridge smoke passed; Build successful; APK verification and permanent-keystore match passed; all steps completed without failure.
+- Cycle 10 Live #41 run `46252978497`, job `141315181906`: successful. Exact four assets verified, live prices and source provenance present, per-asset source-quality/gate diagnostics validated, both USD and USDT Toman quotes fresh and cross-checked.
+- Cycle 10 Release: versionName `15.14.7`, versionCode `188`, package `com.mohsen.nova`. Artifact ID `15307275902`, ZIP size 74,813,131 bytes, ZIP SHA-256 `da5e03a684ab92f6797ed768b4534d640f015ce716cdd5fbecc0a7c3eb7d48ab`. Extracted APK size 96,094,005 bytes, SHA-256 `509dda0999bbfbcdc6c555f2241307837ae3ee32a7625d4031561aca8363993e`; archive integrity passed, two DEX files and ABI folders arm64-v8a/x86_64 confirmed.
+- CI verified v2 APK signature, package/version and permanent signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`.
+- Cycle 10 live diagnosis: AYAR and SILVER historical OHLCV quality was 0.999/1.000 and live TSETMC quotes were verified. Their report `as_of` was incorrectly inherited from the last daily candle (`2026-11-28T00:00:00Z)); fresh Nov 29 USD/USDT reference candles were therefore falsely classified future-dated. This drove the source mean to approximately 0.56 and blocked the data-quality gate. BTC/ETH had data-quality gates passed but remained correctly blocked by `model:not_fitted`; no calibrated champion model is approved.
+- Historical failed Bootstrap attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. The cancellation at #202 attempt 1 remains separately tracked, not counted as a code failure.
+- Work hours: not measured; the requested 20-hour target is not claimed as completed.
+
+## Cycle 11 — use verified TSETMC trade time as fund analysis cutoff (validation pending)
+
+- Engineering change: derive AYAR/SILVER point-in-time cutoff from a fresh, verified TSETMC last-trade timestamp; cap permitted small future clock skew at current UTC time.
+- When no verified fresh quote exists, fall back to the maximum valid historical TSETMC trade timestamp, then maximum valid candle timestamp. Never trust the final DataFrame row or an unverified quote.
+- Pass the selected cutoff into fund macro analysis, probability metadata, and source-quality validation; retain the cutoff source in serialized output.
+- Add deterministic tests for verified live quote, unverified quote, excessive future skew, tolerated small skew, and unsorted history.
+- Add live diagnostics to validate that each fund cutoff matches its verified live quote or an explicitly safe historical fallback.
+- Planned Android Release: versionName `15.14.8`, versionCode `189`.
+- Validation pending at commit creation; do not count Cycle 11 until Bootstrap, signed APK Artifact verification and Live #42 all succeed.
+
 
 - Mission state: active; target remains 20 qualified cycles. No asynchronous work or unperformed hours are claimed.
 - Branch: `main`.

@@ -85,3 +85,101 @@ def test_source_quality_gate_reports_empty_sources_without_hiding_them():
     assert report.metadata["source_quality_summary"]["empty_sources"] == ["empty_fund"]
     assert report.metadata["data_quality_gate"]["passed"] is False
     assert report.metadata["data_quality_gate"]["blocking_sources"] == ["empty_fund"]
+
+
+
+def _history_with_trade_times(trade_times: list[str], candle_times: list[str] | None = None):
+    dates = candle_times or ["2026-11-28T00:00:00Z"] * len(trade_times)
+    return pd.DataFrame({
+        "date": pd.to_datetime(dates, utc=True),
+        "last_trade_at": trade_times,
+    })
+
+
+def test_fund_analysis_reference_uses_verified_fresh_live_tsetmc_trade():
+    now = pd.Timestamp("2026-11-29T10:40:00Z")
+    history = _history_with_trade_times(["2026-11-28T12:00:00Z"])
+    quote = {
+        "timestamp_status": "verified",
+        "is_live_quote": True,
+        "last_trade_at": "2026-11-29T10:39:30Z",
+    }
+
+    reference, source = _ANDROID_WATCHLIST._fund_analysis_reference(
+        history, quote, now=now
+    )
+
+    assert reference == pd.Timestamp("2026-11-29T10:39:30Z")
+    assert source == "verified_tsetmc_trade_quote"
+
+
+def test_fund_analysis_reference_ignores_unverified_live_looking_quote():
+    now = pd.Timestamp("2026-11-29T10:40:00Z")
+    history = _history_with_trade_times(
+        ["2026-11-29T09:30:00Z", "2026-11-29T08:45:00Z"],
+        ["2026-11-28T00:00:00Z", "2026-11-27T00:00:00Z"],
+    )
+    quote = {
+        "timestamp_status": "unverified",
+        "is_live_quote": False,
+        "last_trade_at": "2026-11-29T10:35:00Z",
+    }
+
+    reference, source = _ANDROID_WATCHLIST._fund_analysis_reference(
+        history, quote, now=now
+    )
+
+    assert reference == pd.Timestamp("2026-11-29T09:30:00Z")
+    assert source == "historical_tsetmc_trade_history"
+
+
+def test_fund_analysis_reference_rejects_future_quote_beyond_tolerance():
+    now = pd.Timestamp("2026-11-29T10:40:00Z")
+    history = _history_with_trade_times(["2026-11-29T09:15:00Z"])
+    quote = {
+        "timestamp_status": "verified",
+        "is_live_quote": True,
+        "last_trade_at": "2026-11-29T10:41:30Z",
+    }
+
+    reference, source = _ANDROID_WATCHLIST._fund_analysis_reference(
+        history, quote, now=now
+    )
+
+    assert reference == pd.Timestamp("2026-11-29T09:15:00Z")
+    assert source == "historical_tsetmc_trade_history"
+
+
+def test_fund_analysis_reference_caps_small_future_clock_skew_at_now():
+    now = pd.Timestamp("2026-11-29T10:40:00Z")
+    history = _history_with_trade_times(["2026-11-28T12:00:00Z"])
+    quote = {
+        "timestamp_status": "within_clock_skew_tolerance",
+        "is_live_quote": True,
+        "last_trade_at": "2026-11-29T10:40:30Z",
+    }
+
+    reference, source = _ANDROID_WATCHLIST._fund_analysis_reference(
+        history, quote, now=now
+    )
+
+    assert reference == now
+    assert source == "verified_tsetmc_trade_quote"
+
+
+def test_fund_analysis_reference_uses_maximum_valid_date_not_last_row():
+    now = pd.Timestamp("2026-11-29T10:40:00Z")
+    history = pd.DataFrame({
+        "date": pd.to_datetime([
+            "2026-11-27T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+            "2026-11-26T00:00:00Z",
+        ], utc=True)
+    })
+
+    reference, source = _ANDROID_WATCHLIST._fund_analysis_reference(
+        history, None, now=now
+    )
+
+    assert reference == pd.Timestamp("2026-11-28T00:00:00Z")
+    assert source == "historical_candle_fallback"

@@ -39,13 +39,18 @@ def _fetch_crypto_history(asset, days_back=180):
         }
 
 
-def _attach_probability(report, price_df, horizon_days, extra_features=None, cost_bps=None, *, research_fit=True):
+def _attach_probability(report, price_df, horizon_days, extra_features=None, cost_bps=None, *, research_fit=True, as_of=None):
     """Attach model metadata. Research mode may fit; normal analysis is read-only champion inference."""
     try:
         if getattr(report,"metadata",None) is None: report.metadata={}
-        if "date" in price_df.columns and len(price_df):
-            ts=pd.to_datetime(price_df["date"].iloc[-1],utc=True,errors="coerce")
-            if pd.notna(ts): report.metadata["as_of"]=ts.isoformat()
+        if as_of is not None:
+            ts = pd.to_datetime(as_of, utc=True, errors="coerce")
+        elif "date" in price_df.columns and len(price_df):
+            ts = pd.to_datetime(price_df["date"].iloc[-1], utc=True, errors="coerce")
+        else:
+            ts = pd.NaT
+        if pd.notna(ts):
+            report.metadata["as_of"] = ts.isoformat()
         from runtime_config import DECISION_MODE, ALLOW_LIVE_TRAINING
         from model_service import train_all_horizons, infer_all_horizons
         if research_fit:
@@ -259,6 +264,71 @@ def _tsetmc_price_quote(frame, symbol=None):
         except Exception as exc:
             fallback["fallback_reason"] = f"{type(exc).__name__}: {exc}"[:360]
     return fallback_price, fallback
+
+
+def _fund_analysis_reference(fund_frame, price_quote=None, *, now=None):
+    """Choose a point-in-time cutoff from a verified fresh TSETMC trade.
+
+    If no trustworthy live quote exists, fall back to the maximum valid
+    historical trade/candle timestamp. Never use an unverified quote or the
+    final DataFrame row as an implicit clock.
+    """
+    from market_quality import FUTURE_TIMESTAMP_TOLERANCE_SECONDS
+
+    clock = pd.to_datetime(
+        now if now is not None else pd.Timestamp.now(tz="UTC"),
+        utc=True, errors="coerce",
+    )
+    if pd.isna(clock):
+        raise ValueError("Cannot establish a valid UTC decision clock")
+
+    quote = price_quote if isinstance(price_quote, dict) else {}
+    quote_status = str(quote.get("timestamp_status") or "").lower()
+    quote_is_live = quote.get("is_live_quote") is True
+    quote_stamp = pd.to_datetime(
+        quote.get("last_trade_at"), utc=True, errors="coerce"
+    )
+    if (
+        quote_is_live
+        and quote_status in {"verified", "valid", "within_clock_skew_tolerance"}
+        and pd.notna(quote_stamp)
+    ):
+        quote_age = (clock - quote_stamp).total_seconds()
+        if (
+            -float(FUTURE_TIMESTAMP_TOLERANCE_SECONDS)
+            <= quote_age
+            <= 6 * 3600
+        ):
+            return min(quote_stamp, clock), "verified_tsetmc_trade_quote"
+
+    if fund_frame is None or getattr(fund_frame, "empty", True):
+        raise ValueError("No historical fund data is available for a safe time cutoff")
+
+    if "last_trade_at" in fund_frame.columns:
+        trade_times = pd.to_datetime(
+            fund_frame["last_trade_at"], utc=True, errors="coerce"
+        ).dropna()
+        trade_times = trade_times[
+            trade_times <= clock + pd.Timedelta(
+                seconds=FUTURE_TIMESTAMP_TOLERANCE_SECONDS
+            )
+        ]
+        if not trade_times.empty:
+            return min(trade_times.max(), clock), "historical_tsetmc_trade_history"
+
+    if "date" in fund_frame.columns:
+        candle_times = pd.to_datetime(
+            fund_frame["date"], utc=True, errors="coerce"
+        ).dropna()
+        candle_times = candle_times[
+            candle_times <= clock + pd.Timedelta(
+                seconds=FUTURE_TIMESTAMP_TOLERANCE_SECONDS
+            )
+        ]
+        if not candle_times.empty:
+            return min(candle_times.max(), clock), "historical_candle_fallback"
+
+    raise ValueError("No valid non-future TSETMC timestamp is available")
 
 
 def _web_result_sentiment(item):
@@ -837,12 +907,20 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · طلای جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
+            fund_price, price_quote = _tsetmc_price_quote(fund, "عیار")
+            analysis_as_of, analysis_as_of_source = _fund_analysis_reference(
+                fund, None if use_synthetic else price_quote
+            )
             r = _analyze_fund_with_macro_context(
                 "عیار (طلا)", fund, metal, usd, fx, use_news,
-                as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),
+                as_of=analysis_as_of,
                 horizon_days=horizon_days, usd_free_market_df=usd_irr,
             )
-            _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False)
+            _attach_probability(
+                r, fund, horizon_days, cost_bps=round_trip_cost_bps("عیار"),
+                research_fit=False, as_of=analysis_as_of,
+            )
+            r.metadata["as_of_source"] = analysis_as_of_source
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd
@@ -850,8 +928,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(r,market="عیار",**sources)
             r.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
-            fund_price,price_quote=_tsetmc_price_quote(fund,"عیار")
-            r.metadata["price_quote"]=price_quote
+            r.metadata["price_quote"] = price_quote
             r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             r.metadata["_ai_price_history"]=fund.tail(168).copy()
             reports.append((r,float(fund_price)))
@@ -871,12 +948,20 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · نقرهٔ جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
+            fund_price, price_quote = _tsetmc_price_quote(fund, silver_fund_symbol)
+            analysis_as_of, analysis_as_of_source = _fund_analysis_reference(
+                fund, None if use_synthetic else price_quote
+            )
             report = _analyze_fund_with_macro_context(
                 f"{silver_fund_symbol} (نقره)", fund, metal, usd, fx, use_news,
-                as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),
+                as_of=analysis_as_of,
                 horizon_days=horizon_days, usd_free_market_df=usd_irr,
             )
-            _attach_probability(report,fund,horizon_days,cost_bps=round_trip_cost_bps("سیلور"),research_fit=False)
+            _attach_probability(
+                report, fund, horizon_days, cost_bps=round_trip_cost_bps("سیلور"),
+                research_fit=False, as_of=analysis_as_of,
+            )
+            report.metadata["as_of_source"] = analysis_as_of_source
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd
@@ -884,8 +969,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(report,market="iran_silver",**sources)
             report.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
-            fund_price,price_quote=_tsetmc_price_quote(fund,silver_fund_symbol)
-            report.metadata["price_quote"]=price_quote
+            report.metadata["price_quote"] = price_quote
             report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             report.metadata["_ai_price_history"]=fund.tail(168).copy()
             reports.append((report,float(fund_price)))

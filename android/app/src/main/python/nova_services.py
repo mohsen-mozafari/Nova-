@@ -174,6 +174,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "data_quality": _safe_json(getattr(report, "data_quality", None)),
         "regime": str(getattr(report, "regime", "unknown")),
         "as_of": _safe_json(metadata.get("as_of")),
+        "as_of_source": str(metadata.get("as_of_source", "historical_candle_fallback")),
         "decision_gate": _safe_json(metadata.get("decision_gate", {})),
         "final_decision": _safe_json(metadata.get("final_decision", {})),
         "probability_model": _safe_json(probability_model),

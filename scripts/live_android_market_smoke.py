@@ -114,6 +114,7 @@ def main() -> int:
                 "symbol": item.get("symbol"),
                 "price": item.get("price"),
                 "as_of": item.get("as_of"),
+                "as_of_source": item.get("as_of_source"),
                 "data_quality": item.get("data_quality"),
                 "source_quality": item.get("source_quality"),
                 "source_quality_summary": item.get("source_quality_summary"),
@@ -173,6 +174,37 @@ def main() -> int:
         or not isinstance(item.get("data_quality_gate"), dict)
         or "minimum_required" not in item.get("data_quality_gate", {})
     ]
+
+    def parse_utc(value):
+        from datetime import datetime, timezone
+        try:
+            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            return stamp.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            return None
+
+    fund_cutoff_errors = []
+    for item in assets:
+        symbol = str(item.get("symbol", ""))
+        if not ("عیار" in symbol or "سیلور" in symbol or "نقره" in symbol):
+            continue
+        quote = item.get("price_quote") or {}
+        cutoff = parse_utc(item.get("as_of"))
+        quote_time = parse_utc(quote.get("last_trade_at"))
+        cutoff_source = item.get("as_of_source")
+        if cutoff is None:
+            fund_cutoff_errors.append(symbol + ":missing_analysis_cutoff")
+        elif quote.get("is_live_quote") is True:
+            delta = (cutoff - quote_time).total_seconds() if quote_time else None
+            if cutoff_source != "verified_tsetmc_trade_quote" or delta is None or not -60 <= delta <= 60:
+                fund_cutoff_errors.append(symbol + ":live_quote_cutoff_mismatch")
+        elif cutoff_source not in {
+            "historical_tsetmc_trade_history", "historical_candle_fallback"
+        }:
+            fund_cutoff_errors.append(symbol + ":unsafe_historical_cutoff_source")
+
     print(json.dumps({
         "stage": "provenance_validation",
         "ok": len(assets) == 4 and not provenance_missing,
@@ -184,6 +216,12 @@ def main() -> int:
         "missing_assets": quality_diagnostics_missing,
         "four_assets_have_per_source_quality_and_gate_details": len(assets) == 4 and not quality_diagnostics_missing,
     }, ensure_ascii=False))
+    print(json.dumps({
+        "stage": "fund_analysis_cutoff_validation",
+        "ok": len(assets) == 4 and not fund_cutoff_errors,
+        "errors": fund_cutoff_errors,
+        "fund_cutoffs_follow_verified_live_trade_or_safe_history": len(assets) == 4 and not fund_cutoff_errors,
+    }, ensure_ascii=False))
     return 0 if (
         result.get("complete_watchlist") is True
         and len(assets) == 4
@@ -191,6 +229,7 @@ def main() -> int:
         and crypto_quotes_live
         and not provenance_missing
         and not quality_diagnostics_missing
+        and not fund_cutoff_errors
         and fx_quotes_ok
     ) else 2
 

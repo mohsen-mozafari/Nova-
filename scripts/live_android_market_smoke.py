@@ -28,7 +28,7 @@ for name in (
 state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
 os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 
-from android_bridge import initialize, analysis_json  # noqa: E402
+from android_bridge import initialize, analysis_json, market_sources_json  # noqa: E402
 
 
 def main() -> int:
@@ -70,6 +70,15 @@ def main() -> int:
     if not initialized.get("ok"):
         print(json.dumps({"stage": "initialize", "response": initialized}, ensure_ascii=False))
         return 3
+
+    fx_raw = market_sources_json()
+    try:
+        fx_payload = json.loads(fx_raw)
+        fx_snapshot = fx_payload.get("result") or {}
+        fx_quotes = fx_snapshot.get("quotes") or []
+    except Exception as exc:
+        print(json.dumps({"stage": "fx_snapshot_decode", "error": str(exc), "raw": fx_raw[:2000]}, ensure_ascii=False))
+        return 6
 
     raw = analysis_json(
         False,  # exact AnalysisPage default: live provider data, never synthetic
@@ -118,6 +127,21 @@ def main() -> int:
         "diagnostics": diagnostics,
         "note": result.get("note"),
     }
+    required_fx = {item.get("symbol"): item for item in fx_quotes if isinstance(item, dict)}
+    usd_quote = required_fx.get("USD_IRR")
+    usdt_quote = required_fx.get("USDT_IRR")
+    fx_quotes_ok = all(
+        isinstance(item, dict)
+        and float(item.get("price") or 0.0) > 0
+        and item.get("unit") == "تومان"
+        and item.get("is_live_quote") is True
+        for item in (usd_quote, usdt_quote)
+    )
+    report["iran_fx_quotes"] = {
+        "usd": usd_quote,
+        "usdt": usdt_quote,
+        "both_fresh_and_toman": fx_quotes_ok,
+    }
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
 
     signals_present = len(assets) == 4 and all(
@@ -148,6 +172,7 @@ def main() -> int:
         and signals_present
         and crypto_quotes_live
         and not provenance_missing
+        and fx_quotes_ok
     ) else 2
 
 

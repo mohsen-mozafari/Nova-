@@ -185,8 +185,18 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
 
 def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
     data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
     market_sources_snapshot = mobile_research.market_sources_snapshot
+    monkeypatch.setattr(
+        fx_provider,
+        "latest_iran_fx_quotes",
+        lambda: {
+            "generated_at": "2026-11-29T00:00:00+00:00",
+            "quotes": {},
+            "providers": [],
+        },
+    )
 
     def fail_nobitex(*args, **kwargs):
         raise RuntimeError("Nobitex test outage")

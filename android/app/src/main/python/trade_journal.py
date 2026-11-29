@@ -676,11 +676,18 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
     """
     entries = _load_journal()
     resolved = [e for e in entries if e.get("outcome_return_pct") is not None]
-    if len(resolved) < min_samples:
-        return {"status": "insufficient_data", "have": len(resolved), "need": min_samples,
-                "note": f"هنوز فقط {len(resolved)} نمونه نتیجه‌دار داری؛ حداقل {min_samples} تا لازم است."}
-
     from evolutionary_learner import context_key, evolve_context
+    initial_context_counts = {}
+    for entry in resolved:
+        key = context_key(entry)
+        initial_context_counts[key] = initial_context_counts.get(key, 0) + 1
+    if len(resolved) < min_samples:
+        return {
+            "status": "insufficient_data", "have": len(resolved), "need": min_samples,
+            "context_sample_counts": initial_context_counts,
+            "contexts_ready": sum(1 for count in initial_context_counts.values() if count >= min_samples),
+            "note": f"هنوز فقط {len(resolved)} نتیجهٔ واقعی resolve شده؛ حداقل {min_samples} نتیجه برای شروع لازم است و حدنصاب جداگانه برای هر نماد/افق/رژیم محاسبه می‌شود.",
+        }
 
     # Backfill the direction-neutral market outcome for journals created before V13.1.
     # This is safe because outcome_return_pct is defined from analysis price -> future price
@@ -724,6 +731,28 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
     promoted = [r for r in reports if r.get("status") == "updated"]
     rejected = [r for r in reports if r.get("status") == "rejected_challenger"]
     validated = [r for r in reports if r.get("final_holdout_samples", 0) >= 5]
+    context_sample_counts = {key: len(group) for key, group in sorted(groups.items())}
+    contexts_below_minimum = {
+        key: count for key, count in context_sample_counts.items() if count < min_samples
+    }
+    # Distinguish a dataset spread across many undersized contexts from a
+    # candidate that had enough data but failed the independent validation gates.
+    if (context_sample_counts
+            and len(contexts_below_minimum) == len(context_sample_counts)
+            and all(item.get("status") == "insufficient_data" for item in reports)):
+        return {
+            "status": "insufficient_context_data",
+            "samples_used": len(resolved),
+            "contexts_seen": len(groups),
+            "contexts_ready": 0,
+            "context_sample_counts": context_sample_counts,
+            "contexts_below_minimum": contexts_below_minimum,
+            "minimum_samples_per_context": int(min_samples),
+            "contexts_promoted": 0,
+            "contexts_rejected": 0,
+            "reports": reports,
+            "note": "نمونه‌های resolveشده بین contextهای جدا تقسیم شده‌اند؛ هنوز هیچ نماد/افق/رژیم به حدنصاب مستقل نرسیده است. داده‌ها و Champion قبلی حفظ شدند.",
+        }
 
     # Backward-compatible top-level weights: choose the latest validated context
     # only for legacy callers. New code should request a context-specific champion.

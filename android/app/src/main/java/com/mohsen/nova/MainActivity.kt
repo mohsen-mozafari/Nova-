@@ -2891,6 +2891,8 @@ private fun JournalPage(
     val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
     val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 120)
     val learnerStatus = learner.optString("status", "")
+    val contextCounts = stats.optJSONObject("resolved_context_counts") ?: JSONObject()
+    val contextsReady = stats.optInt("contexts_ready_for_training", learner.optInt("contexts_ready", 0))
     Text("دفتر تصمیم‌ها و چرخهٔ یادگیری", style = MaterialTheme.typography.titleLarge)
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
         Text("بارگذاری و تازه‌سازی دفتر تصمیم‌ها")
@@ -2906,13 +2908,28 @@ private fun JournalPage(
     if (journalRoot.optString("error").isNotBlank()) {
         InfoCard("خطای دفتر: ${journalRoot.optString("error")}")
     }
+    if (contextCounts.length() > 0) {
+        val contextSummary = contextCounts.keys().asSequence().take(8).map { key ->
+            "$key: ${contextCounts.optInt(key)}/$needed"
+        }.joinToString(" · ")
+        Text(
+            "نمونهٔ نتیجه‌دار در هر زمینه · گروه‌های آماده: $contextsReady/${contextCounts.length()}",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(contextSummary, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (learning.isNotBlank()) {
         when (learnerStatus) {
             "insufficient_data" -> InfoCard(
                 "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده است. برای شروع ارزیابی هر context، حداقل $needed نتیجهٔ مستقل لازم است؛ context یعنی نماد، افق زمانی و رژیم بازار. مشاهده‌های ثبت‌شده تا سررسید واقعی در حافظه می‌مانند و هیچ نتیجهٔ ساختگی برای پرکردن حد نصاب تولید نمی‌شود."
             )
+            "insufficient_context_data" -> InfoCard(
+                "نتیجه‌های واقعی بین چند نماد/افق/رژیم پخش شده‌اند، اما هیچ گروهی هنوز به حدنصاب $needed نرسیده است. نمونه‌ها با هم ادغام نمی‌شوند؛ هر گروه باید جداگانه سابقهٔ کافی داشته باشد."
+            )
             "insufficient_validation" -> InfoCard(
-                "داده‌ها به مرحلهٔ آزمون رسیده‌اند، اما اعتبارسنجی زمانی مستقل برای ارتقای مدل کافی نیست. وزن‌های فعلی دست‌نخورده باقی مانده‌اند."
+                "حدنصاب نمونه در دست‌کم یک گروه فراهم شده، اما اعتبارسنجی زمانی مستقل یا آزمون برتری کافی نیست. وزن‌های Champion قبلی دست‌نخورده باقی مانده‌اند."
             )
             "updated" -> InfoCard("یک یا چند context پس از عبور از آزمون خارج‌ازنمونه ارتقا یافتند.")
             "rejected_challenger" -> InfoCard("نسل جدید از baseline بهتر نبود؛ Champion قبلی حفظ شد.")

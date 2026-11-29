@@ -2195,3 +2195,34 @@ def test_release_ui_does_not_hardcode_debug_for_release_install():
     assert "isDebugInstall" in source
     assert "پایدار (Release امضاشده)" in source
     assert "update_available" in source
+
+
+def test_learning_reports_per_context_sample_shortfall_separately(tmp_path, monkeypatch):
+    import sys
+
+    journal = _load_android_module(
+        "_nova_learning_context_shortfall_journal_test", "trade_journal.py"
+    )
+    learner = _load_android_module(
+        "_nova_learning_context_shortfall_learner_test", "evolutionary_learner.py"
+    )
+    monkeypatch.setitem(sys.modules, "evolutionary_learner", learner)
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(tmp_path / "weights.json"))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(tmp_path / "health.json"))
+    rows = _android_learning_rows(240)
+    symbols = ("AYAR", "SILVER", "BTC", "ETH")
+    for index, row in enumerate(rows):
+        row["symbol"] = symbols[index % len(symbols)]
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+
+    result = journal.learn_from_journal(min_samples=120)
+
+    assert result["status"] == "insufficient_context_data"
+    assert result["samples_used"] == 240
+    assert result["contexts_seen"] == 4
+    assert result["contexts_ready"] == 0
+    assert set(result["context_sample_counts"].values()) == {60}
+    assert set(result["contexts_below_minimum"].values()) == {60}
+    assert not (tmp_path / "weights.json").exists()
+    assert not (tmp_path / "health.json").exists()

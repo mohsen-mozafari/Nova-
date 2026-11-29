@@ -1045,15 +1045,91 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     DiagnosticsSummaryPanel(diagnostics, complete, readiness)
     val orderedAssets = (0 until assets.length()).mapNotNull { index ->
         assets.optJSONObject(index)
-    }.sortedBy { asset ->
-        if (focusSymbol.isNotBlank() && asset.optString("symbol").equals(focusSymbol, ignoreCase = true)) 0 else 1
+    }
+    val requiredSlots = listOf(
+        "عیار" to { symbol: String -> symbol.contains("عیار", ignoreCase = true) },
+        "سیلور" to { symbol: String -> symbol.contains("سیلور", ignoreCase = true) || symbol.contains("نقره", ignoreCase = true) },
+        "BTC" to { symbol: String -> symbol.contains("BTC", ignoreCase = true) },
+        "ETH" to { symbol: String -> symbol.contains("ETH", ignoreCase = true) }
+    )
+    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+    fun errorsFor(slot: String): String {
+        val matches = (0 until marketErrors.length()).mapNotNull { index ->
+            val item = marketErrors.optJSONObject(index) ?: return@mapNotNull null
+            val provider = item.optString("provider")
+            val rawError = item.optString("error")
+            val providerText = provider.uppercase()
+            val belongs = when (slot) {
+                "عیار" -> provider.contains("عیار")
+                "سیلور" -> provider.contains("سیلور") || provider.contains("نقره")
+                else -> providerText.contains(slot)
+            }
+            if (belongs) {
+                provider + ": " + readableDiagnosticError(rawError)
+            } else null
+        }
+        return matches.joinToString(" · ").ifBlank {
+            "منبع این دارایی دادهٔ قابل‌استفاده برنگرداند؛ جزئیات provider در بخش وضعیت منابع بررسی شود."
+        }
     }
     if (focusSymbol.isNotBlank()) {
-        InfoCard("از اعلان مربوط به «$focusSymbol» وارد شدی؛ کارت همان دارایی در ابتدای جزئیات قرار گرفته است.")
+        InfoCard("از اعلان مربوط به «$focusSymbol» وارد شدی؛ گزارش کامل همان دارایی در جایگاه خودش نمایش داده می‌شود.")
     }
-    orderedAssets.forEach { asset -> AssetResearchCard(asset) }
+    requiredSlots.forEach { (slot, matchesSymbol) ->
+        val asset = orderedAssets.firstOrNull { matchesSymbol(it.optString("symbol")) }
+        if (asset != null) {
+            AssetResearchCard(asset)
+        } else {
+            MissingAssetCard(slot, errorsFor(slot))
+        }
+    }
     if (payload.optBoolean("recorded")) {
         InfoCard("تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.")
+    }
+}
+
+@Composable
+private fun MissingAssetCard(assetName: String, reason: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(15.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(assetName, style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Surface(
+                    shape = RoundedCornerShape(30.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Text(
+                        "داده دریافت نشد",
+                        Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+            Text(
+                "برای این دارایی قیمت، تحلیل یا سیگنال ساخته نشده است؛ جای خالی با عدد یا سیگنال حدسی پر نمی‌شود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                reason,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
     }
 }
 

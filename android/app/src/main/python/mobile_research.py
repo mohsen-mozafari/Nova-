@@ -423,13 +423,59 @@ def market_sources_snapshot() -> dict:
         "errors": tse_errors,
     })
 
+    # USD free-market and USDT/IRT are independent of Nobitex. Use a
+    # multi-source aggregated local-rate API and cross-check USDT against
+    # a second Iranian exchange ticker; do not silently label stale values live.
+    fx_provider_errors = []
+    try:
+        from iran_fx_provider import latest_iran_fx_quotes
+        fx_snapshot = latest_iran_fx_quotes()
+        provider_rows.extend(fx_snapshot.get("providers") or [])
+        for rate_id, symbol, label in (
+            ("usd", "USD_IRR", "دلار آزاد / تومان"),
+            ("usdt", "USDT_IRR", "تتر / تومان"),
+        ):
+            item = (fx_snapshot.get("quotes") or {}).get(rate_id)
+            if not isinstance(item, dict):
+                continue
+            quotes.append({
+                "provider": item.get("provider", "منبع مستقل نرخ ارز"),
+                "provider_id": "iran-fx-" + rate_id,
+                "symbol": symbol,
+                "label": label,
+                "price": float(item.get("price") or 0.0),
+                "unit": "تومان",
+                "day_change_pct": item.get("change_pct"),
+                "day_low": item.get("low_24h"),
+                "day_high": item.get("high_24h"),
+                "as_of": str(item.get("updated_at") or generated_at),
+                "is_live_quote": not bool(item.get("stale")),
+                "age_seconds": item.get("age_seconds"),
+                "stale": bool(item.get("stale")),
+                "cross_source_divergence_pct": item.get("cross_source_divergence_pct"),
+                "cross_checked_by": item.get("cross_checked_by"),
+                "cross_check_ok": item.get("cross_check_ok"),
+                "fallback_reason": item.get("quality_warning"),
+            })
+    except Exception as exc:
+        fx_provider_errors.append(f"{type(exc).__name__}: {exc}"[:300])
+        provider_rows.append({
+            "id": "iran-fx",
+            "name": "دلار آزاد و تتر · منابع مستقل",
+            "status": "failed",
+            "markets_ok": 0,
+            "markets_total": 2,
+            "api_key_required": False,
+            "errors": fx_provider_errors,
+        })
+
     return {
         "generated_at": generated_at,
         "api_key_required": False,
         "read_only": True,
         "providers": provider_rows,
         "quotes": quotes,
-        "note": "دریافت قیمت‌ها از endpointهای عمومی انجام می‌شود؛ ورود API Key نوبیتکس یا TSETMC لازم نیست. قیمت‌های IRT نوبیتکس از ریال به تومان تبدیل شده‌اند.",
+        "note": "قیمت BTC/ETH از نوبیتکس و در صورت اختلال از Binance؛ دلار آزاد و تتر از API تجمیعی NerkhAra و تأیید مستقل TGJU/Tabloo و Bitpin دریافت می‌شوند. نوبیتکس فقط fallback نهایی نرخ USDT/IRT است. همهٔ قیمت‌های IRT این کارت به تومان نمایش داده شده‌اند؛ منبع و زمان هر مظنه جداگانه ثبت می‌شود.",
     }
 
 def latest_app_release() -> dict:

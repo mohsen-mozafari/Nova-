@@ -12,6 +12,7 @@ on:
       - "test_nova_engine_upgrades.py"
       - "test_nova_mobile_regressions.py"
       - "test_android_background_signal_payload.py"
+      - "test_learning_outcome_evaluation.py"
       - "test_smoke.py"
       - "multi_factor.py"
       - "decision_engine.py"

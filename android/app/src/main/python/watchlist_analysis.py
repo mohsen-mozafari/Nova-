@@ -449,63 +449,112 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
 
 
 def _attach_source_quality(report, market=None, **sources):
-    """Record source timestamps/ages and conservative quality metadata.
-
-    `market` is explicit for OHLCV quality evaluation; the previous implementation
-    referenced an out-of-scope `symbol` variable and silently converted that bug into
-    a 0.5 quality score. Quality failures are now fail-closed (0.0) and diagnosable.
-    """
+    """Attach fail-closed source quality, including point-in-time timestamp validity."""
     import pandas as pd
-    qualities=[]
-    quality_map={}
-    from market_quality import evaluate_ohlcv_quality
+    if getattr(report, "metadata", None) is None:
+        report.metadata = {}
+
+    from market_quality import (
+        evaluate_ohlcv_quality,
+        FUTURE_TIMESTAMP_TOLERANCE_SECONDS,
+    )
+    qualities = []
+    quality_map = {}
     explicit_market = str(market).lower() if market else None
+    reference = pd.to_datetime(
+        report.metadata.get("as_of"), utc=True, errors="coerce"
+    ) if report.metadata.get("as_of") else pd.NaT
+    if pd.isna(reference):
+        reference = pd.Timestamp.now(tz="UTC")
+
     for name, df in sources.items():
-        q=1.0
-        last_ts=None
-        error=None
+        q = 1.0
+        last_ts = None
+        age_seconds = None
+        error = None
+        timestamp_status = "not_timestamped"
+        future_skew_seconds = 0.0
         try:
-            if df is None or len(df)==0:
-                q=0.0
-                error="empty_source"
-            elif all(c in df.columns for c in ["date","open","high","low","close","volume"]):
-                mkt = explicit_market or ("nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse")
-                q = float(evaluate_ohlcv_quality(df, market=mkt, as_of=report.metadata.get("as_of")).score)
-                ts = pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
-                if not ts.empty:
-                    last_ts=ts.iloc[-1].isoformat()
-            elif "date" in df.columns:
-                ts=pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
-                if not ts.empty:
-                    last_ts=ts.iloc[-1].isoformat()
-                    ref_ts = pd.to_datetime(report.metadata.get("as_of"), utc=True, errors="coerce") if report.metadata.get("as_of") else pd.Timestamp.now(tz="UTC")
-                    if pd.isna(ref_ts): ref_ts = pd.Timestamp.now(tz="UTC")
-                    age_hours=max(0.0,(ref_ts-ts.iloc[-1]).total_seconds()/3600)
-                    if age_hours>168: q=0.7
-                    elif age_hours>72: q=0.85
+            if df is None or len(df) == 0:
+                q = 0.0
+                error = "empty_source"
+                timestamp_status = "empty"
+            else:
+                has_date = "date" in df.columns
+                ts = (
+                    pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
+                    if has_date else pd.Series(dtype="datetime64[ns, UTC]")
+                )
+                latest_ts = ts.max() if not ts.empty else None
+                if latest_ts is not None:
+                    last_ts = latest_ts.isoformat()
+                    future_skew_seconds = max(
+                        0.0, (latest_ts - reference).total_seconds()
+                    )
+                    if future_skew_seconds > FUTURE_TIMESTAMP_TOLERANCE_SECONDS:
+                        q = 0.0
+                        timestamp_status = "future_dated"
+                        error = "future_timestamp_after_reference"
+                    elif future_skew_seconds > 0:
+                        timestamp_status = "within_clock_skew_tolerance"
+                    else:
+                        timestamp_status = "valid"
+                elif has_date:
+                    q = 0.0
+                    timestamp_status = "invalid_timestamp"
+                    error = "no_valid_source_timestamp"
+
+                if all(c in df.columns for c in ["date", "open", "high", "low", "close", "volume"]):
+                    mkt = explicit_market or (
+                        "nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse"
+                    )
+                    evaluated = evaluate_ohlcv_quality(
+                        df, market=mkt, as_of=report.metadata.get("as_of")
+                    )
+                    q = min(q, float(evaluated.score))
+                    if getattr(evaluated, "timestamp_status", None) == "future_dated":
+                        q = 0.0
+                        timestamp_status = "future_dated"
+                        error = "future_timestamp_after_reference"
+                elif has_date and latest_ts is not None and timestamp_status != "future_dated":
+                    age_hours = max(
+                        0.0, (reference - latest_ts).total_seconds() / 3600.0
+                    )
+                    if age_hours > 168:
+                        q = min(q, 0.7)
+                    elif age_hours > 72:
+                        q = min(q, 0.85)
+
+                if last_ts and timestamp_status != "future_dated":
+                    age_seconds = max(
+                        0.0,
+                        (reference - pd.to_datetime(last_ts, utc=True)).total_seconds(),
+                    )
         except Exception as exc:
-            q=0.0
-            error=f"{type(exc).__name__}: {exc}"
-        age_seconds=None
-        if last_ts:
-            try:
-                reference = pd.to_datetime(report.metadata.get("as_of"), utc=True, errors="coerce") if report.metadata.get("as_of") else pd.NaT
-                if pd.isna(reference): reference = pd.Timestamp.now(tz="UTC")
-                age_seconds=max(0.0,(reference-pd.to_datetime(last_ts,utc=True)).total_seconds())
-            except Exception:
-                age_seconds=None
-        quality_map[name]={
-            "quality":round(max(0.0,min(1.0,q)),3),
-            "last_timestamp":last_ts,
-            "age_seconds":age_seconds,
-            "freshness_score":round(max(0.0,min(1.0,1.0-(age_seconds/604800.0 if age_seconds is not None else 1.0))),3),
-            "error":error,
+            q = 0.0
+            error = f"{type(exc).__name__}: {exc}"
+
+        freshness_score = (
+            0.0 if timestamp_status == "future_dated"
+            else max(0.0, min(1.0, 1.0 - (
+                age_seconds / 604800.0 if age_seconds is not None else 1.0
+            )))
+        )
+        quality_map[name] = {
+            "quality": round(max(0.0, min(1.0, q)), 3),
+            "last_timestamp": last_ts,
+            "age_seconds": age_seconds,
+            "timestamp_status": timestamp_status,
+            "future_skew_seconds": round(future_skew_seconds, 3),
+            "freshness_score": round(freshness_score, 3),
+            "error": error,
         }
-        qualities.append(max(0.0,min(1.0,q)))
-    source_quality=float(sum(qualities)/len(qualities)) if qualities else 0.0
-    report.data_quality=min(float(report.data_quality), source_quality)
+        qualities.append(max(0.0, min(1.0, q)))
+
+    source_quality = float(sum(qualities) / len(qualities)) if qualities else 0.0
+    report.data_quality = min(float(report.data_quality), source_quality)
     report.metadata["source_quality"] = quality_map
-    report.metadata["data_quality_gate"] = {"value":round(report.data_quality,3)}
+    report.metadata["data_quality_gate"] = {"value": round(report.data_quality, 3)}
 
 def _seed(symbol):
     return int.from_bytes(hashlib.sha256(symbol.encode("utf-8")).digest()[:4], "big") % 1000

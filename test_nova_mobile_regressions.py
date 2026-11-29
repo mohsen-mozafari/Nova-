@@ -1647,3 +1647,110 @@ def test_root_decision_evidence_gate_rejects_duplicate_fourth_asset(monkeypatch)
     assert result["reasons"] == ["four_asset_reports_incomplete"]
     assert result["asset_validation"]["duplicate_assets"] == {"BTC": 2}
 
+
+def _load_root_market_quality_module(module_name: str):
+    root_dir = Path(__file__).parent.resolve()
+    target = root_dir / "market_quality.py"
+    spec = importlib.util.spec_from_file_location(module_name, target)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load root market quality module: {target}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("target", ["android", "desktop"])
+def test_market_quality_rejects_future_ohlcv_after_decision_as_of(target):
+    """A later bar must never look fresh in a historical/paper decision."""
+    as_of = pd.Timestamp("2026-06-01T12:00:00Z")
+    quality = (
+        _load_android_module(f"_nova_future_quality_android_{target}", "market_quality.py")
+        if target == "android"
+        else _load_root_market_quality_module("_nova_future_quality_desktop")
+    )
+    frame = pd.DataFrame({
+        # Deliberately unsorted: latest timestamp is not the last row.
+        "date": [as_of + pd.Timedelta(minutes=5), as_of - pd.Timedelta(days=1)],
+        "open": [100.0, 99.0],
+        "high": [102.0, 101.0],
+        "low": [98.0, 98.0],
+        "close": [101.0, 100.0],
+        "volume": [10.0, 12.0],
+    })
+
+    result = quality.evaluate_ohlcv_quality(frame, market="unknown", as_of=as_of)
+
+    assert result.timestamp_status == "future_dated"
+    assert result.future_skew_seconds == pytest.approx(300.0)
+    assert result.freshness == 0.0
+    assert result.timestamp_quality == 0.0
+    assert result.score == 0.0
+
+
+@pytest.mark.parametrize("target", ["android", "desktop"])
+def test_market_quality_tolerates_only_small_provider_clock_skew(target):
+    """Provider clocks up to the documented 60-second tolerance remain usable."""
+    as_of = pd.Timestamp("2026-06-01T12:00:00Z")
+    quality = (
+        _load_android_module(f"_nova_clock_skew_android_{target}", "market_quality.py")
+        if target == "android"
+        else _load_root_market_quality_module("_nova_clock_skew_desktop")
+    )
+    frame = pd.DataFrame({
+        "date": [as_of + pd.Timedelta(seconds=30)],
+        "open": [100.0],
+        "high": [102.0],
+        "low": [98.0],
+        "close": [101.0],
+        "volume": [10.0],
+    })
+
+    result = quality.evaluate_ohlcv_quality(frame, market="unknown", as_of=as_of)
+
+    assert result.timestamp_status == "within_clock_skew_tolerance"
+    assert result.future_skew_seconds == pytest.approx(30.0)
+    assert result.freshness == 1.0
+    assert result.score > 0.0
+
+
+@pytest.mark.parametrize("target", ["android", "desktop"])
+def test_source_quality_rejects_future_date_and_uses_latest_timestamp(target):
+    """Source metadata must flag future timestamps and never report zero age as fresh."""
+    from types import SimpleNamespace
+
+    watchlist = (
+        _load_android_module(f"_nova_future_source_android_{target}", "watchlist_analysis.py")
+        if target == "android"
+        else _load_root_watchlist_module("_nova_future_source_desktop")
+    )
+    quality_module = (
+        _load_android_module(f"_nova_future_source_quality_android_{target}", "market_quality.py")
+        if target == "android"
+        else _load_root_market_quality_module("_nova_future_source_quality_desktop")
+    )
+    previous_quality_module = sys.modules.get("market_quality")
+    sys.modules["market_quality"] = quality_module
+    as_of = pd.Timestamp("2026-06-01T12:00:00Z")
+    frame = pd.DataFrame({
+        "date": [as_of + pd.Timedelta(minutes=3), as_of - pd.Timedelta(days=1)],
+    })
+    report = SimpleNamespace(metadata={"as_of": as_of.isoformat()}, data_quality=1.0)
+    try:
+        watchlist._attach_source_quality(report, market="nobitex", fx_history=frame)
+    finally:
+        if previous_quality_module is None:
+            sys.modules.pop("market_quality", None)
+        else:
+            sys.modules["market_quality"] = previous_quality_module
+
+    details = report.metadata["source_quality"]["fx_history"]
+    assert pd.to_datetime(details["last_timestamp"], utc=True) == as_of + pd.Timedelta(minutes=3)
+    assert details["timestamp_status"] == "future_dated"
+    assert details["future_skew_seconds"] == pytest.approx(180.0)
+    assert details["age_seconds"] is None
+    assert details["freshness_score"] == 0.0
+    assert details["quality"] == 0.0
+    assert details["error"] == "future_timestamp_after_reference"
+    assert report.data_quality == 0.0
+

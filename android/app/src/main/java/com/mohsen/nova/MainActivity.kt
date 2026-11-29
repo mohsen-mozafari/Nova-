@@ -205,7 +205,7 @@ private fun NovaApp() {
     var manualType by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_type", "price")) }
     var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
     var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
-    var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", false)) }
+    var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", true)) }
     var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "120")) }
 
     var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
@@ -1983,10 +1983,10 @@ private fun JournalPage(
     OutlinedTextField(feedback, setFeedback, label = { Text("بازخورد اختیاری") }, modifier = Modifier.fillMaxWidth())
     Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) { Text("ثبت نتیجه") }
     Divider()
-    Text("اجرای یادگیری", style = MaterialTheme.typography.titleMedium)
-    ToggleRow("ابتدا نتایج سررسیدشده را از providerهای واقعی به‌روزرسانی کن", updateOutcomes, setUpdateOutcomes)
+    Text("ارزیابی پیش‌بینی‌های گذشته و یادگیری", style = MaterialTheme.typography.titleMedium)
+    ToggleRow("ابتدا پیش‌بینی‌های سررسیدشده را با تاریخچهٔ واقعی بازار ارزیابی کن", updateOutcomes, setUpdateOutcomes)
     OutlinedTextField(minSamples, setMinSamples, label = { Text("حداقل نمونه برای یادگیری (پیش‌فرض ۱۲۰)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) { Text("اجرای چرخهٔ یادگیری") }
+    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) { Text("ارزیابی نتایج و اجرای یادگیری") }
     if (learning.isNotBlank()) JsonPanel("گزارش یادگیری", learning)
     InfoCard("نمونهٔ کم، مدل قابل‌اعتماد نمی‌سازد. آموزش و ارتقای Champion همچنان تابع gateهای پژوهشی هسته است.")
 }

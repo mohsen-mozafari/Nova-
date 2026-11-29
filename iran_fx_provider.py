@@ -350,6 +350,86 @@ def fetch_iran_fx_history(rate_id: str, days_back: int = 180) -> pd.DataFrame:
     return frame
 
 
+
+MAX_INTRADAY_QUOTE_AGE_SECONDS = 3 * 60 * 60
+
+
+def fetch_usdt_irt_intraday(days_back: int = 180) -> pd.DataFrame:
+    """Fetch point-in-time hourly USDT/IRT candles from Bitpin's public API.
+
+    The hourly feed is separate from NerkhAra's daily reference series. Never
+    substitute daily average points into an hourly cross-market alignment.
+    This function fails closed when the newest exchange candle is too old.
+    """
+    days = max(1, min(int(days_back), 180))
+    now = pd.Timestamp.now(tz="UTC")
+    end_seconds = int(now.timestamp())
+    start_seconds = end_seconds - days * 86400
+    url = (
+        "https://api.bitpin.org/api/v1/mkt/candles/"
+        f"?symbol=USDT_IRT&res=1h&from={start_seconds}&to={end_seconds}"
+    )
+    payload = _get_json(url)
+    rows = payload.get("results") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("Bitpin returned no hourly USDT/IRT candles")
+
+    parsed = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        stamp = _timestamp(item.get("ts") or item.get("time") or item.get("timestamp"))
+        if stamp is None:
+            continue
+        if stamp < pd.Timestamp(start_seconds, unit="s", tz="UTC") or stamp > now + pd.Timedelta(minutes=5):
+            continue
+        try:
+            opened = float(item.get("open"))
+            high = float(item.get("high"))
+            low = float(item.get("low"))
+            close = float(item.get("close"))
+            volume = float(item.get("volume") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if min(opened, high, low, close) <= 0 or volume < 0:
+            continue
+        if high < max(opened, close) or low > min(opened, close):
+            continue
+        parsed.append({
+            "date": stamp,
+            "open": opened,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": volume,
+        })
+
+    frame = pd.DataFrame(parsed)
+    if frame.empty:
+        raise ValueError("Bitpin hourly USDT/IRT response contained no valid candles")
+    frame = frame.sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
+    latest = pd.to_datetime(frame["date"].iloc[-1], utc=True)
+    age = max(0.0, (now - latest).total_seconds())
+    if age > MAX_INTRADAY_QUOTE_AGE_SECONDS:
+        raise RuntimeError(
+            f"Bitpin hourly USDT/IRT candles are stale: newest={latest.isoformat()}, "
+            f"age_seconds={int(age)}"
+        )
+    frame.attrs.update({
+        "provider": "Bitpin public USDT/IRT hourly candles",
+        "quote_unit": "toman",
+        "source_resolution": "1h",
+        "latest_quote": {
+            "price": float(frame["close"].iloc[-1]),
+            "updated_at": latest.isoformat(),
+            "age_seconds": age,
+            "stale": False,
+            "provider": "Bitpin",
+            "symbol": "USDT_IRT",
+        },
+    })
+    return frame
+
 def fetch_usdt_irr_history(days_back: int = 180) -> pd.DataFrame:
     """Convenience wrapper used by the NOVA analysis pipeline."""
     return fetch_iran_fx_history("usdt", days_back=days_back)

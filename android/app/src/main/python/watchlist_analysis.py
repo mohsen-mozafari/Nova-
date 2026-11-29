@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -620,10 +620,15 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         macro_failures.append({"provider":"DXY","error":f"{type(e).__name__}: {e}"[:320]})
         print("DXY رد شد:",e); usd=None
     try:
-        fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usd_irr_proxy()
+        fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usdt_irr_proxy(days_back=180)
     except Exception as e:
-        macro_failures.append({"provider":"USDTIRT / نوبیتکس","error":f"{type(e).__name__}: {e}"[:320]})
-        print("USDTIRT رد شد:",e); fx=None
+        macro_failures.append({"provider":"USDT/IRT · NerkhAra / Bitpin / Nobitex fallback","error":f"{type(e).__name__}: {e}"[:320]})
+        print("USDT/IRT رد شد:",e); fx=None
+    try:
+        usd_irr = generate_synthetic_data(seed=105,drift=.001,vol=.008,start_price=58000) if use_synthetic else fetch_usd_irr_market_history(days_back=180)
+    except Exception as e:
+        macro_failures.append({"provider":"USD آزاد / IRT · NerkhAra / TGJU fallback","error":f"{type(e).__name__}: {e}"[:320]})
+        print("USD free-market rate unavailable:",e); usd_irr=None
     try:
         fund = generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار")
     except Exception as exc:
@@ -643,12 +648,13 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd
-            if fx is not None: sources["fx"]=fx
+            if fx is not None: sources["fx_usdt_irt"]=fx
+            if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(r,market="عیار",**sources)
-            r.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance" if usd is not None else None,"usdt_irt":"Nobitex" if fx is not None else None}
+            r.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
             fund_price,price_quote=_tsetmc_price_quote(fund,"عیار")
             r.metadata["price_quote"]=price_quote
-            r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
+            r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             r.metadata["_ai_price_history"]=fund.tail(168).copy()
             reports.append((r,float(fund_price)))
         except Exception as exc:
@@ -672,12 +678,13 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd
-            if fx is not None: sources["fx"]=fx
+            if fx is not None: sources["fx_usdt_irt"]=fx
+            if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(report,market="iran_silver",**sources)
-            report.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance" if usd is not None else None,"usdt_irt":"Nobitex" if fx is not None else None}
+            report.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
             fund_price,price_quote=_tsetmc_price_quote(fund,silver_fund_symbol)
             report.metadata["price_quote"]=price_quote
-            report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None}
+            report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             report.metadata["_ai_price_history"]=fund.tail(168).copy()
             reports.append((report,float(fund_price)))
         except Exception as exc:
@@ -705,12 +712,14 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                         "provider": f"نوبیتکس / Binance · {asset}",
                         "error": f"{type(exc).__name__}: {exc}"[:420],
                     })
-            try:
-                d["USDTIRT"] = fetch_nobitex("USDTIRT", resolution="60", days_back=180, to_toman=True)
-            except Exception as exc:
+            # Use the already-validated multi-source daily USDT/IRT history.
+            # Nobitex is only the last-resort provider inside fetch_usdt_irr_proxy.
+            if fx is not None and not fx.empty:
+                d["USDTIRT"] = fx.copy()
+            else:
                 macro_failures.append({
-                    "provider": "نوبیتکس · USDTIRT ساعتی",
-                    "error": f"{type(exc).__name__}: {exc}"[:420],
+                    "provider": "USDT/IRT · no fresh independent price history",
+                    "error": "NerkhAra, Bitpin and Nobitex fallback did not return usable data",
                 })
         crypto_fx=d.get("USDTIRT") if d.get("USDTIRT") is not None else fx
         if crypto_fx is not None:

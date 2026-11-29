@@ -28,7 +28,7 @@ Qualifying complete cycles: 0 of 20. A workflow is not counted as a successful c
 
 ## Known problems / current checkpoint
 
-- The Android decision UI now renders explicit BUY/SELL/WAIT and translates model health, source agreement and volatility statuses. Workflow #220 exposed a duplicated Kotlin helper declaration introduced in that edit; this syntax error is removed in the current follow-up commit.
+- The Android decision UI now renders explicit BUY/SELL/WAIT, including on the main watchlist summary, and translates model health, source agreement and volatility statuses. Workflows #220/#221 exposed a duplicated helper and a missing @Composable annotation; both were identified from Kotlin logs. A further engine serialization defect was found: the computed action_type had not been copied into FinalDecision, so BUY/SELL could be lost as NO_ACTION. This is fixed in the next source commit and covered by an end-to-end decision serializer test.
 - Workflow #219 still showed the Gemini REST probe test and Firecrawl test failing. Workflow #220 replaces the Gemini probe test with a deterministic HTTP mock against the actual Android REST adapter and pins the Android news parser in that test; its final test outcome is pending.
 - Real API availability, rate limits and user-supplied credentials cannot be inferred from CI compilation. The app must report missing keys or provider failures as unavailable, not fabricate AI evidence.
 - Probability models for each of the four instruments must be checked against real OOS/calibration and champion-health metadata. A missing/unfitted model is not repaired by pretending it is fitted; its final recommendation is WAIT.

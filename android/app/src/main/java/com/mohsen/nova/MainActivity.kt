@@ -877,14 +877,22 @@ private fun HomePage(
                     val gate = asset?.optJSONObject("decision_gate") ?: JSONObject()
                     val signal = asset?.optJSONObject("internal_research_signal") ?: JSONObject()
                     val riskGate = decision.optString("risk_gate", "unknown")
+                    val decisionCode = decision.optString("decision_code", "WAIT").uppercase()
                     val approved = gate.optString("status") == "READY" &&
-                        !riskGate.startsWith("blocked", ignoreCase = true)
+                        riskGate.equals("passed", ignoreCase = true) &&
+                        decisionCode in setOf("BUY", "SELL")
                     val researchDirection = signal.optString("recommendation", "WAIT").uppercase()
-                    val direction = when (researchDirection) {
-                        "BUY" -> "گرایش صعودی"
-                        "SELL" -> "گرایش نزولی"
-                        "WAIT" -> "خنثی / صبر"
-                        else -> "تحلیل جهت‌دار در دسترس نیست"
+                    val direction = when {
+                        !approved -> "صبر / عدم اقدام"
+                        decisionCode == "BUY" -> "خرید"
+                        decisionCode == "SELL" -> "فروش"
+                        else -> "صبر / عدم اقدام"
+                    }
+                    val researchLabel = when (researchDirection) {
+                        "BUY" -> "گرایش پژوهشی: صعودی"
+                        "SELL" -> "گرایش پژوهشی: نزولی"
+                        "WAIT" -> "گرایش پژوهشی: خنثی"
+                        else -> "گرایش پژوهشی: در دسترس نیست"
                     }
                     val price = asset?.optDouble("price", Double.NaN) ?: Double.NaN
                     val priceText = if (price.isFinite() && price > 0.0)
@@ -897,12 +905,16 @@ private fun HomePage(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text(direction, style = MaterialTheme.typography.labelLarge,
-                            color = when (researchDirection) {
-                                "BUY" -> Color(0xFF70D6AC)
-                                "SELL" -> Color(0xFFFF858D)
-                                else -> MaterialTheme.colorScheme.secondary
-                            })
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("تصمیم: $direction", style = MaterialTheme.typography.labelLarge,
+                                color = when {
+                                    !approved -> MaterialTheme.colorScheme.secondary
+                                    decisionCode == "BUY" -> Color(0xFF70D6AC)
+                                    else -> Color(0xFFFF858D)
+                                })
+                            Text(researchLabel, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     if (!approved) {
                         Text("کنترل اعتبار معامله: " + humanRiskGate(riskGate),
@@ -1484,19 +1496,30 @@ private fun AssetResearchCard(asset: JSONObject) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                val blocked = gate.optString("status") == "NO_TRADE" ||
-                    decision.optString("risk_gate").startsWith("blocked", ignoreCase = true)
+                val decisionCode = decision.optString("decision_code", "WAIT").uppercase()
+                val approved = gate.optString("status") == "READY" &&
+                    decision.optString("risk_gate").equals("passed", ignoreCase = true) &&
+                    decisionCode in setOf("BUY", "SELL")
+                val decisionText = when {
+                    !approved -> "تصمیم نهایی: صبر"
+                    decisionCode == "BUY" -> "تصمیم نهایی: خرید"
+                    else -> "تصمیم نهایی: فروش"
+                }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = if (blocked) MaterialTheme.colorScheme.errorContainer
-                        else MaterialTheme.colorScheme.primaryContainer
+                    color = when {
+                        !approved -> MaterialTheme.colorScheme.surfaceVariant
+                        decisionCode == "BUY" -> MaterialTheme.colorScheme.primaryContainer
+                        else -> MaterialTheme.colorScheme.errorContainer
+                    }
                 ) {
                     Text(
-                        if (blocked) "مجوز اقدام صادر نشد" else "کنترل‌های اقدام گذرانده شد",
+                        decisionText,
                         Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (blocked) MaterialTheme.colorScheme.onErrorContainer
-                            else MaterialTheme.colorScheme.onPrimaryContainer
+                        color = if (!approved) MaterialTheme.colorScheme.onSurfaceVariant
+                            else if (decisionCode == "BUY") MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             }

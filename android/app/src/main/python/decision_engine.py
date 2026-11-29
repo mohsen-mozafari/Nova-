@@ -468,7 +468,8 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
         expected_short_net_return_pct=None if e_short is None else round(float(e_short), 4),
         trade_quality_score=round(quality, 2), source_trust_bot=round(trust["bot"], 4), source_trust_ai=round(trust["ai"] if ai_trust_ready else 0.0, 4),
         ensemble_probability=round(0.5 + 0.5 * directional_score, 6), ensemble_directional_score=round(directional_score, 6),
-        factor_score=round(factor_score, 6), decision_id=str(uuid.uuid4()), decision_mode=effective_mode
+        factor_score=round(factor_score, 6), decision_id=str(uuid.uuid4()),
+        decision_mode=effective_mode, action_type=action_type
     )
 
 

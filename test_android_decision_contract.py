@@ -116,3 +116,67 @@ def test_android_serializer_emits_only_risk_gated_decision_codes():
     assert fallback["decision_code"] == "WAIT"
     assert fallback["probability_up"] is None
     assert fallback["probability_status"] == "uncalibrated"
+
+
+def test_approved_decision_preserves_action_type_through_android_serializer(monkeypatch):
+    runtime = _android_module("runtime_config")
+    monkeypatch.setitem(sys.modules, "runtime_config", runtime)
+    engine = _android_module("decision_engine")
+    monkeypatch.setattr(engine, "load_source_trust", lambda **kwargs: {
+        "bot": 0.75, "ai": 0.25, "samples": 0, "calibrated": False
+    })
+    monkeypatch.setattr(engine, "_market_gate", lambda report, mode: (True, "research"))
+
+    meta = {
+        "fitted": True,
+        "calibrated": True,
+        "oos_samples": 200,
+        "selection_auc": 0.65,
+        "selection_brier_skill_score": 0.10,
+        "selection_brier": 0.15,
+        "live_drift": {"status": "low"},
+        "decision_mode": "research",
+        "horizon_code": "MEDIUM",
+        "probability_long_profitable": 0.82,
+        "expected_long_net_return_pct": 1.25,
+        "profit_model_oos": {
+            "long": {
+                "oos_samples": 200,
+                "calibrated": True,
+                "oos_ece": 0.02,
+                "oos_brier": 0.15,
+            }
+        },
+    }
+    report = SimpleNamespace(
+        symbol="BTC/Nobitex",
+        final_score=0.80,
+        probability_up=0.95,
+        data_quality=0.95,
+        time_horizon="MEDIUM",
+        factors=[SimpleNamespace(weight=1.0, score=0.80)],
+        metadata={
+            "probability_model": meta,
+            "event_risk": {"score": 0.0, "level": "normal"},
+            "risk_context": {"risk_status": "normal"},
+            "regime": {"confidence": 0.9, "label": "trend"},
+            "decision_mode": "research",
+        },
+    )
+
+    decision = engine.make_final_decision(report, {}, decision_mode="research")
+
+    assert decision.label == "خرید"
+    assert decision.risk_gate == "passed"
+    assert decision.model_health == "ok"
+    assert decision.action_type == "LONG_ENTRY"
+
+    report.metadata["final_decision"] = dict(decision.__dict__)
+    report.metadata["decision_gate"] = {"status": "READY", "reasons": []}
+    report.metadata["probability_model"] = dict(meta)
+    services = _android_module("nova_services")
+    payload = services._serialize_report(report, 100.0, {})
+
+    assert payload["decision_code"] == "BUY"
+    assert payload["final_decision"]["decision_code"] == "BUY"
+    assert payload["final_decision"]["action_type"] == "LONG_ENTRY"

@@ -329,12 +329,23 @@ def fetch_iran_fx_history(rate_id: str, days_back: int = 180) -> pd.DataFrame:
                 quote = None
         if quote:
             frame = _append_spot_reference(frame, quote)
+    if history_error is not None and frame.shape[0] == 1:
+        provider_label = f"{quote.get('provider')} · live snapshot only"
+        resolution = "single_live_snapshot"
+    elif quote:
+        provider_label = f"NerkhAra daily history + live cross-check: {quote.get('provider')}"
+        resolution = "daily_reference"
+    else:
+        provider_label = "NerkhAra daily reference history · no fresh live cross-check"
+        resolution = "daily_reference"
     frame.attrs.update({
-        "provider": "NerkhAra daily history with validated live cross-check",
+        "provider": provider_label,
+        "latest_provider": quote.get("provider") if quote else None,
         "quote_unit": "toman",
-        "source_resolution": "daily_reference",
+        "source_resolution": resolution,
         "rate_id": rate_id,
         "latest_quote": quote,
+        "history_error": f"{type(history_error).__name__}: {history_error}" if history_error else None,
     })
     return frame
 

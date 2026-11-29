@@ -3,7 +3,7 @@
 Last updated: 2026-11-29
 Repository: https://github.com/mohsen-mozafari/Nova-
 Branch: main
-Last fully verified source checkpoint: d2bee615f130455a98bb74af20256936d004e65c (Workflow #230; follow-up changes pending validation)
+Last fully verified source checkpoint: 296c0440f3aced1508ed1203e7db6e40e91b86b2 (Workflow #231; all code, regression, live smoke and signed APK gates passed)
 Product scope: read-only research and BUY / SELL / WAIT proposals for four instruments: عیار (gold fund), سیلور (silver fund), BTC/Nobitex, ETH/Nobitex.
 Safety boundary: PAPER_ONLY. NOVA does not place orders.
 
@@ -20,11 +20,12 @@ Safety boundary: PAPER_ONLY. NOVA does not place orders.
 | #223 — 46284308288 | 0a0428fb037b50927524ce28ac9fb55fcab428b6 | 492 passed, 1 failed (test fixture missing train_all_horizons) | Build and signing passed | Failed |
 | #224 — 46285135641 | 2314c47115e3eeeb37487eac981a0c43b90513b8 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
 | #225 — 46286352454 | bbc1876583e20667e13d6e84270d7fa1b2264382 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
-| #230 — 46290334550 | d2bee615f130455a98bb74af20256936d004e65c | 499 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Signed APK build, package/version and signature checks passed; artifact not yet downloaded and inspected locally | **Workflow success; not qualifying** |
+| #230 — 46290334550 | d2bee615f130455a98bb74af20256936d004e65c | 499 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Signed APK build, package/version and signature checks passed; artifact not locally inspected | **Workflow success; not qualifying** |
+| #231 — 46294348896 | 296c0440f3aced1508ed1203e7db6e40e91b86b2 | 505 passed, 2 warnings; factor engine, synthetic Bridge, live four-asset analysis, provenance, source-quality and fund-cutoff validations passed | Signed APK build, package/version and permanent signing-certificate checks passed; artifact downloaded and APK ZIP integrity verified locally | **Success** |
 
-**Qualifying complete cycles: 3 / 20.** A cycle is counted only after the complete Actions workflow succeeds and its signed APK is downloaded and inspected. No unperformed hours or cycles are claimed.
+**Qualifying complete cycles: 4 / 20.** A cycle is counted only after the complete Actions workflow succeeds and its signed APK is downloaded and inspected. No unperformed hours or cycles are claimed.
 
-## Important source changes already verified by #224 and #225
+## Important source changes already verified by #224–#231
 
 - The Android decision flow now exposes an explicit BUY, SELL or WAIT code. WAIT is the safe default when an asset's risk gate, model-health gate, or the four-asset report gate does not pass.
 - The engine no longer reuses a technical factor score as a duplicate model vote when a probability model is unavailable.
@@ -83,13 +84,22 @@ Remaining:
 - Current patch under review retains all three horizon-specific fit failures from `fit_all_horizons`, records partial/failed training status and candidate/promotion counts in model_service run JSON, passes failure reasons through Android metadata, and tests partial and all-failed cases. This next patch has not yet passed a workflow and is not counted.
 
 
-## Follow-up after successful workflow #230
+## Verified follow-up in successful workflow #231
 
-- #230 / run 46290334550 completed successfully on 2026-11-29. Regression suite: 499 passed, 2 warnings. The bundled factor engine, synthetic Android Bridge and live four-asset smoke all passed. Its signed Release artifact is ID 15321762330 (74,883,328 bytes); the runner completed package/version/signature checks. It has not been downloaded and inspected locally, so the qualifying-cycle count remains 3/20.
-- The new implementation under validation separates the untrained Champion state from the ability to make a direction-only, multi-factor research proposal. It requires at least three eligible factors, at least two aligned, >=67% aligned weight, |factor score| >=0.30, sufficient data/trade quality, an open market and clear event/volatility gates. A fallback result carries no calibrated probability or expected-return fields.
-- The Android serializer repeats the factor, data-quality and trade-quality checks before forwarding a direction-only decision code. It keeps probability output restricted to the calibrated/healthy model path.
-- Live market inputs are prefetched concurrently (maximum eight workers across ten independent inputs); per-provider validation/fallback logic is retained and prefetch/total timings are included in diagnostics.
-- Home market status displays Ayar, Silver and crypto sessions. Iranian fund hours are identified as approximate Tehran-local hours; confirmed closed states are red, confirmed open states green, and approximate/unconfirmed sessions amber.
-- AI provider errors are converted to short Persian categories (quota/credits, retired endpoint, policy restriction, missing key, timeout). Raw API text, long team identifiers and request details are no longer exposed in the main AI card; provider details can be expanded in sanitized form.
-- The analysis tab displays measured prefetch and total analysis time. Analysis decision colors are green for BUY, red for SELL, amber for WAIT. An untrained probability model is described as a progressive learning state, not a blanket reason to suppress every directional research suggestion.
-- Regression coverage was added for multi-factor fallback, absence of fake probabilities, weak-factor WAIT, market/event hard blocks, serializer propagation, venue session status, AI error sanitization, and concurrent prefetch. These changes are not yet validated by a complete workflow.
+- #231 / run 46294348896 completed successfully on 2026-11-29 for source commit 296c0440f3aced1508ed1203e7db6e40e91b86b2. Regression suite: **505 passed, 2 warnings, 0 failures** in 179.45 seconds. Bundled factor-engine smoke, synthetic Android Bridge smoke, and live APK-equivalent four-asset analysis all passed.
+- Live analysis returned a complete watchlist with exact required identities: عیار 85.98% data quality, سیلور 86.0%, BTC 88.0%, ETH 88.0%. Market errors, macro errors and provider fallbacks were empty. Fresh USD/USDT-to-toman quote checks passed. Provenance, per-source-quality diagnostics and verified fund analysis cutoffs all passed.
+- All four *internal research stance* recommendations were WAIT in this live snapshot because the directional scores were weak: عیار +0.1163, سیلور +0.0013, BTC +0.0916, ETH +0.0744. The fallback correctly does not force a BUY/SELL when evidence is below its direction-strength threshold. No calibrated Champion probability model was available, so no probability or expected-return value was fabricated.
+- Concurrent market prefetch completed in **41.88 seconds**, with 0 prefetch input failures. Full live four-asset analysis completed in **96.75 seconds**. The previous #229 serial live smoke took about 4m08s (~248 seconds); this run was about 61% shorter. These are single-run CI measurements, not a guaranteed duration on every device/network.
+- The untrained Champion state is now separated from direction-only research proposals. The direction-only fallback requires at least three eligible factors, at least two aligned, >=67% aligned weight, |factor score| >=0.30, sufficient data/trade quality, an open market and clear event/volatility gates. Fallback results contain no calibrated probability or expected-return fields.
+- The Android serializer repeats the eligibility checks before forwarding a direction-only decision code. Calibrated probability output remains restricted to the healthy calibrated model path.
+- Live market inputs are prefetched concurrently (maximum eight workers across ten independent inputs) while retaining provider validation and fallback rules. Prefetch and total analysis timings are exposed in report diagnostics and the Android UI.
+- Home market status shows Ayar, Silver and crypto venue sessions. Iranian fund hours are explicitly approximate Tehran-local estimates; confirmed closed states are red, confirmed open states are green, and approximate/unconfirmed states amber.
+- AI provider errors are translated into short Persian categories (quota/credits, retired endpoint, policy restriction, missing key, timeout). Raw HTTP text, account/team identifiers and request details are hidden; provider details are expandable and sanitized.
+- Decision colors are green BUY, red SELL and amber WAIT across the analysis tabs, decision cards and asset cards. An untrained model is described as a progressive learning state, not a reason to suppress all research.
+- Regression coverage includes direction-only fallback, no fake probabilities, insufficient-factor WAIT, market/event hard blocks, serializer propagation, venue session state, AI error sanitization, and concurrent prefetch.
+
+## Signed artifact #231 — locally inspected
+
+- GitHub artifact ID 15322519601; archive size 74,902,238 bytes. Extracted APK: 96,193,309 bytes; local SHA-256 `2528ba1a875fc1a1e8343c8b59254ae91ef5e3fa5b813777797a3d0ea186e50a`.
+- APK package `com.mohsen.nova`, versionCode 196, versionName 15.15.5. GitHub Release runner verified the APK signature against the permanent NOVA certificate and checked package/version. Local ZIP integrity test passed. The local environment did not have apksigner, so cryptographic signature verification is attributed to the successful GitHub runner log.
+- Qualifying complete cycles: **4 / 20**.

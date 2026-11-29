@@ -114,8 +114,8 @@ def record_analysis(report, current_price: float, horizon_days: int = 5, ai_scor
     quote_meta = report_meta.get("price_quote") if isinstance(report_meta.get("price_quote"), dict) else {}
     observation_as_of = str(
         report_meta.get("observation_as_of")
-        or quote_meta.get("last_trade_at")
         or report_meta.get("as_of")
+        or quote_meta.get("last_trade_at")
         or quote_meta.get("updated_at")
         or now.isoformat()
     )
@@ -288,7 +288,9 @@ def backfill_from_analysis_history(state_dir=None, *, limit: int = 500) -> dict:
             if len(factors) < 3:
                 skipped["missing_raw_features"] += 1
                 continue
-            raw_stamp = str(asset.get("observation_as_of") or asset.get("price_updated_at")
+            # The archived display price may be a newer live quote than the analysis
+            # candle; use its own timestamp for the outcome anchor.
+            raw_stamp = str(asset.get("price_updated_at") or asset.get("observation_as_of")
                             or asset.get("as_of") or run.get("generated_at") or "")
             try:
                 stamp = datetime.fromisoformat(raw_stamp.replace("Z", "+00:00"))
@@ -301,7 +303,12 @@ def backfill_from_analysis_history(state_dir=None, *, limit: int = 500) -> dict:
             if stamp > datetime.now(timezone.utc) + timedelta(minutes=5):
                 skipped["weak_or_stale_observation"] += 1
                 continue
-            observation_key = f"archive:{run_id}:{symbol}:{horizon_days}"
+            feature_fingerprint = hashlib.sha256(
+                json.dumps(factors, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()[:20]
+            observation_key = hashlib.sha256(
+                f"{symbol}|{stamp.isoformat()}|{horizon_days}|{feature_fingerprint}".encode("utf-8")
+            ).hexdigest()
             if observation_key in known:
                 skipped["already_journaled"] += 1
                 continue

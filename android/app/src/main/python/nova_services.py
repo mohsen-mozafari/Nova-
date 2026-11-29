@@ -327,8 +327,8 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "horizon": str(getattr(report, "time_horizon", "")),
         "horizon_days": int(metadata.get("analysis_horizon_days") or probability_model.get("horizon_spec", {}).get("horizon_days", 0) or 0),
         "observation_as_of": str(
-            ((metadata.get("price_quote") or {}).get("last_trade_at"))
-            or metadata.get("as_of")
+            metadata.get("as_of")
+            or ((metadata.get("price_quote") or {}).get("last_trade_at"))
             or ((metadata.get("price_quote") or {}).get("updated_at"))
             or ""
         ),

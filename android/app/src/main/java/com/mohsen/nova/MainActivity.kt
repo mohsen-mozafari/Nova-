@@ -348,7 +348,6 @@ private fun NovaApp() {
 
     LaunchedEffect(Unit) {
         NovaSignalNotifications.ensureChannel(context)
-        NovaBackgroundScheduler.ensureEnabled(context)
         task({
             initializeLocal()
             val s = PythonBridge.call("status_json")
@@ -368,6 +367,12 @@ private fun NovaApp() {
             }
             s
         }) { statusJson = it; coreReady = true }
+    }
+
+    LaunchedEffect(coreReady, showBackgroundConsent) {
+        if (coreReady && !showBackgroundConsent) {
+            NovaBackgroundScheduler.ensureEnabled(context)
+        }
     }
 
     val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.TOOLS)
@@ -572,7 +577,6 @@ private fun NovaApp() {
                                         .putBoolean("background_setup_decided", true)
                                         .putBoolean(NovaBackgroundScheduler.ENABLED_KEY, true)
                                         .apply()
-                                    NovaBackgroundScheduler.enable(context)
                                     if (Build.VERSION.SDK_INT >= 33 &&
                                         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                                     ) {

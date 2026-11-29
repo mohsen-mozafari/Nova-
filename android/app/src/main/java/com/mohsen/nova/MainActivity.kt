@@ -655,40 +655,69 @@ private fun NovaTopBar(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().statusBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 3.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF080808),
-        border = BorderStroke(1.dp, Color(0xFF202020)),
-        shadowElevation = 0.dp
+            .padding(horizontal = 12.dp, vertical = 5.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xE80D1411),
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.30f),
+                    Color(0xFFB7E4D7).copy(alpha = 0.34f),
+                    Color(0xFF8A744C).copy(alpha = 0.20f),
+                    Color.White.copy(alpha = 0.08f)
+                )
+            )
+        ),
+        shadowElevation = 9.dp
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(44.dp)
-                .padding(horizontal = 7.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(9.dp)
         ) {
-            IconButton(onClick = onShowMore, modifier = Modifier.size(40.dp)) {
-                Text("☰", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
+            Surface(
+                modifier = Modifier.size(40.dp).clickable { onShowMore() },
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF17211C),
+                border = BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.22f))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("☰", fontSize = 21.sp, color = MaterialTheme.colorScheme.primary)
+                }
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
+                verticalArrangement = Arrangement.spacedBy(1.dp)
             ) {
                 Text(
                     page.label,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFFF2F3F5),
+                    color = Color(0xFFF3F7F4),
                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     maxLines = 1
                 )
+                Text(
+                    "پژوهش بازار · چهار دارایی",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9DAEA5),
+                    maxLines = 1
+                )
             }
-            Text(
-                "NOVA",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                letterSpacing = 1.4.sp,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
-            )
+            Surface(
+                shape = RoundedCornerShape(13.dp),
+                color = Color(0xFF17241D),
+                border = BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.24f))
+            ) {
+                Text(
+                    "NOVA",
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 1.8.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                )
+            }
         }
     }
 }
@@ -699,45 +728,71 @@ private fun NovaBottomBar(
     primaryPages: List<NovaPage>,
     onNavigate: (NovaPage) -> Unit
 ) {
+    val activePage = when (page) {
+        NovaPage.WEB, NovaPage.BACKTEST, NovaPage.PAPER, NovaPage.JOURNAL,
+        NovaPage.MODELS, NovaPage.HEALTH, NovaPage.UPDATES, NovaPage.GUIDE,
+        NovaPage.REPORT -> NovaPage.TOOLS
+        else -> page
+    }
     Box(
         Modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(horizontal = 13.dp, vertical = 5.dp)
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFF050505),
-            border = BorderStroke(1.dp, Color(0xFF1E1E1E)),
-            shadowElevation = 0.dp
+            shape = RoundedCornerShape(25.dp),
+            color = Color(0xE80B100D),
+            border = BorderStroke(
+                1.dp,
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.28f),
+                        Color(0xFFB7E4D7).copy(alpha = 0.28f),
+                        Color(0xFF8A744C).copy(alpha = 0.18f),
+                        Color.White.copy(alpha = 0.07f)
+                    )
+                )
+            ),
+            shadowElevation = 13.dp
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp),
+                modifier = Modifier.fillMaxWidth().height(70.dp).padding(horizontal = 5.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 primaryPages.forEach { item ->
-                    val selected = page == item
-                    Column(
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                            .clickable { onNavigate(item) }.padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                    val selected = activePage == item
+                    Surface(
+                        modifier = Modifier.weight(1f).fillMaxHeight().clickable { onNavigate(item) },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (selected) Color(0xFF1B3027) else Color.Transparent,
+                        border = if (selected)
+                            BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.28f))
+                        else null
                     ) {
-                        Text(
-                            when (item) {
-                                NovaPage.HOME -> "⌂"
-                                NovaPage.ANALYSIS -> "✧"
-                                NovaPage.NEWS -> "▤"
-                                NovaPage.TOOLS -> "▦"
-                                else -> "◈"
-                            },
-                            fontSize = 15.sp,
-                            color = if (selected) Color(0xFFB7E4D7) else Color(0xFF8B929C)
-                        )
-                        Text(
-                            item.label, fontSize = 9.sp, maxLines = 1,
-                            color = if (selected) Color(0xFFDDF5EC) else Color(0xFF8B929C)
-                        )
+                        Column(
+                            Modifier.fillMaxSize().padding(vertical = 5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                when (item) {
+                                    NovaPage.HOME -> "⌂"
+                                    NovaPage.ANALYSIS -> "✧"
+                                    NovaPage.NEWS -> "▤"
+                                    NovaPage.TOOLS -> "▦"
+                                    else -> "◈"
+                                },
+                                fontSize = if (selected) 19.sp else 17.sp,
+                                color = if (selected) Color(0xFFB7E4D7) else Color(0xFF87958D)
+                            )
+                            Text(
+                                item.label,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                color = if (selected) Color(0xFFE0F3E9) else Color(0xFF929D97)
+                            )
+                        }
                     }
                 }
             }
@@ -1044,20 +1099,99 @@ private fun AnalysisPage(
     hasGemini: Boolean, busy: Boolean, result: String, onRun: () -> Unit,
     focusSymbol: String = ""
 ) {
-    Text("تحلیل چهار دارایی", style = MaterialTheme.typography.titleMedium)
-    Text("عیار، سیلور، بیت‌کوین و اتریوم؛ دادهٔ بازار، خبر و کنترل ریسک برای هر دارایی جداگانه بررسی می‌شوند.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    ToggleRow("بررسی خبرهای مرتبط", useNews, setNews)
-    ToggleRow("بررسی عمق سفارش نوبیتکس", useOrderbook, setOrderbook)
-    ToggleRow("نظر دوم مستقل هوش مصنوعی", useAi, setAi, enabled = hasGemini)
-    ToggleRow("ثبت تحلیل در دفتر یادگیری", record, setRecord)
-    Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth().height(42.dp)) {
-        Text("اجرای تحلیل NOVA")
-    }
-    if (result.isNotBlank()) {
-        Text("گزارش کامل تحلیل", style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary)
-        AnalysisResults(result, focusSymbol)
+    var settingsExpanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF101713)),
+            border = BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.20f))
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("تحلیل چهار دارایی", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "عیار · سیلور · بیت‌کوین · اتریوم",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Button(
+                    onClick = onRun,
+                    enabled = !busy,
+                    modifier = Modifier.widthIn(min = 116.dp).height(42.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text(if (result.isBlank()) "تحلیل" else "به‌روزرسانی")
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth().clickable { settingsExpanded = !settingsExpanded },
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f))
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("تنظیمات تحلیل", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        "خبر، عمق بازار، نظر دوم AI و ثبت یادگیری",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    if (settingsExpanded) "بستن  ⌃" else "تنظیمات  ⌄",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (settingsExpanded) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1110)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.36f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    ToggleRow("بررسی خبرهای مرتبط", useNews, setNews)
+                    ToggleRow("بررسی عمق سفارش نوبیتکس", useOrderbook, setOrderbook)
+                    ToggleRow("نظر دوم مستقل هوش مصنوعی", useAi, setAi, enabled = hasGemini)
+                    ToggleRow("ثبت تحلیل در دفتر یادگیری", record, setRecord)
+                }
+            }
+        }
+
+        if (result.isNotBlank()) {
+            AnalysisResults(result, focusSymbol)
+        } else {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1110)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
+            ) {
+                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("هنوز گزارشی تولید نشده", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "تحلیل را اجرا کن تا چهار دارایی جداگانه بررسی شوند. پس از دریافت گزارش، با چهار تب بالای بخش دارایی‌ها بین آن‌ها جابه‌جا می‌شوی.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1065,82 +1199,36 @@ private fun AnalysisPage(
 private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
     val payload = root.optJSONObject("result")
-    if (payload == null) { JsonPanel("نتیجهٔ تحلیل", raw); return }
+    if (payload == null) {
+        JsonPanel("نتیجهٔ تحلیل", raw)
+        return
+    }
+
     val assets = payload.optJSONArray("assets") ?: JSONArray()
     val summary = payload.optJSONObject("analysis_summary") ?: JSONObject()
     val completed = payload.optInt("asset_count", assets.length())
     val complete = payload.optBoolean("complete_watchlist", completed == 4)
-
-    Card(
-        Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f))
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("گزارش جامع NOVA", style = MaterialTheme.typography.titleLarge)
-            Text(
-                if (payload.optBoolean("is_synthetic")) "دادهٔ آزمایشی" else "داده از providerهای واقعی",
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.labelLarge
-            )
-            Text(
-                completed.toString() + " از ۴ دارایی · " + if (complete) "فهرست کامل" else "فهرست ناقص",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("کیفیت میانگین داده", percentText(summary.opt("average_data_quality_pct")), Modifier.weight(1f))
-                MetricCard("مدل احتمال تأییدشده", summary.optString("calibrated_probability_models", "۰"), Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("عامل‌های دارای داده", summary.optString("factors_active", "۰"), Modifier.weight(1f))
-                MetricCard("کنترل‌های ایمنی گذرانده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
-            }
-            if (summary.optInt("calibrated_probability_models", 0) == 0) {
-                Text("مدل احتمال تأییدشده: فعلاً صفر است؛ یعنی هنوز مدلی با آزمون کافی و کالیبراسیون قابل‌قبول تأیید نشده. این موضوع لزوماً به معنی نرسیدن قیمت یا خبر نیست.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (summary.optInt("decisions_passed_risk_gates", 0) == 0) {
-                Text("کنترل‌های ایمنی: هنوز هیچ دارایی همهٔ شرط‌های لازم برای صدور پیشنهاد مشخص را هم‌زمان نگذرانده است. دلیل هر مورد در کارت همان دارایی نوشته شده.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text(
-                "زمان تولید: " + payload.optString("generated_at", "نامشخص"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-
-    val readiness = payload.optJSONObject("data_readiness")
-    val readinessMessage = readiness?.optString("message").orEmpty()
-    if (payload.optBoolean("is_synthetic")) {
-        InfoCard(payload.optString("note", "این گزارش با دادهٔ مصنوعی تولید شده است و فقط برای تست رابط است."))
-    } else if (!complete) {
-        val missingAssets = payload.optJSONArray("missing_assets") ?: JSONArray()
-        val fallbackMessage = "تحلیل چهار‌دارایی کامل نیست؛ دارایی‌های ناموجود: " +
-            (0 until missingAssets.length()).joinToString("، ") { missingAssets.optString(it) }
-        InfoCard(readinessMessage.ifBlank { fallbackMessage })
-    } else if (!payload.optBoolean("decision_evidence_ready")) {
-        InfoCard("هر چهار دارایی دریافت شده‌اند؛ اما گیت تصمیم‌گیری هنوز اجازهٔ خروجی معاملاتی نمی‌دهد. دلیل هر گیت را در کارت همان دارایی ببین.")
-    }
-    val fullNote = payload.optString("note").trim()
-    val supplementalNote = if (readinessMessage.isNotBlank()) fullNote.removePrefix(readinessMessage).trim(' ', '؛', '.') else fullNote
-    if (supplementalNote.isNotBlank()) {
-        Text(supplementalNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
     val diagnostics = payload.optJSONObject("diagnostics") ?: JSONObject()
-    DiagnosticsSummaryPanel(diagnostics, complete, readiness)
-    val orderedAssets = (0 until assets.length()).mapNotNull { index ->
-        assets.optJSONObject(index)
-    }
-    val requiredSlots = listOf(
+    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+
+    val assetTabs: List<Pair<String, (String) -> Boolean>> = listOf(
         "عیار" to { symbol: String -> symbol.contains("عیار", ignoreCase = true) },
         "سیلور" to { symbol: String -> symbol.contains("سیلور", ignoreCase = true) || symbol.contains("نقره", ignoreCase = true) },
-        "BTC" to { symbol: String -> symbol.contains("BTC", ignoreCase = true) },
-        "ETH" to { symbol: String -> symbol.contains("ETH", ignoreCase = true) }
+        "بیت‌کوین" to { symbol: String -> symbol.contains("BTC", ignoreCase = true) },
+        "اتریوم" to { symbol: String -> symbol.contains("ETH", ignoreCase = true) }
     )
-    val marketErrors = diagnostics.optJSONArray("market_errors") ?: JSONArray()
+    val orderedAssets = (0 until assets.length()).mapNotNull { index -> assets.optJSONObject(index) }
+    val initialIndex = remember(raw, focusSymbol) {
+        if (focusSymbol.isBlank()) 0
+        else assetTabs.indexOfFirst { tab -> tab.second(focusSymbol) }.let { if (it < 0) 0 else it }
+    }
+    var selectedIndex by remember(raw, focusSymbol) { mutableStateOf(initialIndex) }
+    var summaryExpanded by remember(raw) { mutableStateOf(false) }
+    val currentTab = assetTabs[selectedIndex.coerceIn(0, assetTabs.lastIndex)]
+    val selectedAsset = orderedAssets.firstOrNull { currentTab.second(it.optString("symbol")) }
+    val readiness = payload.optJSONObject("data_readiness")
+    val readinessMessage = readiness?.optString("message").orEmpty()
+
     fun errorsFor(slot: String): String {
         val matches = (0 until marketErrors.length()).mapNotNull { index ->
             val item = marketErrors.optJSONObject(index) ?: return@mapNotNull null
@@ -1150,29 +1238,147 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
             val belongs = when (slot) {
                 "عیار" -> provider.contains("عیار")
                 "سیلور" -> provider.contains("سیلور") || provider.contains("نقره")
-                else -> providerText.contains(slot)
+                "بیت‌کوین" -> providerText.contains("BTC") || providerText.contains("BITCOIN")
+                else -> providerText.contains("ETH") || providerText.contains("ETHEREUM")
             }
-            if (belongs) {
-                provider + ": " + readableDiagnosticError(rawError)
-            } else null
+            if (belongs) provider + ": " + readableDiagnosticError(rawError) else null
         }
         return matches.joinToString(" · ").ifBlank {
-            "منبع این دارایی دادهٔ قابل‌استفاده برنگرداند؛ جزئیات provider در بخش وضعیت منابع بررسی شود."
+            "منبع این دارایی دادهٔ قابل‌استفاده برنگرداند؛ جزئیات در وضعیت منابع بررسی شود."
         }
     }
-    if (focusSymbol.isNotBlank()) {
-        InfoCard("از اعلان مربوط به «$focusSymbol» وارد شدی؛ گزارش کامل همان دارایی در جایگاه خودش نمایش داده می‌شود.")
-    }
-    requiredSlots.forEach { (slot, matchesSymbol) ->
-        val asset = orderedAssets.firstOrNull { matchesSymbol(it.optString("symbol")) }
-        if (asset != null) {
-            AssetResearchCard(asset)
-        } else {
-            MissingAssetCard(slot, errorsFor(slot))
+
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101512)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+    ) {
+        Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("گزارش NOVA", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "$completed از ۴ دارایی · " + if (complete) "دادهٔ اصلی کامل" else "گزارش ناقص",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+                TextButton(onClick = { summaryExpanded = !summaryExpanded }) {
+                    Text(if (summaryExpanded) "خلاصه کمتر" else "خلاصه کامل")
+                }
+            }
+            if (summaryExpanded) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("کیفیت میانگین داده", percentText(summary.opt("average_data_quality_pct")), Modifier.weight(1f))
+                    MetricCard("مدل احتمال تأییدشده", summary.optString("calibrated_probability_models", "۰"), Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("عامل‌های دارای داده", summary.optString("factors_active", "۰"), Modifier.weight(1f))
+                    MetricCard("گیت‌های عبورکرده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
+                }
+                if (summary.optInt("calibrated_probability_models", 0) == 0) {
+                    Text(
+                        "هنوز مدل احتمالاتی با آزمون مستقل و کالیبراسیون قابل‌قبول تأیید نشده است؛ قیمت و شواهد مستقل همچنان جداگانه تحلیل می‌شوند.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    "زمان تولید: " + payload.optString("generated_at", "نامشخص"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
+
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        assetTabs.forEachIndexed { index, tab ->
+            val asset = orderedAssets.firstOrNull { tab.second(it.optString("symbol")) }
+            val selected = selectedIndex == index
+            val decision = asset?.optJSONObject("final_decision") ?: JSONObject()
+            val code = decision.optString("decision_code", "WAIT").uppercase()
+            val subtitle = if (asset == null) "بدون داده" else when (code) {
+                "BUY" -> "خرید"
+                "SELL" -> "فروش"
+                else -> "صبر"
+            }
+            Surface(
+                modifier = Modifier.weight(1f).clickable { selectedIndex = index },
+                shape = RoundedCornerShape(14.dp),
+                color = if (selected) Color(0xFF1B332A) else Color(0xFF101412),
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.46f)
+                )
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        tab.first,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        subtitle,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        color = if (asset == null) MaterialTheme.colorScheme.error
+                            else if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+    Text(
+        "صفحهٔ ${selectedIndex + 1} از ۴ · ${currentTab.first}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    if (payload.optBoolean("is_synthetic")) {
+        InfoCard(payload.optString("note", "این گزارش با دادهٔ مصنوعی تولید شده و فقط برای آزمایش رابط است."))
+    } else if (!complete) {
+        val missingAssets = payload.optJSONArray("missing_assets") ?: JSONArray()
+        val fallbackMessage = "تحلیل چهار دارایی کامل نیست؛ دارایی‌های ناموجود: " +
+            (0 until missingAssets.length()).joinToString("، ") { missingAssets.optString(it) }
+        InfoCard(readinessMessage.ifBlank { fallbackMessage })
+    } else if (!payload.optBoolean("decision_evidence_ready")) {
+        InfoCard("هر چهار دارایی دریافت شده‌اند؛ اما شواهد لازم برای تصمیم نهایی کامل نیست. دلیل دقیق در کارت همین دارایی نمایش داده می‌شود.")
+    }
+    val fullNote = payload.optString("note").trim()
+    val supplementalNote = if (readinessMessage.isNotBlank()) fullNote.removePrefix(readinessMessage).trim(' ', '؛', '.') else fullNote
+    if (summaryExpanded && supplementalNote.isNotBlank()) {
+        Text(supplementalNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    if (selectedAsset != null) {
+        AssetResearchCard(selectedAsset)
+    } else {
+        MissingAssetCard(currentTab.first, errorsFor(currentTab.first))
+    }
+
+    DiagnosticsSummaryPanel(diagnostics, complete, readiness)
     if (payload.optBoolean("recorded")) {
-        InfoCard("تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.")
+        Text(
+            "تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1783,6 +1989,10 @@ private fun AISecondOpinionCard(ai: JSONObject) {
 }
 
 private fun safeAiDiagnostic(raw: String): String {
+    val value = raw.lowercase()
+    if ("not json compliant" in value || "out of range float" in value || "nan" in value || "infinity" in value) {
+        return "در شواهد ورودی یک مقدار عددی نامعتبر وجود داشت؛ این مقدار به‌عنوان دادهٔ خالی در نظر گرفته می‌شود. تحلیل را دوباره به‌روزرسانی کن."
+    }
     return raw.replace(Regex("(?i)AIza[0-9A-Za-z_-]{20,}"), "[کلید مخفی]")
         .replace(Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~-]{12,}")) { "Bearer [کلید مخفی]" }
         .take(900)

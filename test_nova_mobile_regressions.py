@@ -1763,3 +1763,25 @@ def test_source_quality_rejects_future_date_and_uses_latest_timestamp(target):
     assert details["error"] == "future_timestamp_after_reference"
     assert report.data_quality == 0.0
 
+
+
+
+def test_analysis_uses_four_asset_pages_and_shared_glass_navigation():
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parent
+        / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+
+    assert 'assetTabs: List<Pair<String, (String) -> Boolean>>' in source
+    assert 'assetTabs.forEachIndexed' in source
+    assert 'selectedIndex = index' in source
+    assert 'AssetResearchCard(selectedAsset)' in source
+    assert 'requiredSlots.forEach' not in source
+    assert 'height(56.dp)' in source
+    assert 'height(70.dp)' in source
+    assert 'RoundedCornerShape(25.dp)' in source
+    assert 'val activePage = when (page)' in source
+    assert 'settingsExpanded' in source

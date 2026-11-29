@@ -3,7 +3,7 @@
 Last updated: 2026-11-29
 Repository: https://github.com/mohsen-mozafari/Nova-
 Branch: main
-Current source checkpoint: 40ca3026f33f255e24409bb61a8e5e2e87ac210c
+Current source checkpoint: 91b48aa466e4f403911e555ca6cc02642d39a590
 Product scope: read-only research and BUY / SELL / WAIT proposals for four instruments: عیار (gold fund), سیلور (silver fund), BTC/Nobitex, ETH/Nobitex.
 Safety boundary: PAPER_ONLY. NOVA does not place orders.
 
@@ -62,3 +62,12 @@ Remaining:
 - #225, artifact ID 15319548980: `/mnt/data/NOVA-Android-persian-diagnostics.apk`, 96,161,265 bytes, SHA-256 `2e0a832ee52ff8ac836a38f9d81a9a8fc6db953683cb85088b308cff256ce3fd`.
 - Both APKs are valid Android package files. The GitHub release job verified v2 signature, the expected package `com.mohsen.nova`, versionCode 196, versionName 15.15.5, and the permanent NOVA release certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`.
 - #225 ZIP integrity was checked after download. Local host did not have `apksigner`; cryptographic signature verification therefore comes from the successful GitHub runner log, not a local apksigner execution.
+
+
+## Follow-up UI and AI input hardening (source checkpoint 91b48aa466e4f403911e555ca6cc02642d39a590)
+
+- User screenshot exposed an AI failover error: `ValueError: Out of range float values are not JSON compliant: nan`. The Android independent-evidence sanitizer previously removed bot-derived fields but left non-finite rolling-indicator values. It now converts NaN, positive/negative Infinity, NumPy scalar/array values, pandas.NA and pandas.NaT into JSON null before strict serialization; allow_nan=False remains enabled.
+- The Analysis tab is being reorganized into four selectable asset pages (عیار، سیلور، بیت‌کوین، اتریوم), with only the selected asset card displayed. Report-wide detail and settings become collapsible.
+- Shared top and bottom navigation bars are being restyled across every app page as rounded dark-glass cards with a mint accent, selected-page capsule, and consistent sizing.
+- Legacy cached AI NaN errors are rendered as an actionable Persian message rather than exposing the raw Python exception. A fresh analysis is needed to replace any previously cached failed AI result.
+- These follow-up changes are not qualifying release cycles until Actions completes and the resulting signed APK is downloaded and inspected.

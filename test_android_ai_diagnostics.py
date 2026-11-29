@@ -80,6 +80,44 @@ def test_ai_router_redacts_google_api_tokens_from_errors():
     assert secret not in ai_router._redact_provider_error(secret)
 
 
+def test_ai_prompt_sanitizes_nan_and_infinity_from_market_evidence(monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    sanitizer = _load_android_module("ai_second_opinion")
+    monkeypatch.setitem(sys.modules, "ai_second_opinion", sanitizer)
+
+    evidence = {
+        "market_snapshot": {
+            "rsi": float("nan"),
+            "atr": float("inf"),
+            "rolling_volatility": np.float32(float("-inf")),
+            "nullable_value": pd.NA,
+            "nullable_timestamp": pd.NaT,
+            "series": np.asarray([1.25, float("nan"), float("inf")]),
+            "valid_value": 0.42,
+        },
+        "news": [{"title": "BTC spot market", "sentiment": float("nan")}],
+        "final_decision": {"label": "خرید", "recommendation": "BUY"},
+    }
+
+    system, user = ai_router._build_prompt("BTC/Nobitex", evidence)
+    payload_text = user.split("Raw evidence JSON:\\n", 1)[1]
+    payload = json.loads(payload_text)
+
+    assert payload["market_snapshot"]["rsi"] is None
+    assert payload["market_snapshot"]["atr"] is None
+    assert payload["market_snapshot"]["rolling_volatility"] is None
+    assert payload["market_snapshot"]["nullable_value"] is None
+    assert payload["market_snapshot"]["nullable_timestamp"] is None
+    assert payload["market_snapshot"]["series"] == [1.25, None, None]
+    assert payload["market_snapshot"]["valid_value"] == 0.42
+    assert payload["news"][0]["sentiment"] is None
+    assert "final_decision" not in payload
+    assert "recommendation" not in payload
+    json.dumps(payload, ensure_ascii=False, allow_nan=False)
+
+
 def test_probe_gemini_uses_android_rest_adapter_when_mobile_transport_selected(monkeypatch):
     """Exercise the actual bundled REST adapter with a deterministic HTTP response."""
     adapter = _load_android_module("gemini_rest_adapter")

@@ -4,6 +4,7 @@ The AI never receives factor scores, final score, recommendation, or model
 probability. It only sees the raw evidence packet prepared by the data layer.
 """
 import json
+import math
 import os
 import re
 import time
@@ -18,19 +19,61 @@ _FORBIDDEN_EVIDENCE_KEYS = {
 }
 
 def _sanitize_external_evidence(value, key=""):
-    """Recursively remove bot-derived decision/model fields before serialization."""
+    """Remove NOVA-derived fields and make raw evidence strictly JSON-safe.
+
+    Rolling indicators often contain NaN/Infinity while lookback windows warm up.
+    These represent missing observations, not numeric facts, so convert them to
+    JSON null without weakening the strict allow_nan=False boundary.
+    """
     if isinstance(value, dict):
         out = {}
         for k, v in value.items():
             kl = str(k).lower()
-            if kl in _FORBIDDEN_EVIDENCE_KEYS or kl in {"derived_evidence", "bot_result", "decision", "decision_result", "model_output", "model_outputs"} or any(token in kl for token in ("probability", "recommendation", "final_score", "trade_quality", "risk_gate", "model_confidence")):
+            if (
+                kl in _FORBIDDEN_EVIDENCE_KEYS
+                or kl in {"derived_evidence", "bot_result", "decision", "decision_result", "model_output", "model_outputs"}
+                or any(token in kl for token in ("probability", "recommendation", "final_score", "trade_quality", "risk_gate", "model_confidence"))
+            ):
                 continue
             out[str(k)] = _sanitize_external_evidence(v, str(k))
         return out
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_sanitize_external_evidence(v, key) for v in value[:200]]
-    if isinstance(value, tuple):
-        return [_sanitize_external_evidence(v, key) for v in value[:200]]
+    if value is None or isinstance(value, (str, int, bool)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+
+    # NumPy arrays become nested lists; NumPy scalars become Python scalars.
+    if hasattr(value, "tolist"):
+        try:
+            converted = value.tolist()
+            if converted is not value:
+                return _sanitize_external_evidence(converted, key)
+        except Exception:
+            pass
+
+    # pandas.NA, NaT, Decimal NaN and nullable extension scalars.
+    try:
+        import pandas as pd
+        missing = pd.isna(value)
+        if type(missing).__name__ in {"bool", "bool_"} and bool(missing):
+            return None
+    except Exception:
+        pass
+
+    if hasattr(value, "item"):
+        try:
+            converted = value.item()
+            if converted is not value:
+                return _sanitize_external_evidence(converted, key)
+        except Exception:
+            pass
+    if hasattr(value, "isoformat"):
+        try:
+            return value.isoformat()
+        except Exception:
+            pass
     return value
 
 

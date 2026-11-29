@@ -572,6 +572,50 @@ def fetch_usd_irr_market_history(days_back: int = 180) -> pd.DataFrame:
     return fetch_usd_irr_history(days_back=days_back)
 
 
+
+def fetch_usdt_irt_intraday(days_back: int = 180) -> pd.DataFrame:
+    """Hourly USDT/IRT history for point-in-time BTC/ETH local-vs-USDT alignment.
+
+    Bitpin public candles are preferred. Nobitex 60-minute candles are only the
+    last fallback; the function rejects stale hourly data rather than silently
+    substituting a daily reference series.
+    """
+    errors = []
+    try:
+        from iran_fx_provider import fetch_usdt_irt_intraday as fetch_bitpin_hourly
+        frame = fetch_bitpin_hourly(days_back=days_back)
+        frame.attrs.setdefault("provider", "Bitpin public USDT/IRT hourly candles")
+        return frame
+    except Exception as exc:
+        errors.append(f"Bitpin: {type(exc).__name__}: {exc}")
+    try:
+        frame = fetch_nobitex("USDTIRT", resolution="60", days_back=days_back, to_toman=True)
+        if frame is None or frame.empty:
+            raise ValueError("Nobitex hourly USDT/IRT history is empty")
+        latest = pd.to_datetime(frame["date"].iloc[-1], utc=True, errors="coerce")
+        if pd.isna(latest):
+            raise ValueError("Nobitex hourly USDT/IRT latest timestamp is invalid")
+        age = max(0.0, (pd.Timestamp.now(tz="UTC") - latest).total_seconds())
+        if age > 3 * 60 * 60:
+            raise RuntimeError(f"Nobitex hourly USDT/IRT candles are stale: age_seconds={int(age)}")
+        frame.attrs.update({
+            "provider": "Nobitex fallback · USDT/IRT hourly candles",
+            "quote_unit": "toman",
+            "source_resolution": "1h",
+            "latest_quote": {
+                "price": float(frame["close"].iloc[-1]),
+                "updated_at": latest.isoformat(),
+                "age_seconds": age,
+                "stale": False,
+                "provider": "Nobitex",
+            },
+        })
+        return frame
+    except Exception as exc:
+        errors.append(f"Nobitex: {type(exc).__name__}: {exc}")
+    raise RuntimeError("No fresh hourly USDT/IRT series: " + " | ".join(errors))
+
+
 def generate_synthetic_data(n=500, start_price=100.0, seed=42, drift=0.0004, vol=0.015) -> pd.DataFrame:
     """
     داده مصنوعی برای تست منطق بک‌تستر بدون نیاز به اینترنت.

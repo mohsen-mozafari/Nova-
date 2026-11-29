@@ -1508,6 +1508,11 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "جهت پژوهشی پیش از کنترل ریسک · غیر اجرایی" in source
     assert "height(44.dp)" in source and "height(60.dp)" in source
     assert "آخرین کندل · USDT" in source
+    assert "مجوز تصمیم نهایی صادر نشد" not in source
+    assert "صبر / عدم اقدام" in source
+    assert "humanAgreement(" in source and "humanVolatility(" in source
+    assert "not_fitted" in source and "partial" in source and "normal" in source
+    assert "احتمال سود یا تضمین بازده نیستند" in source
 
 def test_android_watchlist_validation_requires_exact_unique_asset_identities():
     """Four rows must represent the four distinct instruments, not substring matches."""

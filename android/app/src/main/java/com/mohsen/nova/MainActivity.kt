@@ -1201,24 +1201,65 @@ private fun MissingAssetCard(assetName: String, reason: String) {
     }
 }
 
-private fun humanRiskGate(raw: String): String {
-    val value = raw.lowercase()
-    return when {
-        "blocked:model:not_fitted" in value -> "مدل احتمالاتی هنوز آموزش و ارزیابی نشده است."
-        "blocked:model:insufficient_oos" in value -> "نمونهٔ مستقل کافی برای ارزیابی مدل وجود ندارد."
-        "blocked:model:uncalibrated" in value -> "مدل هنوز کالیبره و قابل اتکا نشده است."
-        "blocked:model:" in value -> "یکی از کنترل‌های اعتبار مدل عبور نکرده است: " + value.substringAfter("blocked:model:")
-        "blocked:data_quality" in value -> "کیفیت یا تازگی داده از حداقل لازم پایین‌تر است."
-        "blocked:market:" in value -> "بازار بسته یا وضعیت نشست بازار نامشخص بوده است."
-        "blocked:extreme_volatility" in value -> "نوسان بازار غیرعادی بوده است."
-        "blocked:event_risk_unavailable" in value -> "ارزیابی ریسک رویدادها در دسترس نبوده است."
-        "blocked:event_risk" in value -> "ریسک رویداد یا خبر مهم تشخیص داده شده است."
-        "blocked:weak_edge" in value -> "قدرت جهت بازار برای نتیجه‌گیری کافی نبوده است."
-        value == "passed" -> "کنترل‌های مدل و ریسک عبور کرده‌اند."
-        else -> raw.ifBlank { "وضعیت کنترل مشخص نیست." }
+private fun humanModelHealth(raw: String): String {
+    return when (raw.substringAfterLast(':').lowercase()) {
+        "ok" -> "مدل آموزش‌دیده و ارزیابی‌شده"
+        "not_fitted" -> "مدل احتمال هنوز آموزش‌دیده یا منتخب نشده است"
+        "uncalibrated" -> "مدل هنوز با نمونه‌های مستقل کالیبره نشده است"
+        "insufficient_oos" -> "نمونهٔ مستقل خارج از آموزش کافی نیست"
+        "probability_missing_or_invalid" -> "خروجی احتمال خالی یا خارج از بازهٔ معتبر است"
+        "weak_selection_auc" -> "قدرت تفکیک مدل در ارزیابی مستقل کافی نیست"
+        "no_selection_brier_skill" -> "مدل در معیار خطای احتمال از خط مبنا بهتر نیست"
+        "poor_selection_calibration" -> "خطای کالیبراسیون مدل بیشتر از حد مجاز است"
+        "no_valid_champion" -> "نسخهٔ منتخب و معتبر مدل وجود ندارد"
+        "drift_high" -> "رفتار فعلی بازار با دادهٔ آموزش فاصلهٔ زیادی دارد"
+        "drift_unknown" -> "تغییر رفتار بازار قابل ارزیابی نیست"
+        "unavailable" -> "مدل احتمال در دسترس نیست"
+        else -> "نیازمند بررسی: " + raw.take(90)
     }
 }
 
+private fun humanRiskGate(raw: String): String {
+    val value = raw.lowercase()
+    return when {
+        "blocked:model:" in value -> humanModelHealth(value.substringAfter("blocked:model:"))
+        "blocked:data_quality" in value -> "کیفیت یا تازگی دادهٔ این دارایی به حد لازم نرسیده است."
+        "blocked:market:" in value -> "وضعیت بازار یا زمان مجاز معامله تأیید نشده است."
+        "blocked:extreme_volatility" in value -> "نوسان نسبت به خط پایهٔ اخیر غیرعادی است؛ فعلاً ورود نکن."
+        "blocked:event_risk_unavailable" in value -> "ارزیابی ریسک خبرها و رویدادها در دسترس نیست؛ ورود متوقف است."
+        "blocked:event_risk" in value -> "ریسک رویداد یا خبر مهم بالاست."
+        "blocked:disagreement" in value -> "منابع مستقل جهت یکسانی ندارند."
+        "blocked:low_profit_probability" in value -> "برآورد سودآوری مدل به حداقل تعیین‌شده نرسیده است."
+        "blocked:negative_net_edge" in value -> "بازده خالص برآوردی پس از هزینه‌ها از حد اقتصادی پایین‌تر است."
+        "blocked:meta_quality" in value -> "کیفیت مجموعهٔ شواهد برای پیشنهاد جهت‌دار کافی نیست."
+        "blocked:weak_edge" in value -> "قدرت جهت بازار برای خرید یا فروش کافی نیست."
+        value == "passed" -> "کنترل‌های مدل و ریسک عبور کرده‌اند."
+        value == "no_trade" -> "شرایط این دارایی برای اقدام مناسب نیست."
+        else -> raw.ifBlank { "علت توقف در این نوبت مشخص نشده است." }
+    }
+}
+
+private fun humanAgreement(raw: String): String {
+    return when (raw.lowercase()) {
+        "agree" -> "شواهد مستقلِ در دسترس هم‌جهت‌اند"
+        "partial" -> "فقط بخشی از شواهد هم‌جهت است؛ اجماع کامل نداریم"
+        "disagree" -> "جهت منابع مستقل با یکدیگر تعارض دارد"
+        "unavailable" -> "منابع کافی برای محاسبهٔ اجماع در دسترس نیست"
+        else -> "اجماع در این نوبت ارزیابی نشده است"
+    }
+}
+
+private fun humanVolatility(raw: String): String {
+    return when (raw.lowercase()) {
+        "normal" -> "عادی نسبت به خط پایهٔ نوسان اخیر"
+        "elevated" -> "بالاتر از معمول؛ اطمینان تحلیل کاهش یافته"
+        "extreme" -> "بسیار شدید؛ ورود جدید متوقف است"
+        "low" -> "پایین‌تر از معمول"
+        else -> "قابل ارزیابی نیست"
+    }
+}
+
+private fun readableDiagnosticError(raw: String): String {
 private fun readableDiagnosticError(raw: String): String {
     val value = raw.lowercase()
     return when {
@@ -1707,40 +1748,70 @@ private fun safeAiDiagnostic(raw: String): String {
 
 @Composable
 private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
-    val riskGate = decision.optString("risk_gate", "نامشخص")
-    val riskBlocked = riskGate.startsWith("blocked", ignoreCase = true) ||
-        riskGate.equals("NO_TRADE", ignoreCase = true)
-    val gateBlocked = gate.optString("status") != "READY" || riskBlocked
-    val rawLabel = decision.optString("label", "نامشخص").uppercase()
-    val label = if (gateBlocked) "مجوز تصمیم نهایی صادر نشد" else when {
-        rawLabel.contains("BUY") -> "کنترل نهایی: جهت صعودی تأیید شد"
-        rawLabel.contains("SELL") -> "کنترل نهایی: جهت نزولی تأیید شد"
-        rawLabel.contains("WAIT") -> "کنترل نهایی: خنثی / صبر"
-        else -> decision.optString("label", "نیازمند بررسی")
+    val riskGate = decision.optString("risk_gate", "unknown")
+    val globalGateReady = gate.optString("status", "").equals("READY", ignoreCase = true)
+    val riskGatePassed = riskGate.equals("passed", ignoreCase = true)
+    val rawLabel = decision.optString("label", "").uppercase()
+    val explicitCode = decision.optString("decision_code", "").uppercase()
+    val candidateCode = when {
+        explicitCode in setOf("BUY", "SELL", "WAIT") -> explicitCode
+        rawLabel.contains("BUY") || rawLabel == "خرید" -> "BUY"
+        rawLabel.contains("SELL") || rawLabel == "فروش" -> "SELL"
+        else -> "WAIT"
+    }
+    // BUY/SELL is displayed only after both per-asset risk checks and the
+    // four-asset report contract pass. Every other path yields an explicit WAIT.
+    val decisionCode = if (globalGateReady && riskGatePassed) candidateCode else "WAIT"
+    val decisionLabel = when (decisionCode) {
+        "BUY" -> "خرید"
+        "SELL" -> "فروش"
+        else -> "صبر / عدم اقدام"
+    }
+    val modelHealth = decision.optString("model_health", "unavailable")
+    val modelHealthLabel = if (modelHealth.equals("ok", true))
+        "ارزیابی‌شده" else humanModelHealth(modelHealth)
+    val cardColor = when (decisionCode) {
+        "BUY" -> MaterialTheme.colorScheme.primaryContainer
+        "SELL" -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val gateReasons = gate.optJSONArray("reasons")
+    val waitReason = when {
+        !globalGateReady && gateReasons != null && gateReasons.length() > 0 ->
+            "کنترل مجموعهٔ چهار دارایی کامل نیست: " + (0 until gateReasons.length()).joinToString("، ") {
+                readableDiagnosticError(gateReasons.optString(it))
+            }
+        !globalGateReady -> "گزارش کامل هر چهار دارایی یا کنترل مشترک داده هنوز آماده نیست."
+        riskGate.startsWith("blocked", ignoreCase = true) || riskGate.equals("NO_TRADE", true) ->
+            humanRiskGate(riskGate)
+        decision.optString("reasoning").isNotBlank() -> decision.optString("reasoning")
+        else -> "شواهد کافی برای خرید یا فروش وجود ندارد."
     }
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (gateBlocked)
-                MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
-        )
+        colors = CardDefaults.cardColors(containerColor = cardColor)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("کنترل اعتبار مدل و ریسک", style = MaterialTheme.typography.titleSmall)
-            Text(label, style = MaterialTheme.typography.titleMedium)
+            Text("پیشنهاد نهایی پژوهشی NOVA", style = MaterialTheme.typography.titleSmall)
+            Text(decisionLabel, style = MaterialTheme.typography.headlineSmall)
+            Text(
+                "این نتیجه پیشنهاد تحلیلی است؛ برنامه سفارش خرید یا فروش اجرا نمی‌کند.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("اطمینان شواهد", percentText(decision.opt("confidence_pct")), Modifier.weight(1f))
-                MetricCard("قدرت سیگنال", percentText(decision.opt("signal_strength_pct")), Modifier.weight(1f))
+                MetricCard("قدرت جهت بازار", percentText(decision.opt("signal_strength_pct")), Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("کیفیت مدل", percentText(decision.opt("model_confidence_pct")), Modifier.weight(1f))
-                MetricCard("کیفیت تصمیم", percentText(decision.opt("trade_quality_score")), Modifier.weight(1f))
+                MetricCard("سلامت مدل احتمال", modelHealthLabel, Modifier.weight(1f))
+                MetricCard("کیفیت تحلیل", percentText(decision.opt("trade_quality_score")), Modifier.weight(1f))
             }
             Text(
-                if (gateBlocked) "علت توقف: " + humanRiskGate(riskGate) + "؛ جهت پژوهشی در کارت بالاتر همچنان قابل مشاهده است."
-                else "کنترل‌های مدل و ریسک برای این نوبت تأیید شده‌اند.",
-                style = MaterialTheme.typography.labelMedium
+                if (decisionCode == "WAIT") "دلیل صبر: $waitReason"
+                else "دلیل پیشنهاد: " + decision.optString("reasoning", "کنترل‌های مدل و ریسک عبور کرده‌اند."),
+                style = MaterialTheme.typography.bodySmall
             )
             val levels = decision.optJSONObject("price_levels") ?: JSONObject()
             val entryPrice = decision.optDouble(
@@ -1751,53 +1822,41 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
                 decision.optDouble("target_price", levels.optDouble("take_profit", Double.NaN))
             )
             val stopPrice = decision.optDouble(
-                "stop_loss_price",
-                decision.optDouble("stop_loss", levels.optDouble("stop_loss", Double.NaN))
+                "stop_loss_price", levels.optDouble("stop_loss", Double.NaN)
             )
-            if (!gateBlocked && entryPrice.isFinite() && targetPrice.isFinite()) {
+            if (decisionCode != "WAIT" && entryPrice.isFinite() && targetPrice.isFinite()) {
                 Text("قیمت ورود پژوهشی: " + String.format(java.util.Locale.US, "%,.2f", entryPrice),
                     style = MaterialTheme.typography.bodySmall)
                 Text("هدف خروج: " + String.format(java.util.Locale.US, "%,.2f", targetPrice) +
                     if (stopPrice.isFinite()) " · حد ابطال: " + String.format(java.util.Locale.US, "%,.2f", stopPrice) else "",
                     style = MaterialTheme.typography.bodySmall)
             } else {
-                Text("قیمت ورود و هدف خروج معتبر برای این نوبت محاسبه نشده است؛ NOVA عددی را حدس نمی‌زند.",
+                Text("برای این نوبت قیمت ورود و هدف معتبر صادر نشده؛ عددی حدس زده نمی‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (decision.optString("reasoning").isNotBlank()) {
-                Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
-            }
-            val reasons = gate.optJSONArray("reasons")
-            if (reasons != null && reasons.length() > 0) {
-                Text(
-                    "دلیل صادرنشدن پیشنهاد: " + (0 until reasons.length()).joinToString("، ") {
-                        readableDiagnosticError(reasons.optString(it))
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-            val expected = decision.opt("expected_net_return_pct")
-            if (expected != null && expected != JSONObject.NULL) {
-                Text("بازده خالص برآوردی مدل: " + decision.optString("expected_net_return_pct") + "% · تضمین‌شده نیست",
-                    style = MaterialTheme.typography.labelSmall)
-            }
-            val aiStatusText = if (decision.optBoolean("ai_available", false)) {
-                "پاسخ موفق"
-            } else {
-                "جزئیات ارائه‌دهنده در کارت نظر دوم"
-            }
+            val aiAvailable = decision.optBoolean("ai_available", false)
+            val aiText = if (aiAvailable)
+                "نظر دوم AI پاسخ داده؛ تا اعتبارسنجی سابقهٔ مستقل، رأی آن در تصمیم نهایی وزن ندارد."
+            else
+                "نظر دوم AI در این نوبت پاسخ معتبر نداد؛ نبود آن به‌عنوان سیگنال خرید یا فروش شمرده نشده است."
             Text(
-                "اجماع منابع: " + decision.optString("agreement", "نامشخص") +
-                    " · وضعیت هوش مصنوعی: " + aiStatusText +
-                    " · زمینهٔ نوسان: " + decision.optString("volatility_context", "نامشخص"),
+                "اجماع منابع: " + humanAgreement(decision.optString("agreement", "unavailable")),
                 style = MaterialTheme.typography.labelSmall
+            )
+            Text("نظر دوم هوش مصنوعی: $aiText", style = MaterialTheme.typography.labelSmall)
+            Text(
+                "زمینهٔ نوسان: " + humanVolatility(decision.optString("volatility_context", "unknown")),
+                style = MaterialTheme.typography.labelSmall
+            )
+            Text(
+                "درصدهای اطمینان، قدرت و کیفیت، شاخص‌های تشخیصی‌اند؛ احتمال سود یا تضمین بازده نیستند.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
-@Composable
 private fun HorizonModelsPanel(model: JSONObject) {
     val horizons = model.optJSONObject("horizon_models") ?: JSONObject()
     val errors = model.optJSONObject("horizon_errors") ?: JSONObject()

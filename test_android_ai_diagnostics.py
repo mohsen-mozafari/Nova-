@@ -81,55 +81,53 @@ def test_ai_router_redacts_google_api_tokens_from_errors():
 
 
 def test_probe_gemini_uses_android_rest_adapter_when_mobile_transport_selected(monkeypatch):
+    """Exercise the actual bundled REST adapter with a deterministic HTTP response."""
+    adapter = _load_android_module("gemini_rest_adapter")
     calls = {}
 
-    class FakeHttpOptions:
-        def __init__(self, timeout=None):
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]}
+
+    class FakeSession:
+        def post(self, url, *, headers, json, timeout):
+            calls["url"] = url
+            calls["headers"] = dict(headers)
+            calls["body"] = json
             calls["timeout"] = timeout
-
-    class FakeConfig:
-        def __init__(self, **kwargs):
-            calls["config"] = kwargs
-
-    class FakeGeminiResponse:
-        text = '{"ok": true}'
-
-    class FakeModels:
-        def generate_content(self, **kwargs):
-            calls["request"] = kwargs
-            return FakeGeminiResponse()
-
-    class FakeClient:
-        def __init__(self, *, api_key, http_options):
-            calls["key"] = api_key
-            calls["client_timeout"] = http_options.timeout
-            self.models = FakeModels()
+            return FakeResponse()
 
         def close(self):
             calls["closed"] = True
 
-    fake_adapter = types.ModuleType("gemini_rest_adapter")
-    fake_adapter.genai = types.SimpleNamespace(Client=FakeClient)
-    fake_adapter.types = types.SimpleNamespace(
-        HttpOptions=FakeHttpOptions,
-        GenerateContentConfig=FakeConfig,
-    )
-    monkeypatch.setitem(sys.modules, "gemini_rest_adapter", fake_adapter)
+    session = FakeSession()
+    monkeypatch.setattr(adapter.requests, "Session", lambda: session)
+    monkeypatch.setitem(sys.modules, "gemini_rest_adapter", adapter)
     monkeypatch.setenv("NOVA_GEMINI_TRANSPORT", "rest")
     monkeypatch.setenv("GEMINI_API_KEY", "mobile-test-key")
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
     monkeypatch.setenv("TRADINGBOT_GEMINI_MODEL", "gemini-3.8-flash")
+
     result = ih.probe_gemini(timeout_seconds=4.5)
-    assert result.status == "PASS"
+
+    assert result.status == "PASS", result.detail
     assert "android-rest" in result.detail
-    assert calls["key"] == "mobile-test-key"
-    assert calls["timeout"] == 4500
-    assert calls["request"]["model"] == "gemini-3.8-flash"
+    assert calls["url"].endswith("/gemini-3.8-flash:generateContent")
+    assert calls["headers"]["x-goog-api-key"] == "mobile-test-key"
+    assert calls["timeout"] == 4.5
+    assert calls["body"]["generationConfig"]["responseMimeType"] == "application/json"
     assert calls["closed"] is True
 
 
-def test_firecrawl_evidence_reaches_internal_direction_and_ai_packet():
+def test_firecrawl_evidence_reaches_internal_direction_and_ai_packet(monkeypatch):
     from types import SimpleNamespace
+    # Bind the Android-bundled parser explicitly; a cached desktop module must
+    # not change the relevance filter or sentiment scorer under test.
+    android_news = _load_android_module("news_analyzer")
+    monkeypatch.setitem(sys.modules, "news_analyzer", android_news)
     watchlist_analysis = _load_android_module("watchlist_analysis")
     report = SimpleNamespace(
         symbol="BTC/Nobitex",

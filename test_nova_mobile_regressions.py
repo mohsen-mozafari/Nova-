@@ -1514,7 +1514,9 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "not_fitted" in source and "partial" in source and "normal" in source
     assert "احتمال سود یا تضمین بازده نیستند" in source
     assert "blocked:evidence_gate" in source
-    assert "مدل احتمالاتی آموزش‌دیده و منتخب" in source
+    assert "مسیر یادگیری تدریجی" in source
+    assert "multi_factor_directional_evidence" in source
+    assert "blocked:directional_evidence_insufficient" in source
     assert "نمونهٔ خارج از آموزش برای اعتبارسنجی مدل کافی نیست" in source
     assert "مدل برآورد سودآوری هنوز کالیبره نشده است" in source
 
@@ -1786,3 +1788,42 @@ def test_analysis_uses_four_asset_pages_and_shared_glass_navigation():
     assert 'val activePage = when (page)' in source
     assert 'settingsExpanded' in source
     assert 'val provider = ai.optString("provider_label").ifBlank' in source
+
+
+
+def test_home_market_session_strip_and_buy_sell_wait_colors():
+    source_path = Path(__file__).parent / "android" / "app" / "src" / "main" / "java" / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    source = source_path.read_text(encoding="utf-8")
+    assert "MarketSessionStrip(marketSourcesJson)" in source
+    assert "market_sessions" in source and "gold_fund" in source and "silver_fund" in source
+    assert "تعطیل هفتگی" in source and "بسته · خارج از ساعت" in source
+    assert "ساعت تقریبی تهران" in source
+    assert "Color(0xFF70D6AC)" in source
+    assert "Color(0xFFFF858D)" in source
+    assert "Color(0xFFE6C36A)" in source
+
+
+def test_ai_provider_failures_are_summarized_without_raw_http_details():
+    source_path = Path(__file__).parent / "android" / "app" / "src" / "main" / "java" / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    source = source_path.read_text(encoding="utf-8")
+    start = source.index("private fun AISecondOpinionCard")
+    end = source.index("@Composable\nprivate fun DecisionReportCard", start)
+    card = source[start:end]
+    assert "اعتبار یا سقف مصرف API" in card
+    assert "نشانی یا نسخهٔ این سرویس دیگر فعال نیست" in card
+    assert "سیاست امنیتی سرویس‌دهنده رد شد" in card
+    assert "safeAiDiagnostic(raw)" in card
+    assert "HTTP 403:" not in card
+    assert "Text(\"علت فنی:" not in card
+    assert "return raw" not in card and "take(900)" not in card
+    assert "attemptsExpanded" in card
+
+
+def test_live_watchlist_uses_parallel_market_prefetch_and_reports_timing():
+    source_path = Path(__file__).parent / "android" / "app" / "src" / "main" / "python" / "watchlist_analysis.py"
+    source = source_path.read_text(encoding="utf-8")
+    assert "def _prefetch_live_inputs" in source
+    assert "ThreadPoolExecutor(max_workers=min(8, len(tasks)))" in source
+    for key in ("gold_fund", "silver_fund", "crypto_btc", "crypto_eth", "crypto_fx_intraday"):
+        assert f'"{key}"' in source
+    assert "market_prefetch_seconds" in source and "analysis_elapsed_seconds" in source

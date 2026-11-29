@@ -57,6 +57,9 @@ class FinalDecision:
     decision_mode: str = "paper"
     action_type: str = "NO_ACTION"
     volatility_context: str = "unknown"
+    decision_basis: str = "unavailable"
+    directional_factor_count: int = 0
+    directional_factor_support_pct: float = 0.0
 
     @property
     def agreement_bool(self):
@@ -278,9 +281,36 @@ def _market_gate(report, effective_mode: str) -> tuple[bool, str]:
 
 def _factor_score(report) -> float:
     try:
-        return max(-1.0, min(1.0, float(getattr(report, "final_score", 0.0))))
+        value = float(getattr(report, "final_score", 0.0))
+        return max(-1.0, min(1.0, value)) if math.isfinite(value) else 0.0
     except Exception:
         return 0.0
+
+
+def _directional_factor_support(factor_rows, direction: str) -> tuple[int, float, int]:
+    """Measure healthy independent factor agreement, not outcome probability."""
+    if direction not in {"up", "down"}:
+        return 0, 0.0, 0
+    eligible = []
+    for item in list(factor_rows or []):
+        try:
+            weight = float(getattr(item, "weight", 0.0) or 0.0)
+            score = float(getattr(item, "score", 0.0))
+            quality = float((getattr(item, "metadata", {}) or {}).get("quality", 0.75))
+            if not all(math.isfinite(v) for v in (weight, score, quality)):
+                continue
+            if weight <= 0.0 or quality < 0.45:
+                continue
+            eligible.append((weight, score))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    total_weight = sum(weight for weight, _score in eligible)
+    if total_weight <= 0.0:
+        return 0, 0.0, len(eligible)
+    aligned = [(weight, score) for weight, score in eligible
+               if (score >= 0.12 if direction == "up" else score <= -0.12)]
+    aligned_weight = sum(weight for weight, _score in aligned)
+    return len(aligned), round(100.0 * aligned_weight / total_weight, 1), len(eligible)
 
 
 def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
@@ -373,9 +403,6 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     p_exit = meta.get("probability_exit_profitable") if mh_ok else None
     p_short = meta.get("probability_short_profitable") if mh_ok else None
     e_long = meta.get("expected_long_net_return_pct", meta.get("expected_net_return_pct")) if mh_ok else None
-    # EXIT is not a short-open trade. Do not borrow the short-open EV field.
-    # Profit/return outputs stay hidden unless the selected model passes all
-    # development, OOS, calibration, champion and drift-health checks.
     e_exit = meta.get("expected_exit_avoided_loss_pct") if mh_ok else None
     e_short = meta.get("expected_short_net_return_pct") if mh_ok else None
     chosen_p = p_long if direction == "up" else p_exit if direction == "down" else None
@@ -385,18 +412,59 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     regime = (getattr(our_report, "metadata", {}) or {}).get("regime", {}) or {}
     regime_conf = float(regime.get("confidence", 0.5))
     calibration_quality = 1.0 if meta.get("calibrated") else 0.0
-    try:
-        from meta_labeling import trade_quality as meta_trade_quality
-        base_quality = meta_trade_quality(
-            float(bp) if bp is not None else None,
-            "BUY" if direction == "up" else "SELL" if direction == "down" else "HOLD",
-            chosen_ev, data_quality, calibration_quality, regime_conf,
-        )
-        quality = float(base_quality.get("quality", 0.0)) * (1.0 - 0.25 * event_score)
-    except Exception:
-        edge = max(0, min(1, abs(directional_score)))
-        ev_score = 0.5 if chosen_ev is None else max(0, min(1, (float(chosen_ev) + 1.0) / 3.0))
-        quality = 100 * (0.30 * edge + 0.25 * ev_score + 0.20 * max(0, min(1, data_quality)) + 0.15 * max(0, min(1, regime_conf * calibration_quality)) + 0.10 * (1 - event_score))
+    model_profit_path = bool(
+        mh_ok and profit_ok and direction in {"up", "down"} and chosen_p is not None
+    )
+    advisory_model_states = {
+        "not_fitted", "insufficient_oos", "uncalibrated",
+        "weak_selection_auc", "no_selection_brier_skill",
+        "poor_selection_calibration", "no_valid_champion",
+        "probability_missing_or_invalid",
+    }
+    model_can_be_advisory = (not mh_ok and mh_status in advisory_model_states)
+    profit_can_be_advisory = bool(mh_ok and not profit_ok)
+    aligned_factor_count, factor_support_pct, eligible_factor_count = _directional_factor_support(
+        factor_rows, direction
+    )
+    factor_evidence_ready = bool(
+        direction in {"up", "down"}
+        and eligible_factor_count >= 3
+        and aligned_factor_count >= 2
+        and factor_support_pct >= 67.0
+        and abs(factor_score) >= 0.30
+    )
+    directional_fallback = bool(
+        (model_can_be_advisory or profit_can_be_advisory)
+        and factor_evidence_ready
+    )
+
+    if directional_fallback:
+        p_long = p_exit = p_short = None
+        e_long = e_exit = e_short = None
+        chosen_p = chosen_ev = None
+        factor_strength = max(0.0, min(1.0, abs(factor_score) / 0.60))
+        support_strength = max(0.0, min(1.0, factor_support_pct / 100.0))
+        quality = 100.0 * (
+            0.45 * factor_strength
+            + 0.25 * max(0.0, min(1.0, data_quality))
+            + 0.15 * max(0.0, min(1.0, regime_conf))
+            + 0.15 * support_strength
+        ) * (1.0 - 0.25 * event_score)
+        decision_basis = "multi_factor_directional_evidence"
+    else:
+        try:
+            from meta_labeling import trade_quality as meta_trade_quality
+            base_quality = meta_trade_quality(
+                float(bp) if bp is not None else None,
+                "BUY" if direction == "up" else "SELL" if direction == "down" else "HOLD",
+                chosen_ev, data_quality, calibration_quality, regime_conf,
+            )
+            quality = float(base_quality.get("quality", 0.0)) * (1.0 - 0.25 * event_score)
+        except Exception:
+            edge = max(0, min(1, abs(directional_score)))
+            ev_score = 0.5 if chosen_ev is None else max(0, min(1, (float(chosen_ev) + 1.0) / 3.0))
+            quality = 100 * (0.30 * edge + 0.25 * ev_score + 0.20 * max(0, min(1, data_quality)) + 0.15 * max(0, min(1, regime_conf * calibration_quality)) + 0.10 * (1 - event_score))
+        decision_basis = "calibrated_probability_model" if model_profit_path else "no_trade"
 
     if not market_ok:
         label, reason, gate = "صبر کن / کاری نکن", f"وضعیت بازار برای تصمیم‌گیری امن نیست: {market_status}.", f"blocked:market:{market_status}"
@@ -409,22 +477,32 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
         label, reason, gate = "صبر کن / کاری نکن", "ریسک رویداد/خبر بزرگ فعال است؛ ورود جدید مسدود شد.", "blocked:event_risk"
     elif data_quality < MIN_DATA_QUALITY:
         label, reason, gate = "صبر کن / کاری نکن", f"کیفیت داده {data_quality*100:.1f}% زیر حداقل است.", "blocked:data_quality"
-    elif not mh_ok:
-        label, reason, gate = "صبر کن / کاری نکن", f"مدل احتمال برای تصمیم‌گیری معتبر نیست: {mh_status}.", f"blocked:model:{mh_status}"
+    elif not mh_ok and not directional_fallback and mh_status in advisory_model_states:
+        label, reason, gate = "صبر کن / کاری نکن", f"مدل احتمال در مسیر یادگیری است؛ تعداد یا هم‌جهتی عوامل معتبر برای پیشنهاد جهت‌دار کافی نیست ({mh_status}).", "blocked:directional_evidence_insufficient"
+    elif not mh_ok and not directional_fallback:
+        label, reason, gate = "صبر کن / کاری نکن", f"کنترل سلامت مدل/داده اجازهٔ استفاده از خروجی جهت‌دار را نمی‌دهد: {mh_status}.", f"blocked:model:{mh_status}"
     elif agreement == "disagree" and ai_voting and trust["ai"] > 0.20:
         label, reason, gate = "صبر کن / کاری نکن", "منابع مستقل و لایه چندعاملی اختلاف معنادار دارند؛ ورود جدید مسدود شد.", "blocked:disagreement"
-    elif not profit_ok:
+    elif not profit_ok and not directional_fallback:
         label, reason, gate = "صبر کن / کاری نکن", f"مدل سودآوری جهت انتخاب‌شده معتبر نیست: {profit_status}.", f"blocked:model:{profit_status}"
     elif chosen_p is not None and float(chosen_p) < 0.55:
         label, reason, gate = "صبر کن / کاری نکن", f"احتمال سودآوری جهت انتخاب‌شده فقط {float(chosen_p)*100:.1f}% است.", "blocked:low_profit_probability"
     elif chosen_ev is not None and float(chosen_ev) < MIN_EXPECTED_NET_RETURN_PCT:
         label, reason, gate = "صبر کن / کاری نکن", f"Expected net edge {float(chosen_ev):.3f}% کمتر از حداقل اقتصادی است.", "blocked:negative_net_edge"
     elif quality < MIN_META_TRADE_QUALITY:
-        label, reason, gate = "صبر کن / کاری نکن", f"کیفیت معامله {quality:.1f}/100 زیر حداقل است.", "blocked:meta_quality"
+        label, reason, gate = "صبر کن / کاری نکن", f"کیفیت شواهد جهت‌دار {quality:.1f}/100 زیر حداقل است؛ فعلاً صبر.", "blocked:directional_evidence_insufficient"
     elif direction == "up":
-        label, reason, gate = "خرید", "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند.", "passed"
+        label, reason, gate = "خرید", (
+            "پیشنهاد جهت‌دار بر پایهٔ حداقل سه عامل مستقل و هم‌جهت؛ مدل احتمال در مسیر یادگیری است و احتمال سود/بازده کالیبره‌شده اعلام نمی‌شود."
+            if directional_fallback else
+            "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند."
+        ), "passed"
     elif direction == "down":
-        label, reason, gate = "فروش", "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند.", "passed"
+        label, reason, gate = "فروش", (
+            "پیشنهاد جهت‌دار بر پایهٔ حداقل سه عامل مستقل و هم‌جهت؛ مدل احتمال در مسیر یادگیری است و احتمال سود/بازده کالیبره‌شده اعلام نمی‌شود."
+            if directional_fallback else
+            "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند."
+        ), "passed"
     else:
         label, reason, gate = "صبر کن / کاری نکن", "اجماع جهت‌دار به اندازه کافی از حالت خنثی فاصله ندارد.", "blocked:weak_edge"
 
@@ -469,7 +547,10 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
         trade_quality_score=round(quality, 2), source_trust_bot=round(trust["bot"], 4), source_trust_ai=round(trust["ai"] if ai_trust_ready else 0.0, 4),
         ensemble_probability=round(0.5 + 0.5 * directional_score, 6), ensemble_directional_score=round(directional_score, 6),
         factor_score=round(factor_score, 6), decision_id=str(uuid.uuid4()),
-        decision_mode=effective_mode, action_type=action_type
+        decision_mode=effective_mode, action_type=action_type,
+        decision_basis=decision_basis,
+        directional_factor_count=eligible_factor_count,
+        directional_factor_support_pct=factor_support_pct
     )
 
 

@@ -248,7 +248,41 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     decision_label = str(decision_payload.get("label", "")).strip()
     model_health = str(decision_payload.get("model_health", "")).lower()
     decision_code = "WAIT"
-    if gate_ready and risk_gate == "passed" and model_health == "ok":
+    advisory_learning_states = {
+        "not_fitted", "insufficient_oos", "uncalibrated",
+        "weak_selection_auc", "no_selection_brier_skill",
+        "poor_selection_calibration", "no_valid_champion",
+        "probability_missing_or_invalid",
+    }
+    try:
+        from runtime_config import MIN_DATA_QUALITY, MIN_META_TRADE_QUALITY
+    except Exception:
+        MIN_DATA_QUALITY, MIN_META_TRADE_QUALITY = 0.70, 65.0
+    try:
+        factor_count = int(decision_payload.get("directional_factor_count", 0) or 0)
+        support_pct = float(decision_payload.get("directional_factor_support_pct", 0.0) or 0.0)
+        factor_strength = abs(float(decision_payload.get("factor_score", 0.0) or 0.0))
+        trade_quality = float(decision_payload.get("trade_quality_score", 0.0) or 0.0)
+        report_quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+        finite_metrics = all(math.isfinite(value) for value in (
+            support_pct, factor_strength, trade_quality, report_quality
+        ))
+    except (TypeError, ValueError, OverflowError):
+        factor_count, support_pct = 0, 0.0
+        factor_strength = trade_quality = report_quality = 0.0
+        finite_metrics = False
+    directional_fallback_eligible = bool(
+        decision_payload.get("decision_basis") == "multi_factor_directional_evidence"
+        and (model_health == "ok" or model_health in advisory_learning_states)
+        and finite_metrics
+        and factor_count >= 3
+        and support_pct >= 67.0
+        and factor_strength >= 0.30
+        and trade_quality >= float(MIN_META_TRADE_QUALITY)
+        and report_quality >= float(MIN_DATA_QUALITY)
+        and str(decision_payload.get("volatility_context", "")).lower() != "extreme"
+    )
+    if gate_ready and risk_gate == "passed" and (model_health == "ok" or directional_fallback_eligible):
         if action_type == "LONG_ENTRY" and decision_label in {"خرید", "BUY"}:
             decision_code = "BUY"
         elif action_type == "LONG_EXIT" and decision_label in {"فروش", "SELL"}:

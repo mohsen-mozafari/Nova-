@@ -3,7 +3,7 @@
 Last updated: 2026-11-29
 Repository: https://github.com/mohsen-mozafari/Nova-
 Branch: main
-Current source checkpoint: 91b48aa466e4f403911e555ca6cc02642d39a590
+Last fully verified source checkpoint: d2bee615f130455a98bb74af20256936d004e65c (Workflow #230; follow-up changes pending validation)
 Product scope: read-only research and BUY / SELL / WAIT proposals for four instruments: عیار (gold fund), سیلور (silver fund), BTC/Nobitex, ETH/Nobitex.
 Safety boundary: PAPER_ONLY. NOVA does not place orders.
 
@@ -20,6 +20,7 @@ Safety boundary: PAPER_ONLY. NOVA does not place orders.
 | #223 — 46284308288 | 0a0428fb037b50927524ce28ac9fb55fcab428b6 | 492 passed, 1 failed (test fixture missing train_all_horizons) | Build and signing passed | Failed |
 | #224 — 46285135641 | 2314c47115e3eeeb37487eac981a0c43b90513b8 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
 | #225 — 46286352454 | bbc1876583e20667e13d6e84270d7fa1b2264382 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
+| #230 — 46290334550 | d2bee615f130455a98bb74af20256936d004e65c | 499 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Signed APK build, package/version and signature checks passed; artifact not yet downloaded and inspected locally | **Workflow success; not qualifying** |
 
 **Qualifying complete cycles: 3 / 20.** A cycle is counted only after the complete Actions workflow succeeds and its signed APK is downloaded and inspected. No unperformed hours or cycles are claimed.
 
@@ -80,3 +81,15 @@ Remaining:
 - Signed APK artifact 15321595071 was downloaded and inspected: 96,177,301 bytes; SHA-256 7b8da079 (full hash available from the checked artifact); APK ZIP, AndroidManifest and DEX entries are valid. Runner signature verification and permanent release certificate check passed.
 - Qualifying complete cycles now 3/20.
 - Current patch under review retains all three horizon-specific fit failures from `fit_all_horizons`, records partial/failed training status and candidate/promotion counts in model_service run JSON, passes failure reasons through Android metadata, and tests partial and all-failed cases. This next patch has not yet passed a workflow and is not counted.
+
+
+## Follow-up after successful workflow #230
+
+- #230 / run 46290334550 completed successfully on 2026-11-29. Regression suite: 499 passed, 2 warnings. The bundled factor engine, synthetic Android Bridge and live four-asset smoke all passed. Its signed Release artifact is ID 15321762330 (74,883,328 bytes); the runner completed package/version/signature checks. It has not been downloaded and inspected locally, so the qualifying-cycle count remains 3/20.
+- The new implementation under validation separates the untrained Champion state from the ability to make a direction-only, multi-factor research proposal. It requires at least three eligible factors, at least two aligned, >=67% aligned weight, |factor score| >=0.30, sufficient data/trade quality, an open market and clear event/volatility gates. A fallback result carries no calibrated probability or expected-return fields.
+- The Android serializer repeats the factor, data-quality and trade-quality checks before forwarding a direction-only decision code. It keeps probability output restricted to the calibrated/healthy model path.
+- Live market inputs are prefetched concurrently (maximum eight workers across ten independent inputs); per-provider validation/fallback logic is retained and prefetch/total timings are included in diagnostics.
+- Home market status displays Ayar, Silver and crypto sessions. Iranian fund hours are identified as approximate Tehran-local hours; confirmed closed states are red, confirmed open states green, and approximate/unconfirmed sessions amber.
+- AI provider errors are converted to short Persian categories (quota/credits, retired endpoint, policy restriction, missing key, timeout). Raw API text, long team identifiers and request details are no longer exposed in the main AI card; provider details can be expanded in sanitized form.
+- The analysis tab displays measured prefetch and total analysis time. Analysis decision colors are green for BUY, red for SELL, amber for WAIT. An untrained probability model is described as a progressive learning state, not a blanket reason to suppress every directional research suggestion.
+- Regression coverage was added for multi-factor fallback, absence of fake probabilities, weak-factor WAIT, market/event hard blocks, serializer propagation, venue session status, AI error sanitization, and concurrent prefetch. These changes are not yet validated by a complete workflow.

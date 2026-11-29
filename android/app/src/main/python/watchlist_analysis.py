@@ -1,5 +1,5 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
-import argparse,hashlib,os,math
+import argparse,hashlib,os,math,time
 from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
@@ -965,6 +965,32 @@ def _analyze_fund_with_macro_context(
     )
 
 
+
+def _prefetch_live_inputs(silver_fund_symbol: str):
+    """Fetch independent watchlist inputs concurrently, preserving each adapter's own validation."""
+    tasks = {
+        "usd_index": fetch_usd_index,
+        "usdt_irr_proxy": lambda: fetch_usdt_irr_proxy(days_back=180),
+        "usd_irr_history": lambda: fetch_usd_irr_market_history(days_back=180),
+        "gold_fund": lambda: fetch_tse_fund("عیار"),
+        "gold_metal": lambda: fetch_global_metal("GC=F"),
+        "silver_fund": lambda: _fetch_silver(silver_fund_symbol),
+        "silver_metal": lambda: fetch_global_metal("SI=F"),
+        "crypto_btc": lambda: _fetch_crypto_history("BTC", days_back=180),
+        "crypto_eth": lambda: _fetch_crypto_history("ETH", days_back=180),
+        "crypto_fx_intraday": lambda: fetch_usdt_irt_intraday(days_back=180),
+    }
+    results, failures = {}, {}
+    with ThreadPoolExecutor(max_workers=min(8, len(tasks))) as executor:
+        futures = {name: executor.submit(loader) for name, loader in tasks.items()}
+        for name, future in futures.items():
+            try:
+                results[name] = future.result()
+            except Exception as exc:
+                failures[name] = exc
+    return results, failures
+
+
 def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fund_symbol="سیلور",record_to_journal=True,horizon_days=None,notify_telegram=False,use_orderbook=False,strict_required_assets=True):
     from runtime_config import DECISION_MODE
     if horizon_days is None:
@@ -972,28 +998,41 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         horizon_days = MEDIUM_HORIZON_DAYS
     reports=[]
     from cost_model import round_trip_cost_bps
+    analysis_started = time.monotonic()
+    prefetch_started = time.monotonic()
+    prefetched_inputs, prefetch_errors = ({}, {}) if use_synthetic else _prefetch_live_inputs(silver_fund_symbol)
+    prefetch_seconds = time.monotonic() - prefetch_started
+    print(f"[NOVA_TIMING] parallel_market_prefetch={prefetch_seconds:.1f}s; failed_inputs={len(prefetch_errors)}")
+
+    def _live_input(name):
+        if name in prefetch_errors:
+            raise prefetch_errors[name]
+        if name not in prefetched_inputs:
+            raise RuntimeError(f"parallel market input missing: {name}")
+        return prefetched_inputs[name]
+
     required_failures=[]
     macro_failures=[]
     ai_failures=[]
     provider_fallbacks=[]
     crypto_source_by_asset={}
     try:
-        usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else fetch_usd_index()
+        usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else _live_input("usd_index")
     except Exception as e:
         macro_failures.append({"provider":"DXY","error":f"{type(e).__name__}: {e}"[:320]})
         print("DXY رد شد:",e); usd=None
     try:
-        fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usdt_irr_proxy(days_back=180)
+        fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else _live_input("usdt_irr_proxy")
     except Exception as e:
         macro_failures.append({"provider":"USDT/IRT · NerkhAra / Bitpin / Nobitex fallback","error":f"{type(e).__name__}: {e}"[:320]})
         print("USDT/IRT رد شد:",e); fx=None
     try:
-        usd_irr = generate_synthetic_data(seed=105,drift=.001,vol=.008,start_price=58000) if use_synthetic else fetch_usd_irr_market_history(days_back=180)
+        usd_irr = generate_synthetic_data(seed=105,drift=.001,vol=.008,start_price=58000) if use_synthetic else _live_input("usd_irr_history")
     except Exception as e:
         macro_failures.append({"provider":"USD آزاد / IRT · NerkhAra / TGJU fallback","error":f"{type(e).__name__}: {e}"[:320]})
         print("USD free-market rate unavailable:",e); usd_irr=None
     try:
-        fund = generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار")
+        fund = generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else _live_input("gold_fund")
     except Exception as exc:
         required_failures.append({"provider":"TSETMC · صندوق عیار","error":f"{type(exc).__name__}: {exc}"[:320]})
         fund = None
@@ -1002,7 +1041,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         if use_synthetic:
             metal = generate_synthetic_data(seed=102,drift=.0006,vol=.008,start_price=2000)
         else:
-            try: metal = fetch_global_metal("GC=F")
+            try: metal = _live_input("gold_metal")
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · طلای جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
@@ -1034,7 +1073,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         except Exception as exc:
             required_failures.append({"provider":"تحلیل صندوق عیار","error":f"{type(exc).__name__}: {exc}"[:360]})
     try:
-        fund = generate_synthetic_data(seed=201,drift=.0018,vol=.018,start_price=30000) if use_synthetic else _fetch_silver(silver_fund_symbol)
+        fund = generate_synthetic_data(seed=201,drift=.0018,vol=.018,start_price=30000) if use_synthetic else _live_input("silver_fund")
     except Exception as exc:
         required_failures.append({"provider":"TSETMC · صندوق سیلور","error":f"{type(exc).__name__}: {exc}"[:320]})
         fund = None
@@ -1043,7 +1082,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         if use_synthetic:
             metal = generate_synthetic_data(seed=202,drift=.0005,vol=.014,start_price=25)
         else:
-            try: metal = fetch_global_metal("SI=F")
+            try: metal = _live_input("silver_metal")
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · نقرهٔ جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
@@ -1090,7 +1129,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             d={}
             for asset in ("BTC","ETH"):
                 try:
-                    asset_data, source_info = _fetch_crypto_history(asset, days_back=180)
+                    asset_data, source_info = _live_input("crypto_btc" if asset == "BTC" else "crypto_eth")
                     d.update(asset_data)
                     crypto_source_by_asset[asset] = source_info
                     if source_info.get("fallback_used"):
@@ -1103,7 +1142,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             # Cross-market premium requires an hourly, point-in-time USDT/IRT series.
             # Never pass NerkhAra daily averages into this hourly alignment.
             try:
-                crypto_fx_intraday = fetch_usdt_irt_intraday(days_back=180)
+                crypto_fx_intraday = _live_input("crypto_fx_intraday")
                 if crypto_fx_intraday is not None and not crypto_fx_intraday.empty:
                     d["USDTIRT"] = crypto_fx_intraday
             except Exception as exc:
@@ -1217,6 +1256,8 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             "successful_assets": [str(getattr(report, "symbol", "")) for report, _ in reports],
             "analysis_available": bool(reports),
             "decision_status": "NOT_EVALUATED_INCOMPLETE_WATCHLIST",
+            "market_prefetch_seconds": round(prefetch_seconds, 2),
+            "analysis_elapsed_seconds": round(time.monotonic() - analysis_started, 2),
             "message": "دادهٔ یک یا چند دارایی دریافت نشد؛ گزارش ناقص فقط برای عیب‌یابی است و تصمیم معاملاتی صادر نشده است.",
         }
         return reports, {"_diagnostics": diagnostics}
@@ -1446,6 +1487,8 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         "analysis_available": bool(reports),
         "decision_gate": gate,
         "decision_status": "READY" if gate["ok"] else "NO_TRADE",
+        "market_prefetch_seconds": round(prefetch_seconds, 2),
+        "analysis_elapsed_seconds": round(time.monotonic() - analysis_started, 2),
         "message": (
             "تحلیل محلی اجرا شد؛ نظر هوش مصنوعی خارجی اختیاری است."
             if not ai_failures else

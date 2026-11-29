@@ -885,6 +885,97 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
 
 
 @Composable
+private fun MarketSessionStrip(raw: String) {
+    val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+    val result = root.optJSONObject("result") ?: return
+    val sessions = result.optJSONObject("market_sessions") ?: return
+    val items = listOf(
+        Triple("عیار", "gold_fund", "بورس ایران"),
+        Triple("سیلور", "silver_fund", "بازار نقره"),
+        Triple("BTC / ETH", "crypto", "نوبیتکس · ۲۴ساعته")
+    )
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0D1110)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f))
+    ) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("وضعیت ساعت معاملات", style = MaterialTheme.typography.labelLarge)
+                Text("آخرین بررسی UTC · " + result.optString("market_sessions_as_of").take(16).replace("T", " "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items.forEach { (label, key, venue) ->
+                    val session = sessions.optJSONObject(key) ?: JSONObject()
+                    val isOpen = if (session.has("is_open") && !session.isNull("is_open"))
+                        session.optBoolean("is_open") else null
+                    val reason = session.optString("reason")
+                    val sessionName = session.optString("session")
+                    val hoursApproximate = session.optBoolean("hours_are_approximate")
+                    val holidayUnknown = !session.has("holiday") || session.isNull("holiday")
+                    val scheduleUnconfirmed = isOpen == true && hoursApproximate && holidayUnknown && reason != "24x7"
+                    val tint = when {
+                        isOpen == false -> Color(0xFFFF858D)
+                        scheduleUnconfirmed -> Color(0xFFE6C36A)
+                        isOpen == true -> Color(0xFF70D6AC)
+                        else -> Color(0xFFE6C36A)
+                    }
+                    val stateLabel = when {
+                        reason == "24x7" -> "باز · ۲۴ ساعته"
+                        reason == "iran_weekend_thu_fri" -> "بسته · تعطیل هفتگی"
+                        reason == "holiday_provider" || sessionName == "HOLIDAY" -> "بسته · تعطیل رسمی"
+                        sessionName == "PRE_OPEN_WAIT" || sessionName == "PRE_OPEN" -> "بسته · پیش‌گشایش"
+                        sessionName == "POST_CLOSE" -> "بسته · پایان معاملات"
+                        sessionName == "CLOSED" || sessionName == "CLOSED_WEEKEND" -> "بسته · خارج از ساعت"
+                        isOpen == false -> "بسته · خارج از ساعت"
+                        scheduleUnconfirmed -> "احتمالاً باز · ساعت تخمینی"
+                        isOpen == true -> "باز · در حال معامله"
+                        else -> "وضعیت نامشخص"
+                    }
+                    val hours = session.optJSONObject("intraday_hours_local")
+                    fun clock(keyName: String): String {
+                        val pair = hours?.optJSONArray(keyName) ?: return ""
+                        if (pair.length() < 2) return ""
+                        return String.format(java.util.Locale.US, "%02d:%02d", pair.optInt(0), pair.optInt(1))
+                    }
+                    val open = clock("open")
+                    val close = clock("close")
+                    val hoursLabel = if (session.optBoolean("hours_are_approximate") && open.isNotBlank() && close.isNotBlank())
+                        "ساعت تقریبی تهران $open–$close"
+                    else if (reason == "24x7") "شبانه‌روزی"
+                    else venue
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(13.dp),
+                        color = tint.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, tint.copy(alpha = 0.42f))
+                    ) {
+                        Column(Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                            Text(stateLabel, style = MaterialTheme.typography.labelSmall,
+                                color = tint, maxLines = 2, minLines = 2)
+                            Text(hoursLabel, fontSize = 8.sp, lineHeight = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, minLines = 2)
+                        }
+                    }
+                }
+            }
+            Text(
+                "وضعیت از تقویم هر بازار محاسبه می‌شود؛ ساعت صندوق‌های ایران تقریبی و به وقت تهران است.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+
+@Composable
 private fun HomePage(
     statusJson: String, analysisJson: String, busy: Boolean, aiConfigured: Boolean,
     marketSourcesJson: String, onOpenBackgroundSettings: () -> Unit,
@@ -897,6 +988,8 @@ private fun HomePage(
     val payload = analysisRoot.optJSONObject("result")
     val assets = payload?.optJSONArray("assets") ?: JSONArray()
     val slots = listOf("عیار" to "عیار", "سیلور" to "سیلور", "بیت‌کوین" to "BTC", "اتریوم" to "ETH")
+
+    MarketSessionStrip(marketSourcesJson)
 
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -971,9 +1064,9 @@ private fun HomePage(
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text("تصمیم: $direction", style = MaterialTheme.typography.labelLarge,
                                 color = when {
-                                    !approved -> MaterialTheme.colorScheme.secondary
-                                    decisionCode == "BUY" -> Color(0xFF70D6AC)
-                                    else -> Color(0xFFFF858D)
+                                    approved && decisionCode == "BUY" -> Color(0xFF70D6AC)
+                                    approved && decisionCode == "SELL" -> Color(0xFFFF858D)
+                                    else -> Color(0xFFE6C36A)
                                 })
                             Text(researchLabel, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1293,6 +1386,18 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val prefetchSeconds = diagnostics.optDouble("market_prefetch_seconds", Double.NaN)
+                val elapsedSeconds = diagnostics.optDouble("analysis_elapsed_seconds", Double.NaN)
+                if (prefetchSeconds.isFinite() && elapsedSeconds.isFinite()) {
+                    Text(
+                        "دریافت موازی بازار: " +
+                            String.format(java.util.Locale.US, "%.1f ثانیه", prefetchSeconds) +
+                            " · کل زمان تحلیل: " +
+                            String.format(java.util.Locale.US, "%.1f ثانیه", elapsedSeconds),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
@@ -1312,15 +1417,17 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                 "SELL" -> "فروش"
                 else -> "صبر"
             }
+            val decisionTint = when {
+                asset == null -> MaterialTheme.colorScheme.error
+                code == "BUY" -> Color(0xFF70D6AC)
+                code == "SELL" -> Color(0xFFFF858D)
+                else -> Color(0xFFE6C36A)
+            }
             Surface(
                 modifier = Modifier.weight(1f).clickable { selectedIndex = index },
                 shape = RoundedCornerShape(14.dp),
-                color = if (selected) Color(0xFF1B332A) else Color(0xFF101412),
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
-                    else MaterialTheme.colorScheme.outline.copy(alpha = 0.46f)
-                )
+                color = decisionTint.copy(alpha = if (selected) 0.20f else 0.08f),
+                border = BorderStroke(1.dp, decisionTint.copy(alpha = if (selected) 0.82f else 0.42f))
             ) {
                 Column(
                     Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 8.dp),
@@ -1330,15 +1437,13 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                     Text(
                         tab.first,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                        color = if (selected) decisionTint else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         subtitle,
                         fontSize = 9.sp,
                         maxLines = 1,
-                        color = if (asset == null) MaterialTheme.colorScheme.error
-                            else if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        color = decisionTint
                     )
                 }
             }
@@ -1430,7 +1535,7 @@ private fun MissingAssetCard(assetName: String, reason: String) {
 private fun humanModelHealth(raw: String): String {
     return when (raw.substringAfterLast(':').lowercase()) {
         "ok" -> "مدل آموزش‌دیده و ارزیابی‌شده"
-        "not_fitted" -> "مدل احتمال هنوز آموزش‌دیده یا منتخب نشده است"
+        "not_fitted" -> "مسیر یادگیری تدریجی؛ هنوز دادهٔ مستقل کافی برای احتمال کالیبره جمع نشده است"
         "uncalibrated" -> "مدل هنوز با نمونه‌های مستقل کالیبره نشده است"
         "insufficient_oos" -> "نمونهٔ مستقل خارج از آموزش برای ارزیابی این افق کافی نیست"
         "profit_insufficient_oos" -> "مدل سودآوری نمونهٔ مستقل کافی برای ارزیابی ندارد"
@@ -1454,6 +1559,7 @@ private fun humanRiskGate(raw: String): String {
         "blocked:model:" in value -> humanModelHealth(value.substringAfter("blocked:model:"))
         "blocked:evidence_gate" in value -> "کنترل کامل بودن گزارش چهار دارایی عبور نکرده است؛ نتیجهٔ این نوبت صبر است."
         "blocked:data_quality" in value -> "کیفیت یا تازگی دادهٔ این دارایی به حد لازم نرسیده است."
+        "blocked:directional_evidence_insufficient" in value -> "مدل در مسیر یادگیری است؛ تعداد یا هم‌جهتی عامل‌های معتبر برای پیشنهاد جهت‌دار کافی نیست."
         "blocked:market:" in value -> "وضعیت بازار یا زمان مجاز معامله تأیید نشده است."
         "blocked:extreme_volatility" in value -> "نوسان نسبت به خط پایهٔ اخیر غیرعادی است؛ فعلاً ورود نکن."
         "blocked:event_risk_unavailable" in value -> "ارزیابی ریسک خبرها و رویدادها در دسترس نیست؛ ورود متوقف است."
@@ -1500,7 +1606,7 @@ private fun readableDiagnosticError(raw: String): String {
         "four_asset_reports_incomplete" in value || "required_assets_missing" in value ->
             "گزارش یک یا چند دارایی اصلی کامل نیست؛ برای همهٔ نمادها فعلاً صبر ثبت می‌شود."
         "not_fitted" in value || "no champion model" in value ->
-            "مدل احتمالاتی آموزش‌دیده و منتخب برای این نماد/افق ثبت نشده است."
+            "مدل احتمالاتی هنوز در مسیر یادگیری و ثبت نسخهٔ منتخب است؛ فعلاً درصد احتمال معتبر منتشر نمی‌شود."
         "uncalibrated" in value ->
             "مدل آموزش‌دیده است، اما ارزیابی کالیبراسیون مستقل را نگذرانده است."
         "insufficient_oos" in value ->
@@ -1734,18 +1840,20 @@ private fun AssetResearchCard(asset: JSONObject) {
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = when {
-                        !approved -> MaterialTheme.colorScheme.surfaceVariant
-                        decisionCode == "BUY" -> MaterialTheme.colorScheme.primaryContainer
-                        else -> MaterialTheme.colorScheme.errorContainer
+                        approved && decisionCode == "BUY" -> Color(0xFF70D6AC).copy(alpha = 0.16f)
+                        approved && decisionCode == "SELL" -> Color(0xFFFF858D).copy(alpha = 0.16f)
+                        else -> Color(0xFFE6C36A).copy(alpha = 0.14f)
                     }
                 ) {
                     Text(
                         decisionText,
                         Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (!approved) MaterialTheme.colorScheme.onSurfaceVariant
-                            else if (decisionCode == "BUY") MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onErrorContainer
+                        color = when {
+                            approved && decisionCode == "BUY" -> Color(0xFF70D6AC)
+                            approved && decisionCode == "SELL" -> Color(0xFFFF858D)
+                            else -> Color(0xFFE6C36A)
+                        }
                     )
                 }
             }
@@ -1933,70 +2041,145 @@ private fun AISecondOpinionCard(ai: JSONObject) {
         if (errors != null && errors.length() > 0) errors.optJSONObject(0)?.optString("error").orEmpty() else ""
     }
     val attempts = ai.optJSONArray("attempts") ?: JSONArray()
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    var attemptsExpanded by remember(ai.toString()) { mutableStateOf(false) }
+    val stateColor = when (status) {
+        "success" -> Color(0xFF70D6AC)
+        "unavailable", "failed" -> Color(0xFFE6C36A)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Card(
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF111512)),
+        border = BorderStroke(1.dp, stateColor.copy(alpha = 0.35f))
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("نظر دوم مستقل هوش مصنوعی", style = MaterialTheme.typography.titleSmall)
             Text(
                 when (status) {
-                    "success" -> "پاسخ ساختاریافته دریافت شد"
-                    "unavailable" -> "درخواست اجرا شد اما هیچ ارائه‌دهنده‌ای پاسخ معتبر نداد"
-                    "failed" -> "درخواست ناموفق بود"
-                    else -> "درخواست AI برای این نوبت اجرا نشده است"
+                    "success" -> "پاسخ مستقل دریافت شد"
+                    "unavailable" -> "سرویس‌های بیرونی فعلاً پاسخ معتبر نمی‌دهند"
+                    "failed" -> "دریافت نظر دوم در این نوبت ناموفق بود"
+                    else -> "نظر دوم برای این نوبت اجرا نشده است"
                 },
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (status == "success") MaterialTheme.colorScheme.primary
-                    else if (status in setOf("failed", "unavailable")) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodyMedium, color = stateColor
             )
-            if (provider.isNotBlank()) Text("ارائه‌دهنده: $provider", style = MaterialTheme.typography.labelSmall)
-            if (model.isNotBlank()) Text("مدل: $model", style = MaterialTheme.typography.labelSmall)
             if (status == "success") {
-                Text("نظر: " + ai.optString("recommendation", "HOLD") +
-                    " · افق: " + ai.optString("horizon", "نامشخص") +
-                    " · اطمینان تحلیلگر: " + ai.optInt("confidence_pct", 0) + "%",
-                    style = MaterialTheme.typography.bodySmall)
+                if (provider.isNotBlank()) Text("ارائه‌دهنده: " + safeAiProvider(provider), style = MaterialTheme.typography.labelSmall)
+                if (model.isNotBlank()) Text("مدل: $model", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "نظر: " + ai.optString("recommendation", "HOLD") +
+                        " · افق: " + ai.optString("horizon", "نامشخص") +
+                        " · اطمینان تحلیلگر: " + ai.optInt("confidence_pct", 0) + "%",
+                    style = MaterialTheme.typography.bodySmall
+                )
                 if (ai.optString("summary").isNotBlank()) Text(ai.optString("summary"), style = MaterialTheme.typography.bodySmall)
                 Text("اطمینان تحلیلگر احتمال سود یا نرخ موفقیت کالیبره‌شده نیست.",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (error.isNotBlank()) Text("علت فنی: " + safeAiDiagnostic(error),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            for (index in 0 until minOf(attempts.length(), 4)) {
-                val attempt = attempts.optJSONObject(index) ?: continue
-                val providerName = attempt.optString("provider", "ارائه‌دهنده")
-                val attemptState = when (attempt.optString("status")) {
-                    "success" -> "موفق"
-                    "failed" -> "ناموفق"
-                    "skipped" -> "رد شد"
-                    else -> attempt.optString("status", "نامشخص")
+            } else if (status in setOf("failed", "unavailable")) {
+                Text(
+                    "این بخش کمکی و اختیاری است؛ تحلیل و کنترل ریسک NOVA مستقل از پاسخ این سرویس‌ها ادامه دارد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val summaries = (0 until attempts.length()).mapNotNull { index ->
+                    val attempt = attempts.optJSONObject(index) ?: return@mapNotNull null
+                    val raw = attempt.optString("error").ifBlank { attempt.optString("reason") }
+                    if (raw.isBlank()) null else safeAiDiagnostic(raw)
+                }.distinct().take(3)
+                val visibleSummary = summaries.joinToString(" ")
+                    .ifBlank { safeAiDiagnostic(error) }
+                if (visibleSummary.isNotBlank()) {
+                    Text("وضعیت اتصال: $visibleSummary",
+                        style = MaterialTheme.typography.bodySmall, color = stateColor)
                 }
-                val reason = attempt.optString("error").ifBlank { attempt.optString("reason") }
-                Text(providerName + " · " + attemptState + if (reason.isNotBlank()) " · " + safeAiDiagnostic(reason) else "",
-                    style = MaterialTheme.typography.labelSmall)
             }
-            val evidence = ai.optJSONArray("key_evidence")
-            if (evidence != null) for (index in 0 until minOf(evidence.length(), 4)) {
-                Text("شاهد موافق: " + evidence.optString(index), style = MaterialTheme.typography.bodySmall)
+            if (attempts.length() > 0 && status != "success") {
+                Row(
+                    Modifier.fillMaxWidth().clickable { attemptsExpanded = !attemptsExpanded },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "وضعیت سرویس‌ها · ${attempts.length()} مورد",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(if (attemptsExpanded) "بستن" else "جزئیات",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary)
+                }
+                if (attemptsExpanded) {
+                    for (index in 0 until minOf(attempts.length(), 5)) {
+                        val attempt = attempts.optJSONObject(index) ?: continue
+                        val name = safeAiProvider(attempt.optString("provider", "AI"))
+                        val attemptStatus = when (attempt.optString("status")) {
+                            "success" -> "پاسخ داد"
+                            "failed" -> "ناموفق"
+                            "skipped" -> "بررسی نشد"
+                            else -> "در دسترس نیست"
+                        }
+                        val raw = attempt.optString("error").ifBlank { attempt.optString("reason") }
+                        Text(
+                            name + " · " + attemptStatus +
+                                if (raw.isNotBlank()) " · " + safeAiDiagnostic(raw) else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
-            val contradictions = ai.optJSONArray("contradicting_evidence")
-            if (contradictions != null) for (index in 0 until minOf(contradictions.length(), 4)) {
-                Text("شاهد مخالف: " + contradictions.optString(index), style = MaterialTheme.typography.bodySmall)
+            if (status == "success") {
+                val evidence = ai.optJSONArray("key_evidence")
+                if (evidence != null) for (index in 0 until minOf(evidence.length(), 4)) {
+                    Text("شاهد موافق: " + evidence.optString(index), style = MaterialTheme.typography.bodySmall)
+                }
+                val contradictions = ai.optJSONArray("contradicting_evidence")
+                if (contradictions != null) for (index in 0 until minOf(contradictions.length(), 4)) {
+                    Text("شاهد مخالف: " + contradictions.optString(index), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
 }
 
+private fun safeAiProvider(raw: String): String {
+    return when (raw.lowercase().replace("-", "").replace("_", "").trim()) {
+        "xai", "grok" -> "xAI"
+        "cloudflare", "cloudflareworkersai" -> "Cloudflare"
+        "openrouter" -> "OpenRouter"
+        "gemini", "google", "googleai" -> "Gemini"
+        else -> "سرویس هوش مصنوعی"
+    }
+}
+
 private fun safeAiDiagnostic(raw: String): String {
     val value = raw.lowercase()
-    if ("not json compliant" in value || "out of range float" in value ||
-        Regex("\\bnan\\b").containsMatchIn(value) || "infinity" in value) {
-        return "در شواهد ورودی یک مقدار عددی نامعتبر وجود داشت؛ این مقدار به‌عنوان دادهٔ خالی در نظر گرفته می‌شود. تحلیل را دوباره به‌روزرسانی کن."
+    return when {
+        "monthly spending limit" in value || "spending limit" in value ||
+            "quota exceeded" in value || "credits" in value || "insufficient_quota" in value ->
+            "اعتبار یا سقف مصرف API این سرویس به پایان رسیده است."
+        "not_configured" in value || "no_provider_configured" in value ||
+            "api key" in value || "کلید" in value ->
+            "کلید دسترسی این سرویس تنظیم نشده است."
+        "http 410" in value || "status code 410" in value || "gone" in value ||
+            ("provider request failed" in value && "cloudflare" in value) ->
+            "نشانی یا نسخهٔ این سرویس دیگر فعال نیست و باید به‌روزرسانی شود."
+        "http 429" in value || "too many requests" in value || "rate limit" in value ->
+            "محدودیت تعداد درخواست‌های سرویس فعال شده است."
+        "http 401" in value || "unauthorized" in value || "invalid api key" in value ->
+            "اعتبار کلید دسترسی سرویس تأیید نشد."
+        "http 403" in value || "forbidden" in value || "security policy" in value ||
+            "access denied" in value ->
+            "دسترسی درخواست از سوی سیاست امنیتی سرویس‌دهنده رد شد."
+        "timeout" in value || "timed out" in value ->
+            "سرویس در مهلت تعیین‌شده پاسخ نداد."
+        "not json compliant" in value || "out of range float" in value ||
+            Regex("\\bnan\\b").containsMatchIn(value) || "infinity" in value ->
+            "یکی از مقادیر ورودی معتبر نبود؛ تحلیل بازار مستقل ادامه دارد."
+        "all_configured_providers_failed" in value ->
+            "هیچ‌کدام از سرویس‌های تنظیم‌شده پاسخ معتبر ندادند."
+        else -> "پاسخ معتبر از این سرویس دریافت نشد؛ تحلیل اصلی NOVA ادامه دارد."
     }
-    return raw.replace(Regex("(?i)AIza[0-9A-Za-z_-]{20,}"), "[کلید مخفی]")
-        .replace(Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~-]{12,}")) { "Bearer [کلید مخفی]" }
-        .take(900)
 }
 
 @Composable
@@ -2023,11 +2206,13 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
     val modelHealth = decision.optString("model_health", "unavailable")
     val modelHealthLabel = if (modelHealth.equals("ok", true))
         "ارزیابی‌شده" else humanModelHealth(modelHealth)
-    val cardColor = when (decisionCode) {
-        "BUY" -> MaterialTheme.colorScheme.primaryContainer
-        "SELL" -> MaterialTheme.colorScheme.errorContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant
+    val decisionTint = when (decisionCode) {
+        "BUY" -> Color(0xFF70D6AC)
+        "SELL" -> Color(0xFFFF858D)
+        else -> Color(0xFFE6C36A)
     }
+    val cardColor = decisionTint.copy(alpha = 0.12f)
+    val decisionBasis = decision.optString("decision_basis")
     val gateReasons = gate.optJSONArray("reasons")
     val waitReason = when {
         !globalGateReady && gateReasons != null && gateReasons.length() > 0 ->
@@ -2047,7 +2232,14 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("پیشنهاد نهایی پژوهشی NOVA", style = MaterialTheme.typography.titleSmall)
-            Text(decisionLabel, style = MaterialTheme.typography.headlineSmall)
+            Text(decisionLabel, style = MaterialTheme.typography.headlineSmall, color = decisionTint)
+            if (decisionBasis == "multi_factor_directional_evidence") {
+                Text(
+                    "این پیشنهاد بر پایهٔ اجماع عوامل معتبر است. مسیر یادگیری مدل احتمالاتی ادامه دارد؛ بنابراین احتمال سود و بازده کالیبره‌شده نمایش داده نمی‌شود.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = decisionTint
+                )
+            }
             Text(
                 "این نتیجه پیشنهاد تحلیلی است؛ برنامه سفارش خرید یا فروش اجرا نمی‌کند.",
                 style = MaterialTheme.typography.labelSmall,
@@ -2126,7 +2318,7 @@ private fun HorizonModelsPanel(model: JSONObject) {
             val modelCalibrated = horizon.optBoolean("calibrated", false)
             val modelStateLabel = when {
                 calibrated -> "کالیبره و ارزیابی‌شده"
-                !fitted -> "مدل آموزش‌دیده نیست"
+                !fitted -> "در مسیر یادگیری تدریجی؛ احتمال کالیبره هنوز موجود نیست"
                 !modelCalibrated -> "غیرکالیبره"
                 else -> "از کنترل سلامت خارج‌ازنمونه عبور نکرد"
             }
@@ -2147,7 +2339,9 @@ private fun HorizonModelsPanel(model: JSONObject) {
                         )
                         Text(
                             modelStateLabel,
-                            color = if (calibrated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            color = if (calibrated) Color(0xFF70D6AC)
+                                else if (!fitted || !modelCalibrated) Color(0xFFE6C36A)
+                                else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }

@@ -471,9 +471,27 @@ def market_sources_json() -> str:
     try:
         from mobile_research import market_sources_snapshot
         result = market_sources_snapshot()
+        from market_calendar import session_state
+        market_sessions = {}
+        for key, market in (
+            ("gold_fund", "عیار"),
+            ("silver_fund", "سیلور"),
+            ("crypto", "nobitex"),
+        ):
+            try:
+                market_sessions[key] = session_state(market)
+            except Exception as session_error:
+                market_sessions[key] = {
+                    "market": market, "is_open": None, "session": "UNKNOWN",
+                    "reason": "calendar_error",
+                    "error": f"{type(session_error).__name__}: {session_error}"[:180],
+                }
+        result["market_sessions"] = market_sessions
+        result["market_sessions_as_of"] = datetime.now(timezone.utc).isoformat()
         _record_activity("به‌روزرسانی قیمت‌ها", "success",
                          quote_count=len(result.get("quotes", [])),
                          providers=result.get("providers", []),
+                         market_sessions=market_sessions,
                          generated_at=result.get("generated_at", ""))
         return _dump({"ok": True, "result": result})
     except Exception as exc:

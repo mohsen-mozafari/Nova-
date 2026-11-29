@@ -1,8 +1,22 @@
 from __future__ import annotations
 
+import importlib.util
+import sys
+from pathlib import Path
+
 import pandas as pd
 
-import news_analyzer
+PYTHON_DIR = Path(__file__).parent / "android" / "app" / "src" / "main" / "python"
+if str(PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(PYTHON_DIR))
+spec = importlib.util.spec_from_file_location(
+    "_nova_android_news_filter_test", PYTHON_DIR / "news_analyzer.py"
+)
+if spec is None or spec.loader is None:
+    raise ImportError("Could not load the Android news_analyzer module")
+news_analyzer = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = news_analyzer
+spec.loader.exec_module(news_analyzer)
 
 
 def test_persian_gold_market_headline_is_kept():

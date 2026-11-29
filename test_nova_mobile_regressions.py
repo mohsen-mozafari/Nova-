@@ -67,8 +67,11 @@ def test_nobitex_history_chunking_respects_provider_bar_limit():
 
 def _news_frame(publisher: str, prefix: str) -> pd.DataFrame:
     return pd.DataFrame([{
-        "title": f"{publisher} {prefix} market update",
-        "description": f"Evidence from {publisher}",
+        "title": f"{publisher} {prefix} market update: Bitcoin and gold prices rise",
+        "description": (
+            f"{publisher} reports bitcoin price movements, gold trading volume, "
+            "exchange rates and inflation in the financial markets."
+        ),
         "published_at": "2026-11-28T10:00:00Z",
         "available_at": "2026-11-28T10:05:00Z",
         "source": publisher,
@@ -93,7 +96,7 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
         _news_frame("Kitco News", "Global"),
     ], ignore_index=True)
 
-    monkeypatch.setattr(news_analyzer, "fetch_iran_publisher_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
     monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: global_news.copy())
     monkeypatch.setattr(news_analyzer, "fetch_free_crypto_news", lambda *a, **k: pd.DataFrame())
 
@@ -457,8 +460,12 @@ def test_internal_research_signal_combines_chart_news_and_web(monkeypatch):
     signal = watchlist._build_internal_research_signal(
         report,
         {"asset": "BTC", "count": 2, "results": [
-            {"title": "positive market research", "description": "positive", "url": "https://research.example/btc"},
-            {"title": "positive market research 2", "description": "positive", "url": "https://research.example/btc-2"},
+            {"title": "Bitcoin price rally and bullish market momentum",
+             "description": "BTC trading volume rises as spot market demand increases",
+             "url": "https://research.example/btc"},
+            {"title": "Bitcoin price rise with ETF inflows",
+             "description": "BTC spot market liquidity and trading volume improve",
+             "url": "https://research.example/btc-2"},
         ]},
         data_quality=0.92,
         price_age_seconds=90,
@@ -1111,7 +1118,8 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
     signal = watchlist._build_internal_research_signal(
         report,
         {"asset": "BTC", "results": [
-            {"title": "Market rally and bullish momentum", "description": "positive breakout",
+            {"title": "Bitcoin market rally and bullish momentum",
+             "description": "BTC price rises with spot ETF inflows and trading volume",
              "url": "https://research.example/btc", "source": "Research Desk",
              "published_at": "2026-11-28T12:00:00Z"},
         ]},

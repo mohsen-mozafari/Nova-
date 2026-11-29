@@ -3140,8 +3140,9 @@ private fun HealthPage(
     Button(onClick = onSave, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ امن تنظیمات") }
     Divider()
     Text("وضعیت پیکربندی", style = MaterialTheme.typography.titleMedium)
-    if (providerStatus.isNotBlank()) JsonPanel("سرویس‌های آماده و منابع خبری", providerStatus)
-    ToggleRow("بررسی Gemini در تست اتصال", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
+    if (providerStatus.isNotBlank()) JsonPanel("سرویس‌های پیکربندی‌شده و منابع خبری", providerStatus)
+    InfoCard("وجود API Key فقط یعنی کلید ذخیره شده؛ اتصال واقعی هنوز ثابت نشده است. برای تشخیص خطای دسترسی Gemini، گزینهٔ «بررسی Gemini در تست اتصال» را فعال کن و سپس «بررسی اتصال‌ها» را بزن. این کار یک درخواست واقعی به API می‌فرستد و ممکن است از سهمیهٔ حساب استفاده کند.")
+    ToggleRow("بررسی واقعی Gemini در تست اتصال", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
     OutlinedTextField(value = timeout, onValueChange = setTimeout,
         label = { Text("Timeout تست اتصال (۳ تا ۱۵ ثانیه)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())

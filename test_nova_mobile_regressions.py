@@ -2278,7 +2278,7 @@ def test_news_page_auto_load_retries_after_global_busy_state_clears():
     assert "LaunchedEffect(page, newsAsset, coreReady, busy)" in source
     assert "lastNewsAutoKey != newsAsset" in source
     assert 'lastNewsAutoKey = ""' in source
-    assert 'PythonBridge.call("news_json", newsAsset, 40)' in source
+    assert 'PythonBridge.call("news_json", newsAsset, 40, false)' in source
 
 
 def test_news_page_auto_load_marks_request_before_busy_recomposition():
@@ -2287,7 +2287,7 @@ def test_news_page_auto_load_marks_request_before_busy_recomposition():
         / "com" / "mohsen" / "nova" / "MainActivity.kt"
     ).read_text(encoding="utf-8")
     state_mark = source.index("lastNewsAutoKey = newsAsset")
-    request = source.index('PythonBridge.call("news_json", newsAsset, 40)')
+    request = source.index('PythonBridge.call("news_json", newsAsset, 40, false)')
     assert state_mark < request
 
 

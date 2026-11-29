@@ -133,9 +133,11 @@ internal class NovaBackgroundWorker(
 
             writeSnapshot(context, "analysis.json", analysisRaw)
 
-            // Run the existing on-device learner at most once per day, and only
-            // against outcomes already resolved in the local journal. Do not
-            // auto-label unresolved trades or fit from synthetic/demo data.
+            // Once per day, first resolve prediction records whose forecast horizons
+            // have elapsed against real historical market data. This is evaluation,
+            // not replaying the old analysis. Then run the existing gated learner.
+            // The journal resolver leaves predictions unresolved if exact-horizon
+            // history is unavailable; it never fabricates a result.
             val learningPrefs = context.getSharedPreferences("nova_background_learning", Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
             val lastLearningAttempt = learningPrefs.getLong("last_attempt_at", 0L)
@@ -146,13 +148,14 @@ internal class NovaBackgroundWorker(
                 learningPrefs.edit().putLong("last_attempt_at", now).apply()
                 learningStatus = "attempted"
                 try {
-                    val learningRaw = PythonBridge.call("learning_json", false, 120)
+                    val learningRaw = PythonBridge.call("learning_json", true, 120)
                     val learningRoot = JSONObject(learningRaw)
                     if (learningRoot.optBoolean("ok", false)) {
                         writeSnapshot(context, "learning.json", learningRaw)
                         val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
                         val modelResult = learningResult.optJSONObject("learning") ?: JSONObject()
-                        learningStatus = modelResult.optString("status", "completed")
+                        learningStatus = modelResult.optString("status", "completed") +
+                            " · resolved_outcomes=" + learningResult.optInt("outcomes_updated", 0)
                     } else {
                         learningStatus = "failed"
                     }

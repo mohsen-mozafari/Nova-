@@ -2,52 +2,76 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — verified after Cycle 7
+## Current checkpoint — verified after Cycle 8
 
-- Mission state: active. No background work or unperformed hours are claimed.
+- Mission state: active; target remains 20 qualified cycles. No asynchronous work or unperformed hours are claimed.
 - Branch: `main`.
-- Latest engineering commit: `0dce4b123f0f3779f7206d1b53e02ea61bb9bee9` — Desktop/root exact four-asset identity validation, Paper decision-gate integration, regression tests, and Android Release version bump.
-- Current Android Release: versionName `15.14.4`, versionCode `185`.
-- Qualified engineering cycles: **7 of 20**. A cycle requires a distinct meaningful change, relevant passing tests, successful signed Release build, package/signature verification, and downloadable Artifact. Live validation is required where the changed behaviour is directly live-data dependent.
-- Recent successful runs: Bootstrap #201 (`46245467037`), Live #37 (`46245467030`), Bootstrap #202 attempt 2 (`46247043240`), Live #38 (`46247043273`), and Bootstrap #203 (`46248319626`). #202 attempt 1 was cancelled after 446 tests and both Android smoke tests succeeded but before Android SDK/Gradle; it is counted as a cancellation, not a failed code attempt.
-- Known failed build attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. The #202 first attempt is separately recorded as one cancellation.
-- Latest signed Release Artifact: ID `15304443743`, name `NOVA-Android-signed-release`, Build #203. Compressed ZIP size 74,811,806 bytes; SHA-256 `c6fae728b013423c5563b37c95396990eaf64a6b364b7e9e3ed003400492acc7`.
-- Downloaded APK: `app-release.apk`, 96,094,285 bytes; SHA-256 `ff9a23aa459a839226e9be369e9b9530947de7e4789eabf063bae17d90737884`. Artifact ZIP and APK ZIP integrity passed; AndroidManifest, DEX files, resources, and ABIs `arm64-v8a` and `x86_64` were inspected.
-- CI verified package `com.mohsen.nova`, versionCode `185`, versionName `15.14.4`, signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching the permanent Release keystore.
-- Bootstrap #203 passed **448 tests, 2 warnings**; Android factor smoke and Android bridge synthetic smoke passed. Gradle reported `BUILD SUCCESSFUL in 1m 6s`; package/signature validation and Artifact upload passed.
-- Live #38 remains the most recent real-data diagnostic (commit before Desktop-only parity commit): all four assets present, provenance valid, no market/macro/fallback errors. It is an Android-path live diagnostic and is not represented as a separate live Desktop run.
-- The decision gate remains fail-closed: research labels in Live #38 differed (AYAR BUY; silver, BTC and ETH WAIT), but all four final decisions were blocked by `model:not_fitted`. No calibrated champion probability model is currently approved for these four instruments. Do not weaken this gate or present research labels as executable orders.
-- Work hours: not measured; no claim of 20 hours is made.
+- Latest engineering commit: `2d24e5648eb29789c4d4ed5b2f15835763537725` — future-dated OHLCV/source timestamps rejected consistently in Android and Desktop.
+- Current Android Release: versionName `15.14.5`, versionCode `186`.
+- Qualified engineering cycles: **8 of 20**. Each cycle requires a distinct meaningful source change, tests, signed Release build, package/signature verification, downloadable APK Artifact, and live validation when the change affects live-provider behaviour.
+- Cycle 8 validation: Bootstrap #204 run `46249230465`, success; job `141303387517`. Live #39 run `46249230478`, success; job `141303387577`.
+- Bootstrap #204: **454 passed, 2 warnings in 291.17s**; Android factor smoke and Bridge smoke passed; Gradle `BUILD SUCCESSFUL in 48s`; package/version and permanent-signature checks passed; all 27 steps completed with no failures.
+- Live #39: all 8 steps passed. Four assets verified; exact identity validation true, no duplicates/unknown/missing assets; source provenance present; market/macro/AI errors and provider fallbacks were empty. Independent SILVER TSETMC probe returned 197 rows.
+- Live #39 source map: TSETMC for AYAR/SILVER and Nobitex for BTC/ETH. NerkhAra USD and USDT quotes were live/in Toman; USDT had a successful Bitpin public-ticker cross-check.
+- Live #39 evidence-readiness was true, but final risk gates remained blocked: AYAR and SILVER by `data_quality`, BTC and ETH by `model:not_fitted`. No calibrated champion probability model is approved for these assets. Do not weaken these gates or present research labels as executable orders.
+- Latest signed Release Artifact: ID `15305571865`, `NOVA-Android-signed-release`, Build #204. ZIP size 74,815,105 bytes; SHA-256 `4d06351ccad42352d35382b668dff64c4209880393f5ce838cb5eb36fa818b43`.
+- Downloaded APK: `app-release.apk`, 96,097,725 bytes; SHA-256 `046a3b3758b0f784ae8b443ff36b58b33081b2f0dde490a3dc079d136ed002b7`. ZIP and APK integrity passed; APK has 182 entries, AndroidManifest, resources, two DEX files and ABIs `arm64-v8a` and `x86_64`.
+- CI verified package `com.mohsen.nova`, versionCode `186`, versionName `15.14.5`, signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching the permanent Release keystore.
+- Known failed Build attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. One additional cancellation occurred at Bootstrap #202 attempt 1 after tests and Bridge smoke passed but before Android SDK/Gradle; it is not counted as a code failure or qualified cycle.
+- Work hours: not measured; the 20-hour target is not claimed as completed.
+
+## Cycle 8 — reject future timestamps in market and source-quality data
+
+Engineering commit: `2d24e5648eb29789c4d4ed5b2f15835763537725`.
+
+- Mirrored the market-quality implementation in root/Desktop and Android `market_quality.py`.
+- Added `FUTURE_TIMESTAMP_TOLERANCE_SECONDS=60`; OHLCV whose maximum timestamp exceeds decision `as_of` by more than 60 seconds now returns zero freshness, timestamp quality and score with `timestamp_status=future_dated`.
+- Small positive clock skew within 60 seconds is separately labelled `within_clock_skew_tolerance`; ordinary timestamps are labelled `valid`.
+- Source-quality attachment in Android and Desktop now chooses the maximum valid source timestamp rather than trusting the last DataFrame row; future date-only and OHLCV sources receive zero quality, explicit `future_timestamp_after_reference`, no age-as-zero claim, and freshness score zero.
+- Added six parametrized Android/Desktop regression cases: future OHLCV in point-in-time replay; permitted 30-second clock skew; and future date-only source metadata including deliberately unsorted rows.
+- Bumped Android versionCode to 186 and versionName to 15.14.5.
+- Bootstrap #204 and Live #39 passed. Live validation found no false-positive rejection of the current actual provider timestamps; all four instruments, provenance, FX quote checks and both fresh USD/USDT quotes were valid.
 
 ## Cycle 7 — exact four-asset identity parity for Desktop
 
 Engineering commit: `0dce4b123f0f3779f7206d1b53e02ea61bb9bee9`.
 
 - Ported Android's exact canonical identity validator to root/Desktop `watchlist_analysis.py`.
-- The validator now requires exactly one AYAR, SILVER, BTC, and ETH report; it rejects duplicate rows, missing assets, unknown symbols, null reports, and lookalikes such as `XBTC/USDT`.
-- Wired this validation into the Desktop full-decision evidence gate; a four-row list with BTC repeated in place of ETH is not decision-ready.
-- Added root/Desktop regression tests that load the actual root module, exercise valid/duplicate/lookalike symbol sets, and prove the Paper gate rejects a duplicated fourth asset.
-- Bumped Release versionCode to 185 and versionName to 15.14.4.
-- Bootstrap #203 (`46248319626`) passed 448 tests, Android Factor Smoke, Android Bridge Smoke, Gradle Release, package/version check and permanent keystore signature verification. Artifact ID `15304443743` was downloaded and inspected.
-- Live #38 continues to confirm the Android path, but no distinct live Desktop provider-analysis run was launched for this Desktop-only change; the added Desktop logic is covered by direct unit/integration regression tests.
+- Requires exactly one AYAR, SILVER, BTC, and ETH report; rejects duplicate rows, missing assets, unknown symbols, null reports and substring lookalikes such as `XBTC/USDT`.
+- Wired validation into the Desktop full-decision evidence gate, so a four-row input with BTC repeated instead of ETH cannot be decision-ready.
+- Added tests that load the actual root module and prove valid/duplicate/lookalike handling and Paper-gate rejection.
+- Bumped versionCode to 185 and versionName to 15.14.4.
+- Bootstrap #203 (`46248319626`) passed 448 tests, Factor Smoke, Android Bridge Smoke, Gradle Release, package/version check, permanent signature match and Artifact upload.
+- Artifact ID `15304443743`; downloaded ZIP and APK inspected. No distinct live Desktop provider-analysis run was made for the root-only validation change; direct unit/integration tests cover the actual Desktop module.
 
-## Remaining work — next engineering sequence
+## Cycle 6 — exact four-asset identity and uniqueness for Android
 
-1. Fix future-dated OHLCV/source timestamps in both copies of `market_quality.py` and both `_attach_source_quality` paths. Future data relative to the decision's `as_of` must not be clamped to age zero or scored as fresh.
-2. Add tests for unsorted history, latest timestamp selection, future timestamps, allowed clock skew, historical replay, and explicit source-quality diagnostics.
-3. Audit TSETMC freshness and session status, last-trade timestamp, zero/missing volume, day range, trade count, and NAV; do not infer active trading from a closing-price timestamp.
-4. Verify independent USD-free-market confirmation and keep single-source status explicit when a fresh second provider is unavailable.
-5. Continue cross-market timestamp, stale-source, and unit-alignment audits across Android and Desktop; reject future joins.
-6. Validate news recency, per-asset relevance, publisher reliability, duplicates, and source attribution.
-7. Build/validate calibrated champion-model coverage per asset and horizon using out-of-sample evidence only; retain fail-closed decision gates while coverage is absent.
-8. Continue AI evidence sanitization and independent second-opinion schema checks across every provider route.
-9. Verify synthetic/demo data cannot leak into live analysis and that all outputs remain read-only/paper-only.
-10. Continue distinct engineering cycles toward 20. Every counted cycle needs an engineering change, relevant tests, signed Release build, package/signature verification, downloadable Artifact, and live validation where the changed logic affects live data.
+Engineering commit: `78f088236de3caf63900d39a1b58fe193525e79e`.
+
+- Replaced substring-based watchlist validation in Android with exact canonical asset mapping.
+- Added missing, duplicate, unknown-symbol and null-report diagnostics; the four required instruments must each occur exactly once.
+- Connected strict validation into the full-decision evidence gate.
+- Added regression tests proving duplicate BTC cannot stand in for ETH and `XBTC/USDT` is not BTC.
+- Bumped versionCode to 184 and versionName to 15.14.3.
+- Bootstrap #202 attempt 2 (`46247043240`) and Live #38 (`46247043273`) passed. Bootstrap tests: 446 passed, 2 warnings; signed APK, permanent signer and Artifact were verified.
+- Artifact ID `15304182981`. Attempt 1 of #202 was cancelled after 446 tests and both Android smoke tests passed, but before SDK/Gradle/build; it does not count as a successful APK cycle.
+
+## Remaining engineering work — next sequence
+
+1. Audit TSETMC current quote time handling: its latest quote adapter still has its own five-minute future tolerance and may clamp a future quote age to zero. Align it with the shared 60-second tolerance, add explicit invalid/future quote status and tests, and verify daily close vs actual latest trade are not conflated.
+2. Investigate the AYAR/SILVER `data_quality` risk blocks from Live #39. Determine whether low score is stale fund history, daily candle age, or another provider component. Improve diagnostics and legitimate session-aware quality scoring only; do not simply lower the risk threshold.
+3. Audit TSETMC market session, actual last-trade timestamp, zero/missing volume, day range, trade count and NAV. A close-price timestamp is not proof of an active trade.
+4. Verify USD-free-market independent confirmation. Keep single-source and stale status explicit when a second fresh provider is unavailable.
+5. Continue cross-market timestamp, stale-source, unit-alignment and point-in-time join audits across Android/Desktop; future joins must remain impossible.
+6. Validate news recency, per-asset relevance, publisher reliability, duplicates and source attribution; diagnose optional news/web evidence gaps.
+7. Build calibrated champion-model coverage per asset and horizon using out-of-sample evidence only. Retain fail-closed gates while calibration is absent.
+8. Continue AI evidence sanitization and independent second-opinion schema validation across every provider route.
+9. Verify synthetic/demo data cannot leak into live analysis and all outputs remain read-only/paper-only.
+10. Continue cycles 9–20. Every counted cycle needs a meaningful independent code change, relevant passing tests, signed Release APK, package/signature check, downloadable Artifact and live validation where applicable.
 
 ## Accounting rules
 
 A cycle counts only when a distinct meaningful code change is committed, relevant tests pass, an Android APK is built and package/signature checks pass, and a downloadable Artifact exists. Live validation is required where applicable. Re-runs without a new engineering change do not count as new cycles. Failed attempts and cancellations are tracked separately. No elapsed time is translated into claimed work hours.
-
 
 ## Cycle 1 — partial-evidence research and point-in-time news diagnostics
 

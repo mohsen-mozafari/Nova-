@@ -236,88 +236,153 @@ def fetch_pit_news(as_of, *, assets=None, path=None, limit=100) -> pd.DataFrame:
     return deduplicate_news(df).head(int(limit)).reset_index(drop=True)
 
 
+
+def _feed_xml_local_name(node) -> str:
+    """Return an XML local name independent of RSS/Atom namespace prefixes."""
+    tag = getattr(node, "tag", "")
+    if not isinstance(tag, str):
+        return ""
+    return tag.rsplit("}", 1)[-1].split(":", 1)[-1].strip().lower()
+
+
+def _feed_child_text(entry, names) -> str:
+    wanted = set(names)
+    for child in list(entry):
+        if _feed_xml_local_name(child) in wanted:
+            return " ".join("".join(child.itertext()).split())
+    return ""
+
+
+def _feed_entry_link(entry) -> str:
+    links = [child for child in list(entry) if _feed_xml_local_name(child) == "link"]
+    # Atom feeds commonly expose the human-readable URL in rel="alternate";
+    # rel="enclosure" may appear first and must not be mistaken for the story URL.
+    for child in links:
+        href = str(child.attrib.get("href") or "").strip()
+        rel = str(child.attrib.get("rel") or "").strip().lower()
+        if href and rel in {"", "alternate"}:
+            return href
+    for child in links:
+        value = " ".join("".join(child.itertext()).split())
+        if value:
+            return value
+        href = str(child.attrib.get("href") or "").strip()
+        if href:
+            return href
+    return ""
+
+
+def _parse_public_feed_entries(root, source_name: str, available_at: str) -> list[dict]:
+    """Normalize RSS 2.0 <item> and Atom <entry> into one attributed schema."""
+    rows = []
+    for entry in root.iter():
+        if _feed_xml_local_name(entry) not in {"item", "entry"}:
+            continue
+        title = _feed_child_text(entry, ("title",))
+        if not title:
+            continue
+        description = _feed_child_text(
+            entry, ("description", "summary", "content", "encoded", "subtitle")
+        )
+        published_at = _feed_child_text(
+            entry, ("pubdate", "published", "date", "updated", "issued", "created")
+        )
+        row = {
+            "title": title,
+            "description": description,
+            "published_at": published_at,
+            "available_at": available_at,
+            "ingested_at": available_at,
+            "source": source_name,
+            "url": _feed_entry_link(entry),
+        }
+        image_extractor = globals().get("_feed_item_image_url")
+        if callable(image_extractor):
+            try:
+                row["image_url"] = image_extractor(entry) or None
+            except Exception:
+                row["image_url"] = None
+        rows.append(row)
+    return rows
+
+
+
 def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as_of=None) -> pd.DataFrame:
-    """
-    منبع پیش‌فرض رایگان اخبار کریپتو (جایگزین CryptoPanic که پلن رایگانش از
-    ۱ آوریل ۲۰۲۶ حذف شده) - از فیدهای RSS عمومی CoinDesk و Cointelegraph
-    می‌خواند. کاملاً رایگان، بدون کلید API، بدون ثبت‌نام.
+    """Fetch public crypto headlines from RSS 2.0 and Atom publishers concurrently.
 
-    currencies: لیست نمادها/نام‌ها مثل ['BTC', 'bitcoin'] - اگر بدی، فقط
-        خبرهایی که یکی از این کلمات در تیتر یا خلاصه‌شان هست نگه داشته می‌شوند
-        (چون RSS برخلاف CryptoPanic فیلتر ارز ندارد). اگر ندی، همه خبرها.
-    limit: حداکثر تعداد خبر برگشتی (بعد از فیلتر)
-
-    خروجی هم‌فرمت fetch_newsapi_headlines است (title/description/published_at/
-    source/url) تا بشه با همون newsapi_sentiment_score امتیازدهی کرد.
+    Live feeds are not an archived point-in-time source. In historical mode this
+    function refuses live access; publication-time filtering below is explicitly
+    marked as not replay-safe because historical provider-availability cannot be
+    proven from a current feed response.
     """
-    _assert_live_news_allowed(as_of=as_of, source_name="free crypto RSS")
-    # Cache identity must include decision time in any caller that supplies it.
-    # Live RSS is never used for historical replay; when `as_of` is supplied we
-    # still retain the guard below so an accidental provider call cannot leak.
+    _assert_live_news_allowed(as_of=as_of, source_name="free crypto RSS/Atom")
     normalized_as_of = None if as_of is None else pd.to_datetime(as_of, utc=True, errors="coerce")
     if as_of is not None and pd.isna(normalized_as_of):
         raise ValueError(f"invalid as_of={as_of!r}")
-    key=(tuple(sorted(str(x).upper() for x in (currencies or []))), int(limit),
-         None if normalized_as_of is None else normalized_as_of.isoformat())
-    now=_time.monotonic()
-    cached=_FREE_CRYPTO_NEWS_CACHE.get(key)
-    if cache_seconds>0 and cached and now-cached[0] < float(cache_seconds):
+    key = (
+        tuple(sorted(str(x).upper() for x in (currencies or []))),
+        int(limit),
+        None if normalized_as_of is None else normalized_as_of.isoformat(),
+    )
+    now = _time.monotonic()
+    cached = _FREE_CRYPTO_NEWS_CACHE.get(key)
+    if cache_seconds > 0 and cached and now - cached[0] < float(cache_seconds):
         return cached[1].copy()
-    rows = []
-    ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
 
     def fetch_one_feed(spec):
         source_name, feed_url = spec
-        feed_rows = []
         try:
-            resp = get_with_retry(
-                feed_url, max_retries=1, base_delay=0.25, max_delay=0.75,
-                timeout=8, headers={"User-Agent": "Mozilla/5.0"},
+            response = get_with_retry(
+                feed_url,
+                max_retries=1,
+                base_delay=0.25,
+                max_delay=0.75,
+                timeout=8,
+                headers={"User-Agent": "Mozilla/5.0"},
             )
-            resp.raise_for_status()
-            root = ET.fromstring(resp.content)
-            for item in root.findall(".//item"):
-                title = (item.findtext("title") or "").strip()
-                description = (item.findtext("description") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                pub_date = (item.findtext("pubDate") or "").strip()
-                feed_rows.append({
-                    "title": title, "description": description,
-                    "published_at": pub_date, "available_at": ingested_at,
-                    "ingested_at": ingested_at, "source": source_name, "url": link,
-                    "image_url": _feed_item_image_url(item) or None,
-                })
+            response.raise_for_status()
+            root = ET.fromstring(response.content)
+            # Record publisher availability after receipt and successful parsing,
+            # not at request start (which can precede a slow response by seconds).
+            available_at = pd.Timestamp.now(tz="UTC").isoformat()
+            return _parse_public_feed_entries(root, source_name, available_at)
         except Exception:
-            # A failing feed must not block the remaining publishers.
-            pass
-        return feed_rows
+            # One failing publisher must not block healthy publishers.
+            return []
 
     feed_specs = list(CRYPTO_RSS_FEEDS.items())
+    rows = []
     with ThreadPoolExecutor(max_workers=max(1, min(5, len(feed_specs)))) as executor:
         for feed_rows in executor.map(fetch_one_feed, feed_specs):
             rows.extend(feed_rows)
 
-    df = pd.DataFrame(rows)
-    if df.empty:
-        return df
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        return frame
 
     if currencies:
-        needles = [c.lower() for c in currencies]
-        mask = df.apply(
-            lambda r: any(n in f"{r['title']} {r['description']}".lower() for n in needles), axis=1
-        )
-        df = df[mask]
+        needles = [str(value).lower() for value in currencies if str(value).strip()]
+        if needles:
+            mask = frame.apply(
+                lambda row: any(
+                    needle in f"{row['title']} {row['description']}".lower()
+                    for needle in needles
+                ),
+                axis=1,
+            )
+            frame = frame.loc[mask].copy()
 
-    result = deduplicate_news(df).head(limit).reset_index(drop=True)
+    result = deduplicate_news(frame).head(int(limit)).reset_index(drop=True)
     if normalized_as_of is not None:
         published = pd.to_datetime(result["published_at"], utc=True, errors="coerce")
         result = result.loc[published.notna() & (published <= normalized_as_of)].copy()
         result.attrs["pit_safe"] = False
-        result.attrs["pit_note"] = "live RSS snapshot; publication-filtered only, not historically availability-proven"
+        result.attrs["pit_note"] = (
+            "live RSS/Atom snapshot; publication-filtered only, not historically "
+            "availability-proven"
+        )
     _FREE_CRYPTO_NEWS_CACHE[key] = (now, result.copy())
     return result
-
-
 def cryptopanic_sentiment_score(posts_df: pd.DataFrame, half_life_hours: float = 24.0, as_of=None) -> dict:
     """
     امتیاز احساسات بر پایه رأی واقعی کاربران، نه حدس NLP.

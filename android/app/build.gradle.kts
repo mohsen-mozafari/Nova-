@@ -19,8 +19,8 @@ android {
         applicationId = "com.mohsen.nova"
         minSdk = 24
         targetSdk = 36
-        versionCode = 191
-        versionName = "15.15.0"
+        versionCode = 192
+        versionName = "15.15.1"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

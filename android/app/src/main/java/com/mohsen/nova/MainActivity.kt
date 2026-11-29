@@ -2918,6 +2918,23 @@ private fun JournalPage(
             Text("از آرشیو خام قبلی ${backfill.optInt("imported")} مشاهدهٔ معتبر بازیابی شد.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
+        val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
+        val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
+        val legacyWithoutRaw = skipped.optInt("missing_raw_features", 0)
+        val weakOrStale = skipped.optInt("weak_or_stale_observation", 0)
+        val incompleteRuns = skipped.optInt("non_live_or_incomplete_run", 0)
+        if (archiveScanned > 0) {
+            Text(
+                "آرشیوهای بررسی‌شده: $archiveScanned · بدون عوامل خام: $legacyWithoutRaw · کیفیت/زمان نامعتبر: $weakOrStale · ناقص/آزمایشی: $incompleteRuns",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (archiveScanned > 0 && backfill.optInt("imported", 0) == 0 && legacyWithoutRaw > 0) {
+            InfoCard(
+                "$legacyWithoutRaw آرشیو قدیمی پیدا شد، اما امتیاز خام و وزن خام عامل‌ها در آن نسخه‌ها ذخیره نشده بود. برای جلوگیری از یادگیری حلقه‌ای، این داده‌ها وارد آموزش نشدند؛ تحلیل‌های جدید با ساختار خام ثبت می‌شوند."
+            )
+        }
     }
     Divider()
     Text("ثبت دستی نتیجهٔ یک تحلیل", style = MaterialTheme.typography.titleMedium)

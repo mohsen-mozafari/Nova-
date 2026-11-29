@@ -74,3 +74,76 @@ def test_five_year_learning_is_walk_forward_and_not_worse_than_static_baseline()
         metrics.append({'year':test_year,'learned_net':float(np.mean(learned)),'baseline_net':float(np.mean(base))})
     assert all(m['learned_net']>=m['baseline_net']-0.20 for m in metrics)
     assert np.mean([m['learned_net']-m['baseline_net'] for m in metrics])>0
+
+
+def _learning_rows(count=240):
+    start = datetime(2021, 1, 1, tzinfo=timezone.utc)
+    rows = []
+    for i in range(count):
+        value = 1.0 if i % 2 == 0 else -1.0
+        rows.append({
+            "id": str(i),
+            "date": (start + timedelta(days=i)).isoformat(),
+            "symbol": "BTC/Nobitex",
+            "horizon_days": 1,
+            "regime": "bull",
+            "factors": {"f1": {"score": float(i % 7) / 7.0}, "f2": {"score": float(i % 5) / 5.0}},
+            "outcome_return_pct": value,
+            "future_market_return_pct": value,
+        })
+    return rows
+
+
+def test_first_champion_must_beat_static_baseline_on_promotion_slice(monkeypatch):
+    import evolutionary_learner as learner
+
+    monkeypatch.setattr(
+        learner, "_logistic_weights",
+        lambda X, y, sample_weight=None: np.ones(X.shape[1], dtype=float),
+    )
+    monkeypatch.setattr(
+        learner, "_mutate",
+        lambda base, rng, sigma=0.15, flips=False: base.copy(),
+    )
+    # Equal scores deliberately model a challenger that merely ties the
+    # static baseline. The former no-incumbent shortcut promoted this model.
+    monkeypatch.setattr(
+        learner, "_evaluate",
+        lambda weights, X, y, returns, round_trip_cost_pct=0.0: (0.70, 0.60, 0.01),
+    )
+
+    result = learner.evolve_context(_learning_rows(), None, min_samples=120)
+
+    assert result["status"] == "rejected_challenger"
+    assert result["promoted"] is False
+    assert result["promotion_comparator"] == "static_equal_weight_baseline"
+    assert result["promotion_mean_net_return"] == 0.01
+
+
+def test_rejected_first_challenger_is_not_saved_as_a_learned_context(tmp_path, monkeypatch):
+    import trade_journal as journal
+    import evolutionary_learner as learner
+
+    rows = _learning_rows(120)
+    weights_path = tmp_path / "weights.json"
+    health_path = tmp_path / "health.json"
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(weights_path))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(health_path))
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+    monkeypatch.setattr(
+        learner, "evolve_context",
+        lambda *args, **kwargs: {
+            "status": "rejected_challenger",
+            "weights": {"f1": {"weight": 2.0, "direction": -1}},
+            "trained_on_samples": 120,
+            "final_holdout_samples": 20,
+        },
+    )
+
+    result = journal.learn_from_journal(min_samples=120)
+
+    assert result["status"] == "insufficient_validation"
+    assert result["contexts_promoted"] == 0
+    assert not weights_path.exists()
+    assert not health_path.exists()

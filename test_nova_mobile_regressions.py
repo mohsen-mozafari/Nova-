@@ -1427,3 +1427,84 @@ def test_android_cross_market_alignment_normalizes_mixed_datetime_resolutions(mo
     factors = android_multi_factor.relative_strength_factor(fund, metal, lookback=20)
     assert factors.metadata["alignment"] == "strict"
     assert factors.weight == 1.0
+
+
+
+def test_android_research_factor_source_lineage_is_asset_specific():
+    """Gold/silver context factors must not all inherit the TSETMC fund label."""
+    from types import SimpleNamespace
+
+    watchlist = _load_android_module(
+        "_nova_factor_source_lineage_test", "watchlist_analysis.py"
+    )
+    factors = [
+        SimpleNamespace(name="تکنیکال خودِ نماد", score=0.2, weight=1.0, detail="fund trend", metadata={"quality": 1.0}),
+        SimpleNamespace(name="مومنتوم فلز جهانی", score=0.3, weight=1.0, detail="global gold", metadata={"quality": 1.0}),
+        SimpleNamespace(name="قدرت دلار (DXY)", score=-0.1, weight=1.0, detail="DXY down", metadata={"quality": 1.0}),
+        SimpleNamespace(name="افت ارزش ریال (تتر)", score=0.4, weight=1.0, detail="USDT/IRT", metadata={"quality": 1.0}),
+        SimpleNamespace(name="روند دلار آزاد بازار ایران", score=0.5, weight=1.0, detail="free USD", metadata={"quality": 1.0}),
+    ]
+    report = SimpleNamespace(
+        symbol="عیار (طلا)", factors=factors, data_quality=0.95,
+        metadata={"data_sources": {
+            "fund": "TSETMC",
+            "global_metal": "Yahoo Finance · GC=F",
+            "usd_index": "Yahoo Finance · DXY",
+            "usdt_irt": "NerkhAra daily history + Bitpin",
+            "usd_free_market_irt": "NerkhAra / Tabloo TGJU",
+        }},
+    )
+    signal = watchlist._build_internal_research_signal(report, {"asset": "عیار", "results": []})
+    providers = {item["name"]: item["provider"] for item in signal["evidence_components"]}
+    assert providers["تکنیکال خودِ نماد"] == "TSETMC"
+    assert providers["مومنتوم فلز جهانی"] == "Yahoo Finance · GC=F"
+    assert providers["قدرت دلار (DXY)"] == "Yahoo Finance · DXY"
+    assert providers["افت ارزش ریال (تتر)"] == "NerkhAra daily history + Bitpin"
+    assert providers["روند دلار آزاد بازار ایران"] == "NerkhAra / Tabloo TGJU"
+
+
+def test_android_shared_fund_macro_path_includes_free_market_usd_for_silver():
+    """The shared fund path passes independent USD-free-market history to silver."""
+    watchlist = _load_android_module(
+        "_nova_shared_fund_macro_test", "watchlist_analysis.py"
+    )
+    from data_fetcher import generate_synthetic_data
+
+    fund = generate_synthetic_data(90, seed=911, start_price=30000)
+    metal = generate_synthetic_data(90, seed=912, start_price=25)
+    dxy = generate_synthetic_data(90, seed=913, start_price=100)
+    usdt = generate_synthetic_data(90, seed=914, start_price=300000)
+    free_usd = generate_synthetic_data(90, seed=915, start_price=301000)
+    report = watchlist._analyze_fund_with_macro_context(
+        "سیلور (نقره)", fund, metal, dxy, usdt, False,
+        as_of=fund["date"].iloc[-1], horizon_days=7, usd_free_market_df=free_usd,
+    )
+    free_usd_factor = next(
+        factor for factor in report.factors
+        if factor.name == "روند دلار آزاد بازار ایران"
+    )
+    assert free_usd_factor.weight > 0
+    assert free_usd_factor.metadata["source_role"] == "iran_free_market_usd"
+
+
+def test_android_bridge_smoke_modules_resolve_from_bundled_android_directory():
+    """The CI bridge test must not silently import same-named desktop modules."""
+    import importlib
+
+    for module_name in ("data_fetcher", "multi_factor", "watchlist_analysis", "nova_services", "android_bridge"):
+        module = importlib.import_module(module_name)
+        assert Path(module.__file__).resolve().parent == PYTHON_DIR.resolve(), (
+            f"{module_name} imported from {module.__file__}, expected {PYTHON_DIR}"
+        )
+
+
+def test_android_ui_never_shows_research_bias_as_final_trade_decision():
+    """The risk-gated decision must be the single primary action card."""
+    source_path = Path(__file__).parent / "android" / "app" / "src" / "main" / "java" / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    source = source_path.read_text(encoding="utf-8")
+    assert source.index("DecisionReportCard(decision, gate)") < source.index("ResearchStanceCard(research")
+    assert source.count("DecisionReportCard(decision, gate)") == 1
+    assert "خرید آزمایشی" not in source and "فروش آزمایشی" not in source
+    assert "جهت پژوهشی پیش از کنترل ریسک · غیر اجرایی" in source
+    assert "height(44.dp)" in source and "height(60.dp)" in source
+    assert "آخرین کندل · USDT" in source

@@ -422,10 +422,18 @@ private fun NovaApp() {
                     )
                 }
             ) { inner ->
+                // Bound the page viewport to the space between Scaffold bars.
+                // Only the inner page column scrolls, preventing cards from colliding with navigation.
                 Column(
-                    Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 14.dp).widthIn(max = 760.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Modifier.fillMaxSize().padding(inner).imePadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().widthIn(max = 760.dp)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (error.isNotBlank()) {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
@@ -577,6 +585,7 @@ private fun NovaApp() {
                             }
                         )
                     }
+                    }
                 }
             }
             }
@@ -597,14 +606,14 @@ private fun NovaTopBar(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth().statusBarsPadding()
-            .padding(horizontal = 12.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 3.dp),
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFF080808),
         border = BorderStroke(1.dp, Color(0xFF202020)),
         shadowElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().height(50.dp)
+            modifier = Modifier.fillMaxWidth().height(44.dp)
                 .padding(horizontal = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -652,17 +661,6 @@ private fun NovaTopBar(
                 letterSpacing = 1.4.sp,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
             )
-            Surface(
-                modifier = Modifier.size(28.dp),
-                shape = RoundedCornerShape(9.dp),
-                color = Color(0xFF151515),
-                border = BorderStroke(1.dp, Color(0xFF292929))
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text("N", fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary)
-                }
-            }
         }
     }
 }
@@ -679,49 +677,45 @@ private fun NovaBottomBar(
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(15.dp),
-            color = Color(0xFF080808),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFF050505),
             border = BorderStroke(1.dp, Color(0xFF1E1E1E)),
             shadowElevation = 0.dp
         ) {
-            NavigationBar(
-                modifier = Modifier.height(80.dp),
-                containerColor = Color.Transparent,
-                tonalElevation = 0.dp
+            Row(
+                modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 primaryPages.forEach { item ->
                     val selected = page == item
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = { onNavigate(item) },
-                        icon = {
-                            Text(
-                                when (item) {
-                                    NovaPage.HOME -> "⌂"
-                                    NovaPage.ANALYSIS -> "✧"
-                                    NovaPage.NEWS -> "▤"
-                                    NovaPage.TOOLS -> "▦"
-                                    else -> "◈"
-                                },
-                                fontSize = 15.sp,
-                                color = if (selected) Color(0xFFB7E4D7) else Color(0xFF8B929C)
-                            )
-                        },
-                        label = { Text(item.label, fontSize = 10.sp, maxLines = 1) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color(0xFFB7E4D7),
-                            selectedTextColor = Color(0xFFDDF5EC),
-                            indicatorColor = Color(0x1A3E6B5B),
-                            unselectedIconColor = Color(0xFF8B929C),
-                            unselectedTextColor = Color(0xFF8B929C)
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                            .clickable { onNavigate(item) }.padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            when (item) {
+                                NovaPage.HOME -> "⌂"
+                                NovaPage.ANALYSIS -> "✧"
+                                NovaPage.NEWS -> "▤"
+                                NovaPage.TOOLS -> "▦"
+                                else -> "◈"
+                            },
+                            fontSize = 15.sp,
+                            color = if (selected) Color(0xFFB7E4D7) else Color(0xFF8B929C)
                         )
-                    )
+                        Text(
+                            item.label, fontSize = 9.sp, maxLines = 1,
+                            color = if (selected) Color(0xFFDDF5EC) else Color(0xFF8B929C)
+                        )
+                    }
                 }
             }
         }
     }
 }
-
 @Composable
 private fun GlassTag(text: String, tint: Color) {
     Surface(
@@ -1259,10 +1253,10 @@ private fun DiagnosticsSummaryPanel(
 @Composable
 private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) {
     val stance = signal.optString("recommendation", "WAIT")
-    val actionLabel = when (stance) {
-        "BUY" -> "خرید آزمایشی"
-        "SELL" -> "فروش آزمایشی"
-        else -> "عدم اقدام / انتظار"
+    val directionLabel = when (stance) {
+        "BUY" -> "گرایش صعودی"
+        "SELL" -> "گرایش نزولی"
+        else -> "خنثی / شواهد ناکافی"
     }
     val tint = when (stance) {
         "BUY" -> Color(0xFF5FE0B4)
@@ -1276,14 +1270,19 @@ private fun ResearchStanceCard(signal: JSONObject, showDetails: Boolean = true) 
     }
     val limitations = signal.optJSONArray("limitations") ?: JSONArray()
     Card(
-        Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.09f)),
-        border = BorderStroke(1.dp, tint.copy(alpha = 0.36f))
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = tint.copy(alpha = 0.07f)),
+        border = BorderStroke(1.dp, tint.copy(alpha = 0.28f))
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("سیگنال موتور داخلی · فقط شبیه‌سازی", style = MaterialTheme.typography.labelLarge, color = tint)
-            Text(actionLabel, style = MaterialTheme.typography.titleLarge, color = tint)
-            Text(signal.optString("label", "شواهد کافی برای جهت‌گیری وجود ندارد"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("جهت پژوهشی پیش از کنترل ریسک · غیر اجرایی", style = MaterialTheme.typography.labelLarge, color = tint)
+            Text(directionLabel, style = MaterialTheme.typography.titleMedium, color = tint)
+            Text(
+                signal.optString("label", "شواهد کافی برای جهت‌گیری وجود ندارد") +
+                    " · این گرایش به‌تنهایی پیشنهاد معامله نیست و ممکن است در تصمیم نهایی رد شود.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("قدرت شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_strength_pct")), Modifier.weight(1f))
                 MetricCard("پوشش شواهد", String.format(java.util.Locale.US, "%.0f%%", signal.optDouble("evidence_coverage") * 100.0), Modifier.weight(1f))
@@ -1320,6 +1319,15 @@ private fun AssetResearchCard(asset: JSONObject) {
     val ai = asset.optJSONObject("ai_second_opinion") ?: JSONObject()
     val research = asset.optJSONObject("internal_research_signal") ?: JSONObject()
     val priceQuote = asset.optJSONObject("price_quote") ?: JSONObject()
+    val quotes = asset.optJSONObject("quotes") ?: JSONObject()
+    val currencyContext = asset.optJSONObject("currency_context") ?: JSONObject()
+    val usdtHistoryPrice = quotes.optDouble("USDT", Double.NaN)
+    val usdtHistoryPriceText = if (usdtHistoryPrice.isFinite()) {
+        String.format(java.util.Locale.US, "%,.2f USDT", usdtHistoryPrice)
+    } else {
+        "در دسترس نیست"
+    }
+    val hasCryptoQuote = symbol.contains("BTC", ignoreCase = true) || symbol.contains("ETH", ignoreCase = true)
     val displayedPrice = asset.optDouble("price", Double.NaN)
     val displayedUnit = asset.optString("price_unit", "")
     val priceText = if (displayedUnit == "ریال" && displayedPrice.isFinite()) {
@@ -1354,7 +1362,8 @@ private fun AssetResearchCard(asset: JSONObject) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                val blocked = gate.optString("status") == "NO_TRADE"
+                val blocked = gate.optString("status") == "NO_TRADE" ||
+                    decision.optString("risk_gate").startsWith("blocked", ignoreCase = true)
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = if (blocked) MaterialTheme.colorScheme.errorContainer
@@ -1370,13 +1379,17 @@ private fun AssetResearchCard(asset: JSONObject) {
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard(
-                    "آخرین قیمت",
-                    priceText,
-                    Modifier.weight(1f)
-                )
-                MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
+            if (hasCryptoQuote) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("قیمت محلی · تومان", priceText, Modifier.weight(1f))
+                    MetricCard("آخرین کندل · USDT", usdtHistoryPriceText, Modifier.weight(1f))
+                }
+                MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.fillMaxWidth())
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("آخرین قیمت", priceText, Modifier.weight(1f))
+                    MetricCard("امتیاز عوامل", asset.optString("score", "—"), Modifier.weight(1f))
+                }
             }
             Text(
                 "منبع قیمت: " + asset.optString("price_provider", "تاریخچهٔ کندل") +
@@ -1385,38 +1398,24 @@ private fun AssetResearchCard(asset: JSONObject) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            // Final risk-gated decision is authoritative and appears before research bias.
+            DecisionReportCard(decision, gate)
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
                 Text(
-                    "قیمت مرجع: $priceText · این خروجی پژوهشی است؛ قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده و نباید حدس زده شود.",
+                    if (hasCryptoQuote)
+                        "جهت نمودار از کندل USDT محاسبه شده؛ قیمت تومانی فقط مظنهٔ محلی است. قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده است."
+                    else
+                        "این گرایش پژوهشی به‌تنهایی مجوز معامله نیست؛ قیمت ورود/خروج اختصاصی در مدل فعلی محاسبه نشده است.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 Text(
-                    "پیشنهاد پژوهشی فعلاً در دسترس نیست؛ جزئیات کیفیت داده و خطاهای منبع را باز کن.",
+                    "جهت پژوهشی فعلاً در دسترس نیست؛ جزئیات کیفیت داده و خطاهای منبع را باز کن.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Card(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-            ) {
-                Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("تصمیم نهایی موتور و گیت ریسک", style = MaterialTheme.typography.labelLarge)
-                    Text(decision.optString("label", "تصمیم نهایی نامشخص"), style = MaterialTheme.typography.titleMedium)
-                    if (decision.optString("reasoning").isNotBlank()) {
-                        Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text(
-                        "وضعیت کنترل: " + decision.optString("risk_gate", gate.optString("status", "نامشخص")),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
 
             TextButton(
@@ -1460,8 +1459,9 @@ private fun AssetResearchCard(asset: JSONObject) {
                     "جمع‌بندی عوامل: " + asset.optString("factor_recommendation", "نامشخص"),
                     style = MaterialTheme.typography.bodyMedium
                 )
-                DecisionReportCard(decision, gate)
-
+                if (currencyContext.length() > 0) {
+                    JsonPanel("نرخ ارز مرجع · فقط برای ارزش‌گذاری، نه رأی جهت‌دار", currencyContext.toString())
+                }
                 if (risk.length() > 0) {
                     val riskStatus = risk.optString("risk_status", "unknown")
                     InfoCard(
@@ -1558,19 +1558,21 @@ private fun AssetResearchCard(asset: JSONObject) {
 
 @Composable
 private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
-    val gateBlocked = gate.optString("status") == "NO_TRADE"
     val riskGate = decision.optString("risk_gate", "نامشخص")
+    val riskBlocked = riskGate.startsWith("blocked", ignoreCase = true) ||
+        riskGate.equals("NO_TRADE", ignoreCase = true)
+    val gateBlocked = gate.optString("status") == "NO_TRADE" || riskBlocked
     val label = if (gateBlocked) "فعلاً تصمیمی صادر نشد" else decision.optString("label", "نامشخص")
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (gateBlocked || riskGate.startsWith("blocked"))
+            containerColor = if (gateBlocked)
                 MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
         )
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("تصمیم موتور و کنترل ریسک", style = MaterialTheme.typography.titleSmall)
+            Text("تصمیم نهایی پس از کنترل ریسک · فقط شبیه‌سازی", style = MaterialTheme.typography.titleSmall)
             Text(label, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("اطمینان شواهد", percentText(decision.opt("confidence_pct")), Modifier.weight(1f))
@@ -1606,7 +1608,6 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
         }
     }
 }
-
 @Composable
 private fun HorizonModelsPanel(model: JSONObject) {
     val horizons = model.optJSONObject("horizon_models") ?: JSONObject()

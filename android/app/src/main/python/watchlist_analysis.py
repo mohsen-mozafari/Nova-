@@ -298,12 +298,29 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         report_meta = getattr(report, "metadata", {}) or {}
         source_map = report_meta.get("data_sources") or {}
         crypto_source = report_meta.get("data_source") or {}
+        symbol_upper = str(getattr(report, "symbol", "")).upper()
         if is_news:
             default_provider = "ماژول تحلیل خبر · فیدهای RSS"
-        elif "BTC" in str(getattr(report, "symbol", "")).upper() or "ETH" in str(getattr(report, "symbol", "")).upper():
-            default_provider = str(crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
+        elif "BTC" in symbol_upper or "ETH" in symbol_upper:
+            normalized = name.casefold()
+            if "عمق بازار" in normalized or "جریان معاملات" in normalized:
+                default_provider = "Nobitex · order book / recent trades"
+            elif "واگرایی" in normalized or "تتر" in normalized:
+                default_provider = str(source_map.get("usdt_irt_intraday") or source_map.get("usdt_irt_daily_reference") or "منبع نرخ تتر/تومان ثبت‌شده")
+            else:
+                default_provider = str(source_map.get("crypto_history") or crypto_source.get("primary_provider") or "منبع کندل ثبت‌شده برای دارایی")
         else:
-            default_provider = str(source_map.get("fund") or "منبع تاریخچهٔ دارایی")
+            normalized = name.casefold()
+            if "فلز جهانی" in normalized or "قدرت نسبی صندوق" in normalized:
+                default_provider = str(source_map.get("global_metal") or "منبع فلز جهانی ثبت‌نشده")
+            elif "قدرت دلار" in normalized or "dxy" in normalized:
+                default_provider = str(source_map.get("usd_index") or "منبع شاخص دلار ثبت‌نشده")
+            elif "دلار آزاد" in normalized:
+                default_provider = str(source_map.get("usd_free_market_irt") or "منبع دلار آزاد ثبت‌نشده")
+            elif "تتر" in normalized or "usdt" in normalized:
+                default_provider = str(source_map.get("usdt_irt") or "منبع تتر/تومان ثبت‌نشده")
+            else:
+                default_provider = str(source_map.get("fund") or "منبع تاریخچهٔ دارایی")
         evidence_components.append({
             "name": name, "kind": "news" if is_news else "chart",
             "score": round(score, 4), "raw_weight": round(raw_weight, 4),
@@ -611,6 +628,17 @@ def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbo
     return {"ok":bool(required_ok),"reasons":[] if required_ok else ["four_asset_reports_incomplete"],"optional_missing":optional_missing,"decision_policy":"research_signal_separate_from_trade_risk_gate"}
 
 
+def _analyze_fund_with_macro_context(
+    symbol, fund_df, global_metal_df, usd_index_df, usdt_irt_df,
+    use_news, *, as_of, horizon_days, usd_free_market_df,
+):
+    """Use identical independent macro context for gold and silver fund research."""
+    return analyze_gold_silver_fund(
+        symbol, fund_df, global_metal_df, usd_index_df, usdt_irt_df, use_news,
+        as_of=as_of, horizon_days=horizon_days, usd_free_market_df=usd_free_market_df,
+    )
+
+
 def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fund_symbol="سیلور",record_to_journal=True,horizon_days=None,notify_telegram=False,use_orderbook=False,strict_required_assets=True):
     from runtime_config import DECISION_MODE
     if horizon_days is None:
@@ -652,7 +680,11 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · طلای جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
-            r = analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr)
+            r = _analyze_fund_with_macro_context(
+                "عیار (طلا)", fund, metal, usd, fx, use_news,
+                as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),
+                horizon_days=horizon_days, usd_free_market_df=usd_irr,
+            )
             _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False)
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
@@ -682,7 +714,11 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · نقرهٔ جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
-            report = analyze_gold_silver_fund(f"{silver_fund_symbol} (نقره)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days)
+            report = _analyze_fund_with_macro_context(
+                f"{silver_fund_symbol} (نقره)", fund, metal, usd, fx, use_news,
+                as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),
+                horizon_days=horizon_days, usd_free_market_df=usd_irr,
+            )
             _attach_probability(report,fund,horizon_days,cost_bps=round_trip_cost_bps("سیلور"),research_fit=False)
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal

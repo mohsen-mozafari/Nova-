@@ -180,30 +180,64 @@ jobs:
           PY
 
       - name: Smoke-test Android bridge with synthetic data only
+        working-directory: android/app/src/main/python
         env:
-          PYTHONPATH: android/app/src/main/python
+          PYTHONPATH: .
         run: |
           python - <<'PY'
+          import importlib
           import json
           import tempfile
-          import android_bridge
+          from pathlib import Path
+          import sys
 
+          android_python = Path.cwd().resolve()
+          sys.path.insert(0, str(android_python))
+          modules = {}
+          for module_name in (
+              "data_fetcher", "multi_factor", "watchlist_analysis",
+              "nova_services", "android_bridge",
+          ):
+              module = importlib.import_module(module_name)
+              resolved = Path(module.__file__).resolve()
+              if resolved.parent != android_python:
+                  raise AssertionError(f"{module_name} resolved outside Android bundle: {resolved}")
+              modules[module_name] = module
+              print(f"Android module verified: {module_name} -> {resolved.name}")
+
+          android_bridge = modules["android_bridge"]
           with tempfile.TemporaryDirectory(prefix="nova-mobile-ci-") as state:
               initialized = json.loads(android_bridge.initialize(state, "", ""))
-              assert initialized["ok"] and initialized["paper_only"] is True
-              assert initialized["read_only"] is True
-              assert initialized["market_data_mode"] == "LIVE_PROVIDER_DATA"
-              assert initialized["synthetic_default"] is False
-              assert initialized["order_execution_enabled"] is False
+              assert initialized.get("ok") is True, json.dumps(initialized, ensure_ascii=False)
+              assert initialized.get("paper_only") is True, json.dumps(initialized, ensure_ascii=False)
+              assert initialized.get("read_only") is True, json.dumps(initialized, ensure_ascii=False)
+              assert initialized.get("market_data_mode") == "LIVE_PROVIDER_DATA"
+              assert initialized.get("synthetic_default") is False
+              assert initialized.get("order_execution_enabled") is False
+
               status = json.loads(android_bridge.status_json())
-              assert status["paper_only"] is True
+              assert status.get("paper_only") is True, json.dumps(status, ensure_ascii=False)
+
               analysis = json.loads(android_bridge.analysis_json(True, False, False, False, False))
-              assert analysis["ok"] and analysis["result"]["asset_count"] == 4
-              backtest = json.loads(
-                  android_bridge.backtest_json("BTC/USDT", "trend_follow_rsi", 10000.0, 1.0, True)
-              )
-              assert backtest["ok"] and backtest["result"]["data_mode"] == "SYNTHETIC_DEMO"
-          print("Android bridge smoke test passed (synthetic data; no live trades).")
+              if not analysis.get("ok"):
+                  raise AssertionError("Android synthetic analysis failed: " + json.dumps(analysis, ensure_ascii=False, default=str))
+              result = analysis.get("result") or {}
+              if result.get("asset_count") != 4 or result.get("complete_watchlist") is not True:
+                  diagnostics = result.get("diagnostics") or {}
+                  raise AssertionError(
+                      "Android synthetic watchlist must return four complete assets; " +
+                      json.dumps({"asset_count": result.get("asset_count"),
+                                  "missing_assets": result.get("missing_assets"),
+                                  "diagnostics": diagnostics}, ensure_ascii=False, default=str)
+                  )
+
+              backtest = json.loads(android_bridge.backtest_json(
+                  "BTC/USDT", "trend_follow_rsi", 10000.0, 1.0, True
+              ))
+              assert backtest.get("ok") is True, json.dumps(backtest, ensure_ascii=False, default=str)
+              backtest_result = backtest.get("result") or {}
+              assert backtest_result.get("data_mode") == "SYNTHETIC_DEMO", json.dumps(backtest_result, ensure_ascii=False)
+          print("Android bridge smoke test passed (APK-bundled modules, synthetic data only).")
           PY
 
       - name: Set up Java 17

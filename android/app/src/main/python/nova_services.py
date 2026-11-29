@@ -312,6 +312,8 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "price_quote": _safe_json(metadata.get("price_quote", {})),
         "price_updated_at": _safe_json((metadata.get("price_quote") or {}).get("updated_at")),
         "price_provider": str((metadata.get("price_quote") or {}).get("provider", "historical candle")),
+        "price_age_seconds": _safe_json((metadata.get("price_quote") or {}).get("age_seconds")),
+        "price_timestamp_status": str((metadata.get("price_quote") or {}).get("timestamp_status", "")),
         "price_unit": str((metadata.get("price_quote") or {}).get("unit", "نامشخص")),
         "price_is_live": bool((metadata.get("price_quote") or {}).get("is_live_quote", False)),
         # Preserve the provider lineage created by watchlist_analysis. Without
@@ -323,6 +325,13 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "score": _safe_json(getattr(report, "final_score", None)),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),
+        "horizon_days": int(metadata.get("analysis_horizon_days") or probability_model.get("horizon_spec", {}).get("horizon_days", 0) or 0),
+        "observation_as_of": str(
+            ((metadata.get("price_quote") or {}).get("last_trade_at"))
+            or metadata.get("as_of")
+            or ((metadata.get("price_quote") or {}).get("updated_at"))
+            or ""
+        ),
         "probability_up": _safe_json(probability_up),
         "probability_status": probability_status,
         "decision_code": decision_code,

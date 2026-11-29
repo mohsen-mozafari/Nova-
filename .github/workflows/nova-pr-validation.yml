@@ -52,6 +52,11 @@ jobs:
           PYTHONPATH: android/app/src/main/python
         run: pytest -q
 
+      - name: Run read-only four-asset and learning-journal smoke
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: python scripts/live_android_market_smoke.py
+
   android-debug-build:
     name: Kotlin, Compose and Chaquopy debug build
     runs-on: ubuntu-latest

@@ -312,6 +312,8 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "price_quote": _safe_json(metadata.get("price_quote", {})),
         "price_updated_at": _safe_json((metadata.get("price_quote") or {}).get("updated_at")),
         "price_provider": str((metadata.get("price_quote") or {}).get("provider", "historical candle")),
+        "price_age_seconds": _safe_json((metadata.get("price_quote") or {}).get("age_seconds")),
+        "price_timestamp_status": str((metadata.get("price_quote") or {}).get("timestamp_status", "")),
         "price_unit": str((metadata.get("price_quote") or {}).get("unit", "نامشخص")),
         "price_is_live": bool((metadata.get("price_quote") or {}).get("is_live_quote", False)),
         # Preserve the provider lineage created by watchlist_analysis. Without
@@ -323,6 +325,13 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "score": _safe_json(getattr(report, "final_score", None)),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),
+        "horizon_days": int(metadata.get("analysis_horizon_days") or probability_model.get("horizon_spec", {}).get("horizon_days", 0) or 0),
+        "observation_as_of": str(
+            metadata.get("as_of")
+            or ((metadata.get("price_quote") or {}).get("last_trade_at"))
+            or ((metadata.get("price_quote") or {}).get("updated_at"))
+            or ""
+        ),
         "probability_up": _safe_json(probability_up),
         "probability_status": probability_status,
         "decision_code": decision_code,
@@ -578,8 +587,10 @@ def run_backtest_job(
 
 
 def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -> dict[str, Any]:
-    """Explicitly run journal outcome resolution (optional) and the existing learner."""
+    """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
+
+    archive_backfill = trade_journal.backfill_from_analysis_history()
     updated = None
     if update_outcomes:
         from watchlist_analysis import _current_price_for_journal, _history_for_journal
@@ -587,6 +598,9 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
             lambda symbol: _current_price_for_journal(symbol, False),
             history_fetcher_fn=lambda symbol: _history_for_journal(symbol, False),
         )
+    entries = trade_journal._load_journal()
+    resolved = [row for row in entries if row.get("outcome_return_pct") is not None]
+    unresolved = [row for row in entries if row.get("outcome_return_pct") is None]
     learning = trade_journal.learn_from_journal(min_samples=int(min_samples))
     try:
         source_trust = trade_journal.learn_source_trust()
@@ -595,6 +609,17 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "outcomes_updated": updated,
+        "archive_backfill": _safe_json(archive_backfill),
+        "journal_stats": {
+            "total_observations": len(entries),
+            "resolved_observations": len(resolved),
+            "unresolved_observations": len(unresolved),
+            "minimum_resolved_per_context": int(min_samples),
+            "eligible_for_outcome_learning": sum(
+                1 for row in resolved
+                if isinstance(row.get("factors"), dict) and len(row.get("factors") or {}) >= 3
+            ),
+        },
         "learning": _safe_json(learning),
         "source_trust": _safe_json(source_trust),
     }

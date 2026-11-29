@@ -32,7 +32,19 @@ def test_champion_challenger(tmp_path,monkeypatch):
     import trade_journal as tj; monkeypatch.chdir(tmp_path); tj.JOURNAL_PATH=str(tmp_path/"j.json"); tj.WEIGHTS_PATH=str(tmp_path/"w.json"); tj.MODEL_HEALTH_PATH=str(tmp_path/"h.json")
     rng=np.random.default_rng(7); e=[]
     for i in range(80):
-        x=float(rng.normal()); e.append({"id":str(i),"final_score":x,"factors":{"f1":{"score":x,"weight":1}},"outcome_return_pct":2*x+rng.normal(scale=.15),"date":"2024-01-01","resolve_after":"2024-01-01"})
+        x=float(rng.normal())
+        unrelated_noise=float(rng.normal(scale=4.0))
+        e.append({
+            "id":str(i),
+            "final_score":x,
+            "factors":{
+                "f1":{"score":x,"weight":1},
+                "f2":{"score":unrelated_noise,"weight":1},
+            },
+            "outcome_return_pct":2*x+rng.normal(scale=.15),
+            "date":"2024-01-01",
+            "resolve_after":"2024-01-01",
+        })
     tj._save_journal(e); assert tj.learn_from_journal(min_samples=30)["status"]=="updated"
     (tmp_path/"h.json").write_text(json.dumps({"champion_holdout_accuracy":.99})); assert tj.learn_from_journal(min_samples=30)["status"]=="rejected_challenger"
 

@@ -122,6 +122,14 @@ private object NovaLocalStorage {
 private fun NovaApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val installedVersionName = remember(context) {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+            .getOrNull() ?: "نامشخص"
+    }
+    val isDebugInstall = remember(context) {
+        (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+            || context.packageName.endsWith(".debug")
+    }
     val lifecycleOwner = context as? ComponentActivity
     var isForeground by remember {
         mutableStateOf(lifecycleOwner?.lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) == true)
@@ -554,7 +562,7 @@ private fun NovaApp() {
                             onOpenUrl = ::openExternal
                         )
                         NovaPage.UPDATES -> UpdatesPage(
-                            updateJson, busy,
+                            updateJson, busy, isDebugInstall, installedVersionName,
                             onCheck = { task({ PythonBridge.call("app_update_json") }) { updateJson = it } },
                             onOpenUrl = ::openExternal
                         )
@@ -2867,16 +2875,73 @@ private fun JournalPage(
     minSamples: String, setMinSamples: (String) -> Unit,
     busy: Boolean, onLoad: () -> Unit, onSave: () -> Unit, onLearn: () -> Unit
 ) {
+    val journalRoot = remember(journal) { try { JSONObject(journal) } catch (_: Exception) { JSONObject() } }
+    val entries = journalRoot.optJSONArray("entries") ?: JSONArray()
+    val journalSummary = journalRoot.optJSONObject("summary") ?: JSONObject()
+    val learningRoot = remember(learning) { try { JSONObject(learning) } catch (_: Exception) { JSONObject() } }
+    val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
+    val stats = learningResult.optJSONObject("journal_stats") ?: JSONObject()
+    val backfill = learningResult.optJSONObject("archive_backfill") ?: JSONObject()
+    val learner = learningResult.optJSONObject("learning") ?: JSONObject()
+    val total = stats.optInt("total_observations", entries.length())
+    val resolved = stats.optInt("resolved_observations", journalSummary.optInt("resolved", 0))
+    val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
+    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 120)
+    val learnerStatus = learner.optString("status", "")
     Text("دفتر تصمیم‌ها و چرخهٔ یادگیری", style = MaterialTheme.typography.titleLarge)
-    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بارگذاری دفتر تصمیم‌ها") }
-    if (journal.isNotBlank()) JsonPanel("دفتر تصمیم‌ها", journal)
+    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text("بارگذاری و تازه‌سازی دفتر تصمیم‌ها")
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("مشاهده‌های ثبت‌شده", total.toString(), Modifier.weight(1f))
+        MetricCard("نتیجهٔ واقعی ثبت‌شده", resolved.toString(), Modifier.weight(1f))
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        MetricCard("در انتظار سررسید", unresolvedCount.toString(), Modifier.weight(1f))
+        MetricCard("بازیابی امن از آرشیو", backfill.optInt("imported", 0).toString(), Modifier.weight(1f))
+    }
+    if (journalRoot.optString("error").isNotBlank()) {
+        InfoCard("خطای دفتر: ${journalRoot.optString("error")}")
+    }
+    if (learning.isNotBlank()) {
+        when (learnerStatus) {
+            "insufficient_data" -> InfoCard(
+                "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده است. برای شروع ارزیابی هر context، حداقل $needed نتیجهٔ مستقل لازم است؛ context یعنی نماد، افق زمانی و رژیم بازار. مشاهده‌های ثبت‌شده تا سررسید واقعی در حافظه می‌مانند و هیچ نتیجهٔ ساختگی برای پرکردن حد نصاب تولید نمی‌شود."
+            )
+            "insufficient_validation" -> InfoCard(
+                "داده‌ها به مرحلهٔ آزمون رسیده‌اند، اما اعتبارسنجی زمانی مستقل برای ارتقای مدل کافی نیست. وزن‌های فعلی دست‌نخورده باقی مانده‌اند."
+            )
+            "updated" -> InfoCard("یک یا چند context پس از عبور از آزمون خارج‌ازنمونه ارتقا یافتند.")
+            "rejected_challenger" -> InfoCard("نسل جدید از baseline بهتر نبود؛ Champion قبلی حفظ شد.")
+        }
+        if (backfill.optInt("imported", 0) > 0) {
+            Text("از آرشیو خام قبلی ${backfill.optInt("imported")} مشاهدهٔ معتبر بازیابی شد.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
+        val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
+        val legacyWithoutRaw = skipped.optInt("missing_raw_features", 0)
+        val weakOrStale = skipped.optInt("weak_or_stale_observation", 0)
+        val incompleteRuns = skipped.optInt("non_live_or_incomplete_run", 0)
+        if (archiveScanned > 0) {
+            Text(
+                "آرشیوهای بررسی‌شده: $archiveScanned · بدون عوامل خام: $legacyWithoutRaw · کیفیت/زمان نامعتبر: $weakOrStale · ناقص/آزمایشی: $incompleteRuns",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (archiveScanned > 0 && backfill.optInt("imported", 0) == 0 && legacyWithoutRaw > 0) {
+            InfoCard(
+                "$legacyWithoutRaw آرشیو قدیمی پیدا شد، اما امتیاز خام و وزن خام عامل‌ها در آن نسخه‌ها ذخیره نشده بود. برای جلوگیری از یادگیری حلقه‌ای، این داده‌ها وارد آموزش نشدند؛ تحلیل‌های جدید با ساختار خام ثبت می‌شوند."
+            )
+        }
+    }
     Divider()
     Text("ثبت دستی نتیجهٔ یک تحلیل", style = MaterialTheme.typography.titleMedium)
     val unresolved = remember(journal) {
         try {
-            val rows = JSONObject(journal).optJSONArray("entries") ?: JSONArray()
-            (0 until rows.length()).mapNotNull { idx ->
-                val row = rows.optJSONObject(idx) ?: return@mapNotNull null
+            (0 until entries.length()).mapNotNull { idx ->
+                val row = entries.optJSONObject(idx) ?: return@mapNotNull null
                 if (row.isNull("outcome_return_pct")) row else null
             }
         } catch (_: Exception) { emptyList() }
@@ -2900,14 +2965,22 @@ private fun JournalPage(
     }
     OutlinedTextField(value, setValue, label = { Text(if (outcomeType == "price") "قیمت نتیجه" else "بازده بازار (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
     OutlinedTextField(feedback, setFeedback, label = { Text("بازخورد اختیاری") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) { Text("ثبت نتیجه") }
+    Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) {
+        Text("ثبت نتیجه")
+    }
     Divider()
     Text("ارزیابی پیش‌بینی‌های گذشته و یادگیری", style = MaterialTheme.typography.titleMedium)
     ToggleRow("ابتدا پیش‌بینی‌های سررسیدشده را با تاریخچهٔ واقعی بازار ارزیابی کن", updateOutcomes, setUpdateOutcomes)
-    OutlinedTextField(minSamples, setMinSamples, label = { Text("حداقل نمونه برای یادگیری (پیش‌فرض ۱۲۰)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) { Text("ارزیابی نتایج و اجرای یادگیری") }
-    if (learning.isNotBlank()) JsonPanel("گزارش یادگیری", learning)
-    InfoCard("نمونهٔ کم، مدل قابل‌اعتماد نمی‌سازد. آموزش و ارتقای Champion همچنان تابع gateهای پژوهشی هسته است.")
+    OutlinedTextField(
+        minSamples, setMinSamples,
+        label = { Text("حداقل نتیجهٔ resolveشده برای هر نماد/افق/رژیم (پیش‌فرض ۱۲۰)") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth()
+    )
+    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) {
+        Text("ارزیابی نتایج و اجرای یادگیری")
+    }
+    InfoCard("تحلیل معتبر از همان ابتدا در دفتر مشاهده‌ها ذخیره می‌شود؛ پس از گذشت افق زمانی و دریافت قیمت واقعی، نتیجه resolve می‌شود. فقط نمونه‌های resolveشده و دارای عوامل خام وارد آموزش می‌شوند. ارتقای Champion همچنان باید در آزمون walk-forward از baseline بهتر باشد.")
 }
 
 @Composable
@@ -3140,8 +3213,9 @@ private fun HealthPage(
     Button(onClick = onSave, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("ذخیرهٔ امن تنظیمات") }
     Divider()
     Text("وضعیت پیکربندی", style = MaterialTheme.typography.titleMedium)
-    if (providerStatus.isNotBlank()) JsonPanel("سرویس‌های آماده و منابع خبری", providerStatus)
-    ToggleRow("بررسی Gemini در تست اتصال", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
+    if (providerStatus.isNotBlank()) JsonPanel("سرویس‌های پیکربندی‌شده و منابع خبری", providerStatus)
+    InfoCard("وجود API Key فقط یعنی کلید ذخیره شده؛ اتصال واقعی هنوز ثابت نشده است. برای تشخیص خطای دسترسی Gemini، گزینهٔ «بررسی Gemini در تست اتصال» را فعال کن و سپس «بررسی اتصال‌ها» را بزن. این کار یک درخواست واقعی به API می‌فرستد و ممکن است از سهمیهٔ حساب استفاده کند.")
+    ToggleRow("بررسی واقعی Gemini در تست اتصال", includeGemini, setIncludeGemini, enabled = gemini.isNotBlank())
     OutlinedTextField(value = timeout, onValueChange = setTimeout,
         label = { Text("Timeout تست اتصال (۳ تا ۱۵ ثانیه)") },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
@@ -3221,11 +3295,19 @@ private fun MarketSourcesPanel(raw: String) {
     }
 }
 
+private fun JSONObject.safeText(key: String, fallback: String = ""): String {
+    val value = opt(key)
+    if (value == null || value == JSONObject.NULL) return fallback
+    val text = value.toString().trim()
+    return if (text.isEmpty() || text.equals("null", ignoreCase = true)) fallback else text
+}
+
 @Composable
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
+    var showDiagnostics by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
     InfoCard("فقط خبرهای مرتبط با بازار، دارایی‌ها و اقتصاد نمایش داده می‌شوند؛ خبرهای ورزشی و عمومی از فید حذف می‌شوند. منابع RSS بدون کلید API کار می‌کنند.")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3235,67 +3317,39 @@ private fun NewsPage(
         FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
     }
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }
-    if (raw.isBlank()) InfoCard("هنوز خبری بارگیری نشده است.") else {
-        val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
+    if (raw.isBlank()) {
+        InfoCard("هنوز خبری بارگیری نشده است.")
+    } else {
+        val payload = remember(raw) {
+            try { JSONObject(raw).optJSONObject("result") ?: JSONObject() }
+            catch (_: Exception) { JSONObject() }
+        }
         val articles = payload.optJSONArray("articles") ?: JSONArray()
-        Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
         val configuredIran = payload.optJSONArray("configured_iran_sources")?.length() ?: 3
         val configuredGlobal = payload.optJSONArray("configured_global_sources")?.length() ?: 3
+        val message = payload.safeText("message")
+
+        Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
         Text(
             "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/$configuredIran  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/$configuredGlobal",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary
         )
-        val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
-        val sourceLabels = mutableListOf<String>()
-        val countKeys = sourceCounts.keys()
-        while (countKeys.hasNext()) sourceLabels.add(countKeys.next())
-        Text(
-            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" } +
-                "  ·  Firecrawl: ${payload.optInt("firecrawl_count", 0)}",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
-        if (missingPublishers.length() > 0) {
-            InfoCard("ناشرانی که در این نوبت خبری برنگرداندند: " +
-                (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
-        }
-        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
-        if (sourceStatus.length() > 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (index in 0 until sourceStatus.length()) {
-                    val status = sourceStatus.optJSONObject(index) ?: continue
-                    val statusCode = status.optString("status")
-                    val ok = statusCode == "connected"
-                    val statusLabel = when (statusCode) {
-                        "connected" -> "دریافت شد"
-                        "empty" -> "خبر مرتبطی پیدا نشد"
-                        "not_configured" -> "کلید اختیاری تنظیم نشده"
-                        "deferred" -> "در نوبت بعدی جست‌وجو"
-                        else -> "خطا"
-                    }
-                    Text(
-                        status.optString("publisher") + " · " + statusLabel +
-                            " · " + status.optInt("count") + " خبر",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                    if (status.optString("query").isNotBlank()) {
-                        Text("جست‌وجو: " + status.optString("query"), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (status.optString("error").isNotBlank()) {
-                        Text(status.optString("error"), style = MaterialTheme.typography.labelSmall,
-                            color = if (statusCode == "not_configured") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        if (payload.optString("message").isNotBlank()) {
-            Text(payload.optString("message"), style = MaterialTheme.typography.bodySmall,
+        if (message.isNotBlank()) {
+            Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+
+        // Headlines are deliberately shown before provider diagnostics. A long
+        // Firecrawl timeout must never push successfully received RSS articles
+        // below a wall of technical status text.
         for (i in 0 until articles.length()) {
             val item = articles.optJSONObject(i) ?: continue
+            val imageUrl = item.safeText("image_url")
+            val title = item.safeText("title", "عنوان خبر در دسترس نیست")
+            val source = item.safeText("source", "منبع خبری")
+            val publishedAt = item.safeText("published_at", "زمان انتشار نامشخص")
+            val description = item.safeText("description")
+            val url = item.safeText("url")
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -3307,24 +3361,99 @@ private fun NewsPage(
                 )))
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val imageUrl = item.optString("image_url")
                     if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
                         AsyncImage(
                             model = imageUrl,
-                            contentDescription = item.optString("title", "تصویر خبر"),
+                            contentDescription = title,
                             modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
-                    Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
-                    Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")}",
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text("$source · $publishedAt",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    if (item.optString("description").isNotBlank()) Text(item.optString("description"), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { onOpenUrl(item.optString("url")) }, enabled = item.optString("url").startsWith("http")) { Text("بازکردن منبع اصلی") }
+                    if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { onOpenUrl(url) }, enabled = url.startsWith("http")) {
+                        Text("بازکردن منبع اصلی")
+                    }
                 }
             }
         }
-        if (articles.length() == 0) FriendlyJsonPanel("پیام خبرخوان", raw)
+
+        if (articles.length() == 0) {
+            InfoCard(message.ifBlank { "در این نوبت خبر مرتبط و قابل‌نمایشی دریافت نشد. جزئیات منابع را بررسی کن." })
+        }
+
+        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
+        if (sourceStatus.length() > 0) {
+            TextButton(
+                onClick = { showDiagnostics = !showDiagnostics },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (showDiagnostics) "بستن جزئیات اتصال منابع" else "نمایش جزئیات اتصال ${sourceStatus.length()} منبع")
+            }
+            if (showDiagnostics) {
+                val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
+                val sourceLabels = mutableListOf<String>()
+                val countKeys = sourceCounts.keys()
+                while (countKeys.hasNext()) sourceLabels.add(countKeys.next())
+                if (sourceLabels.isNotEmpty()) {
+                    Text(
+                        sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" } +
+                            "  ·  Firecrawl: ${payload.optInt("firecrawl_count", 0)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
+                if (missingPublishers.length() > 0) {
+                    InfoCard("ناشرانی که در این نوبت خبر مرتبطی برنگرداندند: " +
+                        (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
+                }
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (index in 0 until sourceStatus.length()) {
+                            val status = sourceStatus.optJSONObject(index) ?: continue
+                            val statusCode = status.safeText("status", "failed")
+                            val statusLabel = when (statusCode) {
+                                "connected" -> "دریافت شد"
+                                "empty" -> "اتصال برقرار بود؛ خبر مرتبطی پیدا نشد"
+                                "partial" -> "دریافت ناقص"
+                                "not_configured" -> "کلید اختیاری تنظیم نشده"
+                                "deferred" -> "در نوبت بعدی جست‌وجو"
+                                else -> "خطا در دریافت"
+                            }
+                            val statusColor = when (statusCode) {
+                                "connected" -> MaterialTheme.colorScheme.primary
+                                "failed" -> MaterialTheme.colorScheme.error
+                                "partial" -> MaterialTheme.colorScheme.tertiary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(
+                                status.safeText("publisher", "منبع خبری") + " · $statusLabel" +
+                                    " · " + status.optInt("count") + " خبر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor
+                            )
+                            val query = status.safeText("query")
+                            if (query.isNotBlank()) {
+                                Text("جست‌وجو: $query", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            val statusError = status.safeText("error")
+                            if (statusError.isNotBlank()) {
+                                Text(statusError, style = MaterialTheme.typography.labelSmall,
+                                    color = if (statusCode == "failed") MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -3358,21 +3487,58 @@ private fun WebPage(
 }
 
 @Composable
-private fun UpdatesPage(raw: String, busy: Boolean, onCheck: () -> Unit, onOpenUrl: (String) -> Unit) {
+private fun UpdatesPage(
+    raw: String, busy: Boolean, isDebugInstall: Boolean, installedVersion: String,
+    onCheck: () -> Unit, onOpenUrl: (String) -> Unit
+) {
     Text("به‌روزرسانی برنامه", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("این نصب فعلی Debug است. نسخه‌های Debug روی runnerهای ابری ممکن است با کلید موقت متفاوت امضا شوند و نصب مستقیم روی نسخهٔ قبلی تضمین نیست. نسخهٔ پایدار Release با شناسهٔ جداگانه و کلید ثابت GitHub ساخته می‌شود.")
-    Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("بررسی نسخهٔ جدید") }
-    if (raw.isBlank()) InfoCard("هنوز نسخه‌ای بررسی نشده است.") else {
-        val result = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
-        Text(result.optString("name", result.optString("tag", "وضعیت نسخه")), style = MaterialTheme.typography.titleMedium)
-        Text(result.optString("message", "وضعیت به‌روزرسانی"), style = MaterialTheme.typography.bodyMedium)
-        if (result.optString("published_at").isNotBlank()) Text("تاریخ انتشار: ${result.optString("published_at")}", style = MaterialTheme.typography.labelSmall)
-        val apk = result.optString("apk_url")
-        if (apk.startsWith("https://")) Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) { Text("دریافت APK جدید") }
-        val release = result.optString("release_url")
-        if (release.startsWith("https://")) TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
+    InfoCard(
+        "نسخهٔ نصب‌شده: $installedVersion · نوع ساخت: " +
+            if (isDebugInstall) "آزمایشی (Debug)" else "پایدار (Release امضاشده)"
+    )
+    Button(onClick = onCheck, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        Text(if (busy) "در حال بررسی…" else "بررسی نسخهٔ جدید")
     }
-    InfoCard("Debug و Release شناسهٔ نصب و فضای دادهٔ جدا دارند؛ می‌توانند کنار هم نصب شوند اما تنظیمات و کلیدهای رمز‌شده منتقل نمی‌شوند. برای به‌روزرسانی مطمئن Release، چهار GitHub Secret امضای NOVA باید تنظیم شده باشند و همان keystore برای همهٔ نسخه‌ها حفظ شود.")
+    if (raw.isBlank()) {
+        InfoCard("برای دریافت وضعیت نسخه، دکمهٔ بررسی را بزن.")
+    } else {
+        val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+        val result = remember(raw) { root.optJSONObject("result") ?: JSONObject() }
+        val current = result.optString("current_version", installedVersion)
+        val latest = result.optString("latest_version", result.optString("tag", ""))
+        val updateAvailable = result.optBoolean("update_available", false)
+        val available = result.optBoolean("available", false)
+        Text(
+            if (latest.isNotBlank()) "آخرین نسخهٔ پایدار: $latest" else "وضعیت انتشار",
+            style = MaterialTheme.typography.titleMedium
+        )
+        Text(result.optString("message", root.optString("error", "وضعیت به‌روزرسانی مشخص نیست.")),
+            style = MaterialTheme.typography.bodyMedium)
+        if (current.isNotBlank()) Text("نسخهٔ روی دستگاه: $current", style = MaterialTheme.typography.labelSmall)
+        if (result.optString("published_at").isNotBlank()) {
+            Text("تاریخ انتشار: ${result.optString("published_at")}", style = MaterialTheme.typography.labelSmall)
+        }
+        val apk = result.optString("apk_url")
+        if (available && updateAvailable && apk.startsWith("https://")) {
+            Button(onClick = { onOpenUrl(apk) }, modifier = Modifier.fillMaxWidth()) {
+                Text("دریافت و نصب نسخهٔ جدید")
+            }
+        } else if (available && !updateAvailable) {
+            InfoCard("برنامه به آخرین نسخهٔ پایدار منتشرشده رسیده است.")
+        } else if (latest.isBlank()) {
+            InfoCard("فقط Releaseهای پایدار و دارای APK در این بخش نمایش داده می‌شوند؛ بیلدهای آزمایشی Actions به‌روزرسانی رسمی محسوب نمی‌شوند.")
+        }
+        val release = result.optString("release_url")
+        if (release.startsWith("https://")) {
+            TextButton(onClick = { onOpenUrl(release) }) { Text("مشاهده توضیحات نسخه") }
+        }
+    }
+    InfoCard(
+        if (isDebugInstall)
+            "این نصب آزمایشی فضای دادهٔ جداگانه دارد. برای حفظ تنظیمات، نسخهٔ پایدار Release را با امضای رسمی NOVA نصب کن."
+        else
+            "به‌روزرسانی Release با شناسهٔ برنامه و گواهی امضای ثابت NOVA انجام می‌شود؛ پیش از نصب نسخهٔ جدید، برنامهٔ فعلی را حذف نکن."
+    )
 }
 
 @Composable

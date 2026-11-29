@@ -14,7 +14,7 @@ import requests
 
 FIRECRAWL_SEARCH_URL = "https://api.firecrawl.dev/v2/search"
 FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
-GITHUB_RELEASES_URL = "https://api.github.com/repos/mohsen-mozafari/Nova-/releases/latest"
+GITHUB_RELEASES_URL = "https://api.github.com/repos/mohsen-mozafari/Nova-/releases?per_page=20"
 _CACHE = {}
 _CACHE_SECONDS = 180
 _WEB_SEARCH_CACHE = {}
@@ -60,6 +60,27 @@ def _response_error(response):
     return f"Firecrawl HTTP {response.status_code}: {error or 'درخواست ناموفق بود'}"
 
 
+def _firecrawl_search_post(payload: dict, headers: dict):
+    """Retry only connection-establishment timeouts, never read timeouts.
+
+    A connect timeout means the request did not reach the API endpoint, so one
+    bounded retry is reasonable. Retrying read timeouts could duplicate a
+    successful/billable search whose response was merely lost.
+    """
+    for attempt in range(2):
+        try:
+            return requests.post(
+                FIRECRAWL_SEARCH_URL,
+                headers=headers,
+                json=payload,
+                timeout=(5, 25),
+            )
+        except requests.exceptions.ConnectTimeout:
+            if attempt:
+                raise
+            time.sleep(0.75)
+
+
 def firecrawl_search(query: str, limit: int = 6) -> dict:
     query = str(query or "").strip()
     if len(query) < 2:
@@ -72,19 +93,19 @@ def firecrawl_search(query: str, limit: int = 6) -> dict:
         result = dict(cached[1])
         result["cached"] = True
         return result
-    response = requests.post(
-        FIRECRAWL_SEARCH_URL,
-        headers={"Authorization": f"Bearer {_firecrawl_key()}", "Content-Type": "application/json"},
-        json={
-            "query": query,
-            "limit": limit,
-            "sources": ["web", "news"],
-            "scrapeOptions": {"formats": ["markdown"]},
-            "timeout": 25000,
-            "highlights": True,
-        },
-        timeout=(5, 25),
-    )
+    headers = {
+        "Authorization": f"Bearer {_firecrawl_key()}",
+        "Content-Type": "application/json",
+    }
+    search_payload = {
+        "query": query,
+        "limit": limit,
+        "sources": ["web", "news"],
+        "scrapeOptions": {"formats": ["markdown"]},
+        "timeout": 25000,
+        "highlights": True,
+    }
+    response = _firecrawl_search_post(search_payload, headers)
     if response.status_code >= 400:
         raise RuntimeError(_response_error(response))
     payload = response.json()
@@ -596,24 +617,66 @@ def market_sources_snapshot() -> dict:
         "note": "قیمت BTC/ETH از نوبیتکس و در صورت اختلال از Binance؛ دلار آزاد و تتر از API تجمیعی NerkhAra و تأیید مستقل TGJU/Tabloo و Bitpin دریافت می‌شوند. نوبیتکس فقط fallback نهایی نرخ USDT/IRT است. همهٔ قیمت‌های IRT این کارت به تومان نمایش داده شده‌اند؛ منبع و زمان هر مظنه جداگانه ثبت می‌شود.",
     }
 
+def _release_version_key(value: str) -> tuple[int, ...]:
+    match = re.search(r"(\d+(?:\.\d+){1,3})", str(value or ""))
+    if not match:
+        return ()
+    parts = [int(part) for part in match.group(1).split(".")]
+    return tuple(parts + [0] * (4 - len(parts)))
+
+
 def latest_app_release() -> dict:
+    """Discover the newest stable APK release and compare it with this install."""
+    from VERSION import __version__ as current_version
+
     response = requests.get(
         GITHUB_RELEASES_URL,
         headers={"Accept": "application/vnd.github+json", "User-Agent": "NOVA-Android-Updater"},
         timeout=15,
     )
-    if response.status_code == 404:
-        return {"available": False, "message": "هنوز نسخهٔ Release پایدار در GitHub منتشر نشده است."}
     response.raise_for_status()
     payload = response.json()
-    assets = payload.get("assets") or []
-    apk = next((a for a in assets if str(a.get("name", "")).lower().endswith(".apk")), None)
+    if not isinstance(payload, list):
+        raise ValueError("ساختار پاسخ GitHub Releases معتبر نیست.")
+    stable = [
+        item for item in payload
+        if isinstance(item, dict) and not item.get("draft") and not item.get("prerelease")
+        and _release_version_key(item.get("tag_name") or item.get("name"))
+    ]
+    stable.sort(key=lambda item: _release_version_key(item.get("tag_name") or item.get("name")), reverse=True)
+    if not stable:
+        return {
+            "available": False, "update_available": False,
+            "current_version": current_version, "latest_version": None,
+            "message": "هنوز هیچ GitHub Release پایدار برای NOVA منتشر نشده است؛ فایل‌های آزمایشی Actions به‌عنوان Release معرفی نمی‌شوند.",
+        }
+    release = stable[0]
+    tag = str(release.get("tag_name") or "")
+    latest_version = tag.lstrip("vV")
+    apk = next((asset for asset in (release.get("assets") or [])
+                if isinstance(asset, dict) and str(asset.get("name", "")).lower().endswith(".apk")), None)
+    has_apk = bool(apk and str(apk.get("browser_download_url") or "").startswith("https://"))
+    current_key = _release_version_key(current_version)
+    latest_key = _release_version_key(latest_version)
+    is_newer = bool(current_key and latest_key and latest_key > current_key)
+    update_available = bool(has_apk and is_newer)
+    if not has_apk:
+        message = "نسخهٔ Release پیدا شد، اما فایل APK قابل نصب به آن پیوست نشده است."
+    elif update_available:
+        message = f"نسخهٔ {latest_version} جدیدتر از نسخهٔ نصب‌شدهٔ {current_version} است و آمادهٔ دریافت است."
+    elif latest_key == current_key:
+        message = "این نسخهٔ Release روی برنامه نصب است؛ به‌روزرسانی جدیدتری وجود ندارد."
+    else:
+        message = "نسخهٔ نصب‌شده از آخرین Release جدیدتر است؛ فایل قدیمی‌تر پیشنهاد نمی‌شود."
     return {
-        "available": bool(apk),
-        "tag": payload.get("tag_name"),
-        "name": payload.get("name") or payload.get("tag_name"),
-        "published_at": payload.get("published_at"),
-        "release_url": payload.get("html_url"),
-        "apk_url": apk.get("browser_download_url") if apk else None,
-        "message": "نسخهٔ جدید آمادهٔ دریافت است." if apk else "نسخهٔ Release پیدا شد ولی فایل APK آن منتشر نشده است.",
+        "available": has_apk,
+        "update_available": update_available,
+        "current_version": current_version,
+        "latest_version": latest_version,
+        "tag": tag,
+        "name": release.get("name") or tag,
+        "published_at": release.get("published_at"),
+        "release_url": release.get("html_url"),
+        "apk_url": apk.get("browser_download_url") if has_apk else None,
+        "message": message,
     }

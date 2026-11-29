@@ -1,7 +1,18 @@
-# NOVA Android 15.11.6 — quality-gated evidence coverage
+# NOVA Android 15.15.7 — learning memory and release reliability
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+## 15.15.7 — learning memory and release reliability
+
+- Release/Debug status is detected from the installed Android package instead of hard-coded release-page text.
+- The updater discovers stable GitHub Releases, compares semantic versions, and offers only a newer APK asset.
+- Valid per-asset research observations are journaled even when a separate report-wide trade gate blocks BUY/SELL; observation rows remain NO_ACTION.
+- The learning archive retains raw factor scores/weights, source quality, analysis timestamp and horizon. A guarded backfill imports only complete live four-asset archive rows with raw features; older archives that kept only transformed scores are excluded to avoid feedback leakage.
+- Duplicate observations from the same market timestamp and raw feature snapshot are deduplicated.
+- Learning UI separates total observations, resolved outcomes, unresolved rows and safely recovered archive rows. Champion promotion still requires independent walk-forward validation and baseline superiority.
+- Live four-asset smoke output exposes each asset's WAIT reason, factor score, aligned factor count and support percentage without weakening safety thresholds.
+- Android package metadata: versionCode 198 / versionName 15.15.7.
 
 ## 15.11.6 — quality-gated evidence coverage
 
@@ -9,7 +20,7 @@ NOVA embeds the Python research core inside the APK using Chaquopy. The UI is na
 - Low-quality news (e.g. quality 0.05) no longer contributes a false 25% coverage credit or supports BUY/SELL.
 - Excluded factors remain visible with an explicit exclusion reason and zero effective weight.
 - Added regression coverage for low-quality news exclusion.
-- Android package metadata is synchronized to versionCode 171 / versionName 15.11.6.
+- Historical Android package metadata: versionCode 171 / versionName 15.11.6.
 
 - Nobitex recent-trade size fields are normalized across amount, volume, quantity, qty and vol.
 - Missing trade size no longer interrupts exchange timestamp extraction; buy/sell volume falls back safely to zero when unavailable.

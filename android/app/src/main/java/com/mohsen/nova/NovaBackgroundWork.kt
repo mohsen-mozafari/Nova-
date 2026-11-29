@@ -107,6 +107,45 @@ internal class NovaBackgroundWorker(
                 throw IOException(init.optString("error", "NOVA initialization failed"))
             }
 
+            // Historical forecast evaluation runs independently of the new market
+            // analysis. It only resolves entries whose forecast horizon has elapsed.
+            val learningPrefs = context.getSharedPreferences("nova_background_learning", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastLearningAttempt = learningPrefs.getLong("last_attempt_at", 0L)
+            var learningStatus = "not_due"
+            if (now - lastLearningAttempt >= TimeUnit.DAYS.toMillis(1)) {
+                writeState(stateFile, JSONObject()
+                    .put("status", "running")
+                    .put("stage", "evaluating_matured_forecasts")
+                    .put("started_at", cycleStartedAt)
+                    .put("recovered_interrupted_cycle", wasInterrupted)
+                    .put("attempt", runAttemptCount + 1))
+                learningStatus = "attempted"
+                try {
+                    val learningRaw = PythonBridge.call("learning_json", true, 120)
+                    val learningRoot = JSONObject(learningRaw)
+                    if (learningRoot.optBoolean("ok", false)) {
+                        writeSnapshot(context, "learning.json", learningRaw)
+                        val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
+                        val modelResult = learningResult.optJSONObject("learning") ?: JSONObject()
+                        val performance = learningResult.optJSONObject("performance") ?: JSONObject()
+                        learningStatus = modelResult.optString("status", "completed") +
+                            " · resolved_outcomes=" + learningResult.optInt("outcomes_updated", 0) +
+                            " · evaluated=" + performance.optInt("resolved", 0) +
+                            " · direction_accuracy=" + performance.optString("direction_accuracy_pct", "—") + "%"
+                    } else {
+                        learningStatus = "failed"
+                    }
+                } catch (_: Exception) {
+                    learningStatus = "failed"
+                } finally {
+                    // Stamp only after the attempt returns. If Android force-stops
+                    // the worker mid-check, the next launch retries this unfinished
+                    // evaluation instead of silently skipping a whole day.
+                    learningPrefs.edit().putLong("last_attempt_at", System.currentTimeMillis()).apply()
+                }
+            }
+
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "analyzing_fresh_market_snapshot")
@@ -132,37 +171,6 @@ internal class NovaBackgroundWorker(
             }
 
             writeSnapshot(context, "analysis.json", analysisRaw)
-
-            // Once per day, first resolve prediction records whose forecast horizons
-            // have elapsed against real historical market data. This is evaluation,
-            // not replaying the old analysis. Then run the existing gated learner.
-            // The journal resolver leaves predictions unresolved if exact-horizon
-            // history is unavailable; it never fabricates a result.
-            val learningPrefs = context.getSharedPreferences("nova_background_learning", Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val lastLearningAttempt = learningPrefs.getLong("last_attempt_at", 0L)
-            var learningStatus = "not_due"
-            if (now - lastLearningAttempt >= TimeUnit.DAYS.toMillis(1)) {
-                // Persist the attempt time before starting so a killed worker does
-                // not spin a heavy learner on every 15-minute retry.
-                learningPrefs.edit().putLong("last_attempt_at", now).apply()
-                learningStatus = "attempted"
-                try {
-                    val learningRaw = PythonBridge.call("learning_json", true, 120)
-                    val learningRoot = JSONObject(learningRaw)
-                    if (learningRoot.optBoolean("ok", false)) {
-                        writeSnapshot(context, "learning.json", learningRaw)
-                        val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
-                        val modelResult = learningResult.optJSONObject("learning") ?: JSONObject()
-                        learningStatus = modelResult.optString("status", "completed") +
-                            " · resolved_outcomes=" + learningResult.optInt("outcomes_updated", 0)
-                    } else {
-                        learningStatus = "failed"
-                    }
-                } catch (_: Exception) {
-                    learningStatus = "failed"
-                }
-            }
 
             writeState(stateFile, JSONObject()
                 .put("status", "running")

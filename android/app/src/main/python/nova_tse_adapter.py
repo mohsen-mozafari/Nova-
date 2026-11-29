@@ -14,6 +14,8 @@ from typing import Any
 import pandas as pd
 import requests
 
+from market_quality import FUTURE_TIMESTAMP_TOLERANCE_SECONDS
+
 
 _API = "https://cdn.tsetmc.com/api"
 _SEARCH_URL = _API + "/Instrument/GetInstrumentSearch/{}"
@@ -160,21 +162,32 @@ class Ticker:
         now = datetime.now(timezone.utc)
         updated_utc = updated.astimezone(timezone.utc)
         delta = (now - updated_utc).total_seconds()
-        # A timestamp more than five minutes in the future is not trusted.
-        age_seconds = delta if delta >= -300 else None
-        if age_seconds is not None:
-            age_seconds = max(0.0, age_seconds)
+        future_skew_seconds = max(0.0, -delta)
+        timestamp_status = (
+            "future_dated"
+            if future_skew_seconds > FUTURE_TIMESTAMP_TOLERANCE_SECONDS
+            else "within_clock_skew_tolerance"
+            if future_skew_seconds > 0
+            else "valid"
+        )
+        timestamp_trusted = timestamp_status != "future_dated"
+        age_seconds = max(0.0, delta) if timestamp_trusted else None
         return {
             "symbol": self.symbol,
             "instrument_code": ins_code,
             "price": float(price),
             "unit": "ریال",
             "provider": "TSETMC /ClosingPrice/GetClosingPriceInfo",
-            "updated_at": updated_utc.isoformat() if age_seconds is not None else None,
-            "last_trade_at": updated.isoformat() if age_seconds is not None else None,
+            "updated_at": updated_utc.isoformat() if timestamp_trusted else None,
+            "last_trade_at": updated.isoformat() if timestamp_trusted else None,
+            "reported_trade_at": updated.isoformat(),
             "last_trade_time": f"{hour:02d}:{minute:02d}:{second:02d}" if valid_clock else "",
             "age_seconds": age_seconds,
-            "is_live_quote": bool(age_seconds is not None and age_seconds <= 6 * 3600),
+            "timestamp_status": timestamp_status,
+            "future_skew_seconds": round(future_skew_seconds, 3),
+            "is_live_quote": bool(
+                timestamp_trusted and age_seconds is not None and age_seconds <= 6 * 3600
+            ),
             "day_change_pct": float(info.get("priceChange") or 0.0),
             "day_low": float(info.get("priceMin") or 0.0),
             "day_high": float(info.get("priceMax") or 0.0),

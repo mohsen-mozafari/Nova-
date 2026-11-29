@@ -1805,15 +1805,23 @@ private fun FactorDetailCard(factor: JSONObject) {
 @Composable
 private fun SourceQualitySummary(asset: JSONObject) {
     val sourceQuality = asset.optJSONObject("source_quality") ?: JSONObject()
+    val sourceQualitySummary = asset.optJSONObject("source_quality_summary") ?: JSONObject()
+    val dataQualityGate = asset.optJSONObject("data_quality_gate") ?: JSONObject()
     val quotes = asset.optJSONObject("quotes") ?: JSONObject()
     val web = asset.optJSONObject("web_research") ?: JSONObject()
     val cross = asset.optJSONObject("cross_market_latest") ?: JSONObject()
     val dataSource = asset.optJSONObject("data_source") ?: JSONObject()
     val dataSources = asset.optJSONObject("data_sources") ?: JSONObject()
+    val asOf = asset.optString("as_of", "")
+    val asOfSource = asset.optString("as_of_source", "")
     val keys = mutableListOf<String>()
     val iterator = sourceQuality.keys()
     while (iterator.hasNext()) keys.add(iterator.next())
-    if (keys.isEmpty() && quotes.length() == 0 && web.length() == 0 && cross.length() == 0 &&
+    val orderedKeys = keys.sortedBy {
+        sourceQuality.optJSONObject(it)?.optDouble("quality", 1.0) ?: 1.0
+    }
+    if (keys.isEmpty() && sourceQualitySummary.length() == 0 && dataQualityGate.length() == 0 &&
+        asOf.isBlank() && quotes.length() == 0 && web.length() == 0 && cross.length() == 0 &&
         dataSource.length() == 0 && dataSources.length() == 0) return
 
     Card(
@@ -1823,21 +1831,84 @@ private fun SourceQualitySummary(asset: JSONObject) {
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("کیفیت داده و شواهد", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
+            if (asOf.isNotBlank()) {
+                val cutoffLabel = when (asOfSource) {
+                    "verified_tsetmc_trade_quote" -> "زمان تحلیل بر پایهٔ معاملهٔ تأییدشدهٔ TSETMC"
+                    "historical_tsetmc_trade_history" -> "زمان تحلیل بر پایهٔ تاریخچهٔ معاملات TSETMC"
+                    "historical_candle_fallback" -> "زمان تحلیل بر پایهٔ آخرین کندل معتبر"
+                    else -> "زمان مرجع تحلیل"
+                }
+                Text(cutoffLabel, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.secondary)
+                Text(asOf, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            if (dataQualityGate.length() > 0) {
+                val gatePassed = dataQualityGate.optBoolean("passed", false)
+                val gateColor = if (gatePassed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                val gateValue = percentText(dataQualityGate.opt("value"))
+                val requiredValue = percentText(dataQualityGate.opt("minimum_required"))
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        "دروازهٔ کیفیت داده: $gateValue · حداقل لازم: $requiredValue",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = gateColor
+                    )
+                    Text(
+                        if (gatePassed) "کنترل کیفیت داده عبور کرده است؛ این وضعیت به‌تنهایی سیگنال خرید یا فروش نیست."
+                        else "تحلیل به‌دلیل کیفیت ناکافی داده از کنترل ایمنی عبور نکرده است.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val blockers = gateNames(dataQualityGate.optJSONArray("blocking_sources"))
+                    if (blockers.isNotBlank()) {
+                        Text("منابع مسدودکننده: $blockers", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            if (sourceQualitySummary.length() > 0) {
+                val meanQuality = percentText(sourceQualitySummary.opt("mean_source_quality"))
+                val lowest = sourceQualitySummary.optString("lowest_quality_source", "")
+                Text(
+                    "میانگین کیفیت منابع: $meanQuality · تعداد منابع: " +
+                        sourceQualitySummary.optInt("source_count", keys.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (lowest.isNotBlank() && lowest != "null") {
+                    Text("ضعیف‌ترین منبع: " + sourceQualityLabel(lowest),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val lowQuality = gateNames(sourceQualitySummary.optJSONArray("low_quality_sources"))
+                val futureDated = gateNames(sourceQualitySummary.optJSONArray("future_dated_sources"))
+                val emptySources = gateNames(sourceQualitySummary.optJSONArray("empty_sources"))
+                if (lowQuality.isNotBlank()) Text("کیفیت زیر حد: $lowQuality",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                if (futureDated.isNotBlank()) Text("زمان نامعتبر یا آینده‌دار: $futureDated",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                if (emptySources.isNotBlank()) Text("منابع بدون داده: $emptySources",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+
             if (dataSources.length() > 0 || dataSource.length() > 0) {
                 Text("منشأ تاریخچه و داده‌های پژوهش", style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.secondary)
-                val sourceLabels = mapOf(
-                    "fund" to "تاریخچهٔ صندوق",
-                    "global_metal" to "فلز جهانی",
-                    "usd_index" to "شاخص دلار",
-                    "usdt_irt" to "تتر/ریال"
-                )
                 val sourceIterator = dataSources.keys()
                 while (sourceIterator.hasNext()) {
                     val key = sourceIterator.next()
                     val value = dataSources.optString(key, "")
                     if (value.isNotBlank() && value != "null") {
-                        Text((sourceLabels[key] ?: key.replace("_", " ")) + ": " + value,
+                        Text(sourceQualityLabel(key) + ": " + value,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -1866,7 +1937,8 @@ private fun SourceQualitySummary(asset: JSONObject) {
                 ).filter { it.isNotBlank() }.joinToString("  ·  ")
                 if (quoteText.isNotBlank()) Text(quoteText, style = MaterialTheme.typography.bodySmall)
             }
-            keys.take(6).forEach { key ->
+
+            orderedKeys.take(6).forEach { key ->
                 val item = sourceQuality.optJSONObject(key) ?: JSONObject()
                 val quality = percentText(item.opt("quality"))
                 val ageSeconds = item.optDouble("age_seconds", -1.0)
@@ -1876,12 +1948,52 @@ private fun SourceQualitySummary(asset: JSONObject) {
                     ageSeconds < 86400 -> "تازگی: " + (ageSeconds / 3600.0).toInt() + " ساعت"
                     else -> "تازگی: " + (ageSeconds / 86400.0).toInt() + " روز"
                 }
-                Text(key.replace("_", " ") + "  ·  کیفیت " + quality + "  ·  " + ageText,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val errorText = item.optString("error", "")
-                if (errorText.isNotBlank()) {
-                    Text("وضعیت منبع: " + readableDiagnosticError(errorText),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        .padding(9.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(sourceQualityLabel(key) + " · کیفیت " + quality + " · " + ageText,
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                    val lastTimestamp = item.optString("last_timestamp", "")
+                    if (lastTimestamp.isNotBlank() && lastTimestamp != "null") {
+                        Text("آخرین داده: $lastTimestamp", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val status = item.optString("timestamp_status", "")
+                    if (status.isNotBlank()) {
+                        Text("وضعیت زمان: " + qualityTimestampLabel(status),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (status == "future_dated" || status == "empty")
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val components = item.optJSONObject("ohlcv_quality")
+                    if (components != null && components.length() > 0) {
+                        val componentLabels = listOf(
+                            "freshness" to "تازگی",
+                            "completeness" to "کامل‌بودن",
+                            "timestamp_quality" to "سلامت زمان",
+                            "cross_market_consistency" to "سازگاری بین‌بازاری",
+                            "source_health" to "سلامت منبع"
+                        )
+                        val details = componentLabels.mapNotNull { (component, label) ->
+                            if (components.has(component) && !components.isNull(component))
+                                "$label ${percentText(components.opt(component))}" else null
+                        }
+                        if (details.isNotEmpty()) {
+                            Text(details.joinToString("  ·  "), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("تعداد کندل‌های بررسی‌شده: " + components.optInt("sample_size", 0),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val errorText = item.optString("error", "")
+                    if (errorText.isNotBlank() && errorText != "null") {
+                        Text("وضعیت منبع: " + readableDiagnosticError(errorText),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
             if (web.length() > 0) {
@@ -1899,6 +2011,32 @@ private fun SourceQualitySummary(asset: JSONObject) {
     }
 }
 
+private fun sourceQualityLabel(key: String): String = when (key) {
+    "fund" -> "تاریخچهٔ صندوق"
+    "global_metal" -> "فلز جهانی"
+    "usd_index", "usd" -> "شاخص دلار"
+    "fx_usdt_irt", "usdt_irt", "usdt_irt_intraday" -> "نرخ تتر به ریال"
+    "usd_free_market_irt" -> "نرخ دلار آزاد"
+    "usdt" -> "تاریخچهٔ قیمت تتری"
+    "irt" -> "تاریخچهٔ قیمت ریالی"
+    else -> key.replace("_", " ")
+}
+
+private fun gateNames(items: JSONArray?): String {
+    if (items == null || items.length() == 0) return ""
+    return (0 until minOf(items.length(), 6))
+        .map { sourceQualityLabel(items.optString(it, "")) }
+        .filter { it.isNotBlank() }
+        .joinToString("، ")
+}
+
+private fun qualityTimestampLabel(status: String): String = when (status) {
+    "valid" -> "معتبر"
+    "within_clock_skew_tolerance" -> "اختلاف ساعت در محدودهٔ مجاز"
+    "future_dated" -> "آینده‌دار؛ از امتیاز حذف شد"
+    "empty" -> "بدون داده"
+    else -> status
+}
 private fun percentText(value: Any?): String {
     if (value == null || value == JSONObject.NULL) return "در دسترس نیست"
     val number = value.toString().toDoubleOrNull() ?: return value.toString()

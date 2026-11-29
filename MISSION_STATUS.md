@@ -2,49 +2,22 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — verified after Cycle 10; Cycle 11 committed, validation pending
+## Current checkpoint — verified after Cycle 11; Cycle 12 committed, validation pending
 
-- Mission state: active; target remains 20 qualified cycles. Work hours are not measured and are not claimed.
+- Mission state: active; target remains 20 qualified engineering cycles. Work hours are not measured and are not claimed.
 - Branch: `main`.
-- Current engineering head: `8068dfae8feb159892361a5f1bcdf0790d30786f` (Cycle 10). Cycle 11 reference-time correction is being prepared in the next commit.
-- Current verified Android Release: versionName `15.14.7`, versionCode `188`.
-- Qualified engineering cycles: **10 of 20**. Each counted cycle requires distinct code, relevant tests, a signed Release APK, package/version/signature checks, a downloadable Artifact, and live validation where applicable.
-- Cycle 9: Bootstrap #205 run `46250463722` and Live #40 run `46250463719`, both successful. Release `15.14.6`, versionCode `187`, Artifact ID `15305513769`. The verified release signer is the permanent NOVA key.
-- Cycle 10 code commit: `8068dfae8feb159892361a5f1bcdf0790d30786f`. Added per-provider OHLCV quality components, source-quality summary, explicit 0.70 data-quality gate details, JSON serialization, and live smoke validation. No risk threshold was lowered.
-- Cycle 10 Bootstrap #206 run `46252978467`, job `141315182088`: **458 passed, 2 warnings in 233.30s**; Android factor smoke and synthetic Bridge smoke passed; Build successful; APK verification and permanent-keystore match passed; all steps completed without failure.
-- Cycle 10 Live #41 run `46252978497`, job `141315181906`: successful. Exact four assets verified, live prices and source provenance present, per-asset source-quality/gate diagnostics validated, both USD and USDT Toman quotes fresh and cross-checked.
-- Cycle 10 Release: versionName `15.14.7`, versionCode `188`, package `com.mohsen.nova`. Artifact ID `15307275902`, ZIP size 74,813,131 bytes, ZIP SHA-256 `da5e03a684ab92f6797ed768b4534d640f015ce716cdd5fbecc0a7c3eb7d48ab`. Extracted APK size 96,094,005 bytes, SHA-256 `509dda0999bbfbcdc6c555f2241307837ae3ee32a7625d4031561aca8363993e`; archive integrity passed, two DEX files and ABI folders arm64-v8a/x86_64 confirmed.
-- CI verified v2 APK signature, package/version and permanent signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`.
-- Cycle 10 live diagnosis: AYAR and SILVER historical OHLCV quality was 0.999/1.000 and live TSETMC quotes were verified. Their report `as_of` was incorrectly inherited from the last daily candle (`2026-11-28T00:00:00Z)); fresh Nov 29 USD/USDT reference candles were therefore falsely classified future-dated. This drove the source mean to approximately 0.56 and blocked the data-quality gate. BTC/ETH had data-quality gates passed but remained correctly blocked by `model:not_fitted`; no calibrated champion model is approved.
-- Historical failed Bootstrap attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. The cancellation at #202 attempt 1 remains separately tracked, not counted as a code failure.
+- Latest verified engineering commit before Cycle 12: `895bc69c8be5fe0b9be2fc60403c2d1cdcb4eda6`; Cycle 12 UI changes are being committed.
+- Latest verified Android Release: `15.14.8`, versionCode `189`.
+- Qualified engineering cycles: **11 of 20**. Each counted cycle requires a distinct engineering change, relevant tests, a signed Release APK, package/version/signature checks, a downloadable Artifact and live validation when the change affects live providers.
+- Cycle 9: Bootstrap #205 run `46250463722` and Live #40 run `46250463719`, both successful. Release `15.14.6`, versionCode `187`, Artifact ID `15305513769`.
+- Cycle 10 commit `8068dfae8feb159892361a5f1bcdf0790d30786f`: per-provider OHLCV quality components, source-quality summary, explicit 0.70 gate details, service serialization and live validation. Bootstrap #206 `46252978467` and Live #41 `46252978497` both succeeded; **458 tests passed, 2 warnings**. Release `15.14.7` code `188`; Artifact ID `15307275902`; ZIP SHA-256 `da5e03a684ab92f6797ed768b4534d640f015ce716cdd5fbecc0a7c3eb7d48ab`; APK SHA-256 `509dda0999bbfbcdc6c555f2241307837ae3ee32a7625d4031561aca8363993e`.
+- Cycle 11 commit `895bc69c8be5fe0b9be2fc60403c2d1cdcb4eda6`: AYAR/SILVER cutoff now uses fresh verified TSETMC last-trade time, with safe historical fallbacks and five deterministic tests. Bootstrap #207 `46253815078` and Live #42 `46253815072` both succeeded; **463 tests passed, 2 warnings in 142.42s**; Factor Smoke and Android Bridge Smoke passed; Gradle build and signature verification passed. Release `15.14.8`, versionCode `189`, package `com.mohsen.nova`; Artifact ID `15307232436`; ZIP size 74,813,418 bytes; ZIP SHA-256 `35d6a41f52d3d0e0f2e871da0f68168d21c96aeadf95ede1e4c1a0fb4757ab43`; extracted APK size 96,094,461 bytes; APK SHA-256 `6868945568d4781b410a66859809c21b5d2dbec95da94041836c597fb55e6a6f`. APK archive integrity passed, classes.dex/classes2.dex and arm64-v8a/x86_64 libraries confirmed. CI verified APK v2 signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching permanent NOVA Release keystore.
+- Cycle 11 live finding: AYAR and SILVER cutoffs came from verified TSETMC trade quotes (`2026-11-29T10:48:36Z` and `10:47:52Z`). Source-quality averages `0.855` and `0.855` cleared the unchanged `0.70` threshold; no low-quality, future-dated or empty sources. BTC and ETH quality gates passed at approximately `0.88`; their internal research outputs remained WAIT and their calibrated champion model remains unavailable. Metal internal research signals remain partial/low-strength. Do not present these as executable trade recommendations.
+- Four-asset identity/provenance, source-quality diagnostics, fund cutoff validation, and fresh Toman USD/USDT quote checks all passed on Live #42.
+- Cycle 12 changes: Android evidence UI displays time basis, aggregate gate and blockers, source-quality summary, worst-first per-source quality, OHLCV component scores, row counts, timestamps and status labels. No decision/risk calculation is changed. Planned Release `15.14.9`, versionCode `190`; validation pending.
+- Historical failed Bootstrap attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. Cancellation at #202 attempt 1 is tracked separately, not counted as a code failure.
 - Work hours: not measured; the requested 20-hour target is not claimed as completed.
 
-## Cycle 11 — use verified TSETMC trade time as fund analysis cutoff (validation pending)
-
-- Engineering change: derive AYAR/SILVER point-in-time cutoff from a fresh, verified TSETMC last-trade timestamp; cap permitted small future clock skew at current UTC time.
-- When no verified fresh quote exists, fall back to the maximum valid historical TSETMC trade timestamp, then maximum valid candle timestamp. Never trust the final DataFrame row or an unverified quote.
-- Pass the selected cutoff into fund macro analysis, probability metadata, and source-quality validation; retain the cutoff source in serialized output.
-- Add deterministic tests for verified live quote, unverified quote, excessive future skew, tolerated small skew, and unsorted history.
-- Add live diagnostics to validate that each fund cutoff matches its verified live quote or an explicitly safe historical fallback.
-- Planned Android Release: versionName `15.14.8`, versionCode `189`.
-- Validation pending at commit creation; do not count Cycle 11 until Bootstrap, signed APK Artifact verification and Live #42 all succeed.
-
-
-- Mission state: active; target remains 20 qualified cycles. No asynchronous work or unperformed hours are claimed.
-- Branch: `main`.
-- Latest engineering commit: `2d24e5648eb29789c4d4ed5b2f15835763537725` — future-dated OHLCV/source timestamps rejected consistently in Android and Desktop.
-- Current Android Release: versionName `15.14.5`, versionCode `186`.
-- Qualified engineering cycles: **8 of 20**. Each cycle requires a distinct meaningful source change, tests, signed Release build, package/signature verification, downloadable APK Artifact, and live validation when the change affects live-provider behaviour.
-- Cycle 8 validation: Bootstrap #204 run `46249230465`, success; job `141303387517`. Live #39 run `46249230478`, success; job `141303387577`.
-- Bootstrap #204: **454 passed, 2 warnings in 291.17s**; Android factor smoke and Bridge smoke passed; Gradle `BUILD SUCCESSFUL in 48s`; package/version and permanent-signature checks passed; all 27 steps completed with no failures.
-- Live #39: all 8 steps passed. Four assets verified; exact identity validation true, no duplicates/unknown/missing assets; source provenance present; market/macro/AI errors and provider fallbacks were empty. Independent SILVER TSETMC probe returned 197 rows.
-- Live #39 source map: TSETMC for AYAR/SILVER and Nobitex for BTC/ETH. NerkhAra USD and USDT quotes were live/in Toman; USDT had a successful Bitpin public-ticker cross-check.
-- Live #39 evidence-readiness was true, but final risk gates remained blocked: AYAR and SILVER by `data_quality`, BTC and ETH by `model:not_fitted`. No calibrated champion probability model is approved for these assets. Do not weaken these gates or present research labels as executable orders.
-- Latest signed Release Artifact: ID `15305571865`, `NOVA-Android-signed-release`, Build #204. ZIP size 74,815,105 bytes; SHA-256 `4d06351ccad42352d35382b668dff64c4209880393f5ce838cb5eb36fa818b43`.
-- Downloaded APK: `app-release.apk`, 96,097,725 bytes; SHA-256 `046a3b3758b0f784ae8b443ff36b58b33081b2f0dde490a3dc079d136ed002b7`. ZIP and APK integrity passed; APK has 182 entries, AndroidManifest, resources, two DEX files and ABIs `arm64-v8a` and `x86_64`.
-- CI verified package `com.mohsen.nova`, versionCode `186`, versionName `15.14.5`, signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching the permanent Release keystore.
-- Known failed Build attempts remain **7**: #130, #131, #132, #135, #136, #199, #200. One additional cancellation occurred at Bootstrap #202 attempt 1 after tests and Bridge smoke passed but before Android SDK/Gradle; it is not counted as a code failure or qualified cycle.
-- Work hours: not measured; the 20-hour target is not claimed as completed.
 
 ## Cycle 8 — reject future timestamps in market and source-quality data
 

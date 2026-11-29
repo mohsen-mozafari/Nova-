@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usdt_irr_proxy,fetch_usd_irr_market_history
+from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usdt_irr_proxy,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -232,12 +232,20 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
     try:
         if use_synthetic:
             btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000); btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000); eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000); eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
+            crypto_fx_intraday=fx.copy() if fx is not None else None
         else:
-            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=fx if fx is not None else d["USDTIRT"]
-        d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
-        cross=build_cross_market_features(d)
+            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]
+            try:
+                crypto_fx_intraday=fetch_usdt_irt_intraday(days_back=180)
+            except Exception as fx_error:
+                crypto_fx_intraday=None
+                print("USDT/IRT hourly cross-market feed unavailable:",fx_error)
+        d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt}
+        if crypto_fx_intraday is not None:
+            d["USDTIRT"]=crypto_fx_intraday
+        cross=build_cross_market_features(d) if "USDTIRT" in d else pd.DataFrame()
         for asset,usdt,irt in (("BTC",btc_usdt,btc_irt),("ETH",eth_usdt,eth_irt)):
-            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
+            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,crypto_fx_intraday,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr,usdt_irt_reference_df=fx); extras=_cross_features_for_price(irt,cross,asset) if not cross.empty else None; _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,usdt_irt_reference=fx,usdt_irt_intraday=crypto_fx_intraday,usd_free_market_irt=usd_irr); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
     except Exception as e: print("کریپتو دو-قیمتی رد شد:",e)
     validation = validate_required_assets(reports)
     if strict_required_assets and not validation["ok"]:

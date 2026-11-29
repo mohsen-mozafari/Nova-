@@ -643,7 +643,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             except Exception as exc:
                 macro_failures.append({"provider":"Yahoo Finance · طلای جهانی (اختیاری)","error":f"{type(exc).__name__}: {exc}"[:320]})
         try:
-            r = analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days)
+            r = analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr)
             _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False)
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
@@ -751,6 +751,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                     crypto_fx,
                     as_of=pd.to_datetime(primary_df["date"].iloc[-1],utc=True,errors="coerce"),
                     horizon_days=horizon_days,
+                    usd_free_market_df=usd_irr,
                 )
                 extras=_cross_features_for_price(irt,cross,asset) if primary_is_nobitex and irt is not None and not cross.empty else None
                 quote_symbol=f"{asset}IRT" if primary_is_nobitex else f"{asset}USDT"

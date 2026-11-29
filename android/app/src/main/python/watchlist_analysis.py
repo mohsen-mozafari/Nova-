@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib,os
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history
+from data_fetcher import fetch_tse_fund,fetch_tse_latest_quote,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_nobitex_stats,fetch_nobitex_trades,fetch_crypto_ticker,fetch_usd_irr_proxy,fetch_usdt_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usd_irr_market_history,fetch_usdt_irt_intraday
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -695,7 +695,10 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000)
             eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000)
             eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
-            d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
+            crypto_fx_intraday = fx.copy() if fx is not None else None
+            d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt}
+            if crypto_fx_intraday is not None:
+                d["USDTIRT"] = crypto_fx_intraday
         else:
             # Fetch each asset independently; public Binance spot candles are the
             # no-key fallback when Nobitex cannot provide the dual quote.
@@ -712,18 +715,19 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                         "provider": f"نوبیتکس / Binance · {asset}",
                         "error": f"{type(exc).__name__}: {exc}"[:420],
                     })
-            # Use the already-validated multi-source daily USDT/IRT history.
-            # Nobitex is only the last-resort provider inside fetch_usdt_irr_proxy.
-            if fx is not None and not fx.empty:
-                d["USDTIRT"] = fx.copy()
-            else:
+            # Cross-market premium requires an hourly, point-in-time USDT/IRT series.
+            # Never pass NerkhAra daily averages into this hourly alignment.
+            try:
+                crypto_fx_intraday = fetch_usdt_irt_intraday(days_back=180)
+                if crypto_fx_intraday is not None and not crypto_fx_intraday.empty:
+                    d["USDTIRT"] = crypto_fx_intraday
+            except Exception as exc:
+                crypto_fx_intraday = None
                 macro_failures.append({
-                    "provider": "USDT/IRT · no fresh independent price history",
-                    "error": "NerkhAra, Bitpin and Nobitex fallback did not return usable data",
+                    "provider": "Bitpin / Nobitex · USDT/IRT hourly cross-market feed",
+                    "error": f"{type(exc).__name__}: {exc}"[:420],
                 })
-        crypto_fx=d.get("USDTIRT") if d.get("USDTIRT") is not None else fx
-        if crypto_fx is not None:
-            fx=crypto_fx
+        crypto_fx = d.get("USDTIRT")
         required_cross={"BTCUSDT","BTCIRT","ETHUSDT","ETHIRT","USDTIRT"}
         cross=pd.DataFrame()
         if required_cross.issubset(d):
@@ -752,6 +756,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                     as_of=pd.to_datetime(primary_df["date"].iloc[-1],utc=True,errors="coerce"),
                     horizon_days=horizon_days,
                     usd_free_market_df=usd_irr,
+                    usdt_irt_reference_df=fx,
                 )
                 extras=_cross_features_for_price(irt,cross,asset) if primary_is_nobitex and irt is not None and not cross.empty else None
                 quote_symbol=f"{asset}IRT" if primary_is_nobitex else f"{asset}USDT"
@@ -759,7 +764,8 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 quality_sources={"primary":primary_df}
                 if usdt is not None and irt is not None:
                     quality_sources={"usdt":usdt,"irt":irt}
-                if crypto_fx is not None: quality_sources["usdt_irt_reference"]=crypto_fx
+                if crypto_fx is not None: quality_sources["usdt_irt_intraday"]=crypto_fx
+                if fx is not None: quality_sources["usdt_irt_daily_reference"]=fx
                 if usd_irr is not None: quality_sources["usd_free_market_irt"]=usd_irr
                 _attach_source_quality(report,market="nobitex" if primary_is_nobitex else "crypto",**quality_sources)
                 report.metadata["quotes"]={}
@@ -771,13 +777,15 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 report.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if primary_is_nobitex and not cross.empty else {}
                 report.metadata["data_sources"] = {
                     "crypto_history": source_info.get("primary_provider"),
-                    "usdt_irt_reference": crypto_fx.attrs.get("provider") if crypto_fx is not None else None,
+                    "usdt_irt_intraday": crypto_fx.attrs.get("provider") if crypto_fx is not None else None,
+                    "usdt_irt_daily_reference": fx.attrs.get("provider") if fx is not None else None,
                     "usd_free_market_irt": usd_irr.attrs.get("provider") if usd_irr is not None else None,
                 }
                 report.metadata["evidence_snapshot"] = {
                     "primary_history_last": float(primary_df.close.iloc[-1]),
                     "primary_history_unit": "IRT_toman" if primary_is_nobitex else "USDT",
-                    "usdt_irt_last": float(crypto_fx.close.iloc[-1]) if crypto_fx is not None and not crypto_fx.empty else None,
+                    "usdt_irt_intraday_last": float(crypto_fx.close.iloc[-1]) if crypto_fx is not None and not crypto_fx.empty else None,
+                    "usdt_irt_daily_reference_last": float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None,
                     "usd_free_market_irt_last": float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,
                 }
                 report.metadata["_ai_price_history"]=primary_df.tail(168).copy()

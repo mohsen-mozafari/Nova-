@@ -66,6 +66,14 @@ def _mock_json(url):
             "stale": False,
             "source": "tgju",
         }]}
+    if "/api/v1/mkt/candles/" in url:
+        last_hour = int(_now().timestamp() // 3600) * 3600 - 3600
+        return [
+            {"open": 298100, "high": 298500, "low": 298000, "close": 298300,
+             "volume": 1500, "ts": last_hour - 3600, "resolution": "1h"},
+            {"open": 298300, "high": 298700, "low": 298200, "close": 298600,
+             "volume": 1800, "ts": last_hour, "resolution": "1h"},
+        ]
     raise AssertionError(f"Unexpected URL in mocked FX provider: {url}")
 
 
@@ -121,3 +129,16 @@ def test_epoch_ticker_timestamp_is_parsed_as_seconds_not_nanoseconds():
     assert stamp is not None
     assert stamp.year == 2026
     assert stamp.tzinfo is not None
+
+
+def test_hourly_usdt_irt_feed_is_bitpin_and_fresh_for_intraday_alignment(monkeypatch):
+    monkeypatch.setattr(fx, "_get_json", _mock_json)
+
+    frame = fx.fetch_usdt_irt_intraday(days_back=5)
+
+    assert len(frame) == 2
+    assert frame.attrs["provider"] == "Bitpin public USDT/IRT hourly candles"
+    assert frame.attrs["quote_unit"] == "toman"
+    assert frame.attrs["source_resolution"] == "1h"
+    assert frame.attrs["latest_quote"]["stale"] is False
+    assert float(frame["close"].iloc[-1]) == 298600.0

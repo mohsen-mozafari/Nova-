@@ -1891,3 +1891,20 @@ def test_firecrawl_does_not_retry_read_timeout_to_avoid_duplicate_search(monkeyp
         mobile_research.firecrawl_search("Bitcoin market research", limit=2)
 
     assert len(calls) == 1
+
+
+def test_news_page_prioritizes_articles_and_hides_null_source_errors():
+    source_path = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    )
+    source = source_path.read_text(encoding="utf-8")
+    start = source.index("private fun JSONObject.safeText")
+    end = source.index("@Composable\nprivate fun WebPage", start)
+    news_page = source[start:end]
+
+    assert 'status.safeText("error")' in news_page
+    assert 'status.optString("error")' not in news_page
+    assert news_page.index("for (i in 0 until articles.length())") < news_page.index("val sourceStatus")
+    assert "showDiagnostics" in news_page
+    assert 'item.safeText("title", "عنوان خبر در دسترس نیست")' in news_page

@@ -1260,7 +1260,6 @@ private fun humanVolatility(raw: String): String {
 }
 
 private fun readableDiagnosticError(raw: String): String {
-private fun readableDiagnosticError(raw: String): String {
     val value = raw.lowercase()
     return when {
         "403" in value || "forbidden" in value -> "دسترسی درخواست از سمت سرویس‌دهنده رد شد (HTTP 403)."

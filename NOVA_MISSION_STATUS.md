@@ -12,7 +12,8 @@ Mission scope: Android four-asset analysis (gold fund, silver fund, BTC, ETH), d
 |---|---|---:|---:|---|
 | #217 / 46281272946 | f0ee3e949b52860c0d863f169acabaabf2716125 | Passed; signed APK verified and uploaded | 483 passed, 6 failed | Failed |
 | #218 / 46282280606 | 234db48e9a425853b25d741094b66c7673339ff5 | Passed; signed APK verified and uploaded | 487 passed, 2 failed | Failed |
-| #219 / 46282897462 | d6d3d0bb889f322ac48fcd36a8838a49d6e59171 | Passed; signed APK verified and uploaded (artifact 15318723141) | Running at checkpoint; not yet counted | In progress |
+| #219 / 46282897462 | d6d3d0bb889f322ac48fcd36a8838a49d6e59171 | Passed; signed APK verified and uploaded (artifact 15318723141) | 487 passed, 2 failed | Failed |
+| #220 / 46283548361 | 40c70f34297c920f0dfcd3d2e366a5a3b1963551 | Failed at Kotlin compile due duplicated diagnostic helper declaration | Running at checkpoint | In progress |
 
 Qualifying complete cycles: 0 of 20. A workflow is not counted as a successful cycle until the complete Actions run succeeds and the resulting signed APK is independently inspected. No 20-cycle or 20-hour claim is made.
 
@@ -27,8 +28,8 @@ Qualifying complete cycles: 0 of 20. A workflow is not counted as a successful c
 
 ## Known problems / current checkpoint
 
-- The Android UI still needs to be aligned with the explicit decision_code and must translate partial/agree/disagree, normal/elevated/extreme, model status, and risk-gate messages into Persian. This is the focus of the next commit.
-- Workflow #218 had two remaining failures: the Gemini REST probe test used a synthetic module rather than the actual bundled adapter; the Firecrawl test could import a cached desktop news parser. The next commit replaces the Gemini test with a deterministic HTTP mock against the actual Android REST adapter and pins the Android news parser in that test.
+- The Android decision UI now renders explicit BUY/SELL/WAIT and translates model health, source agreement and volatility statuses. Workflow #220 exposed a duplicated Kotlin helper declaration introduced in that edit; this syntax error is removed in the current follow-up commit.
+- Workflow #219 still showed the Gemini REST probe test and Firecrawl test failing. Workflow #220 replaces the Gemini probe test with a deterministic HTTP mock against the actual Android REST adapter and pins the Android news parser in that test; its final test outcome is pending.
 - Real API availability, rate limits and user-supplied credentials cannot be inferred from CI compilation. The app must report missing keys or provider failures as unavailable, not fabricate AI evidence.
 - Probability models for each of the four instruments must be checked against real OOS/calibration and champion-health metadata. A missing/unfitted model is not repaired by pretending it is fitted; its final recommendation is WAIT.
 - Need run the smoke tests for the four specific instruments and inspect data freshness, timestamp alignment, currencies/units, fallbacks and news attribution in the APK-equivalent bridge.

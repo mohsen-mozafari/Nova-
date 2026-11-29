@@ -160,9 +160,9 @@ def test_probability_attachment_selects_requested_horizon(monkeypatch):
     def fake_infer(*args, **kwargs):
         calls["selected_horizon_days"] = kwargs.get("selected_horizon_days")
         models={
-            "SHORT":{"probability_up":.51,"horizon_code":"SHORT"},
-            "MEDIUM":{"probability_up":.61,"horizon_code":"MEDIUM"},
-            "LONG":{"probability_up":.71,"horizon_code":"LONG"},
+            "SHORT":{"probability_up":.51,"horizon_code":"SHORT","fitted":True,"calibrated":True},
+            "MEDIUM":{"probability_up":.61,"horizon_code":"MEDIUM","fitted":True,"calibrated":True},
+            "LONG":{"probability_up":.71,"horizon_code":"LONG","fitted":True,"calibrated":True},
         }
         code={2:"SHORT",7:"MEDIUM",30:"LONG"}[kwargs["selected_horizon_days"]]
         return {"horizon_models":models,"selected_horizon":code,"selected_horizon_model":models[code]}

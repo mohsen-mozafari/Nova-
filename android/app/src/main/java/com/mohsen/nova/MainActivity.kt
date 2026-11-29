@@ -1926,7 +1926,7 @@ private fun AssetResearchCard(asset: JSONObject) {
 @Composable
 private fun AISecondOpinionCard(ai: JSONObject) {
     val status = ai.optString("status", "")
-    val provider = ai.optString("provider_label", ai.optString("provider", "ثبت نشده"))
+    val provider = ai.optString("provider_label").ifBlank { ai.optString("provider") }
     val model = ai.optString("model", "")
     val error = ai.optString("error").ifBlank {
         val errors = ai.optJSONArray("errors")

@@ -1506,7 +1506,7 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert source.count("DecisionReportCard(decision, gate)") == 1
     assert "خرید آزمایشی" not in source and "فروش آزمایشی" not in source
     assert "جهت پژوهشی پیش از کنترل ریسک · غیر اجرایی" in source
-    assert "height(44.dp)" in source and "height(60.dp)" in source
+    assert "height(42.dp)" in source and "height(56.dp)" in source and "height(70.dp)" in source
     assert "آخرین کندل · USDT" in source
     assert "مجوز تصمیم نهایی صادر نشد" not in source
     assert "صبر / عدم اقدام" in source
@@ -1785,3 +1785,4 @@ def test_analysis_uses_four_asset_pages_and_shared_glass_navigation():
     assert 'RoundedCornerShape(25.dp)' in source
     assert 'val activePage = when (page)' in source
     assert 'settingsExpanded' in source
+    assert 'val provider = ai.optString("provider_label").ifBlank' in source

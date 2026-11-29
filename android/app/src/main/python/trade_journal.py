@@ -578,8 +578,16 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
     # Never overwrite the champion file merely because a candidate failed.
     # If nothing has ever been learned, a validated first champion is allowed.
     if not updated_contexts:
-        return {"status": "insufficient_validation", "samples_used": len(resolved), "reports": reports,
-                "note": "هیچ context دارای اعتبارسنجی مستقل کافی نبود؛ وزن‌ها تغییر نکردند."}
+        return {
+            "status": "insufficient_validation",
+            "samples_used": len(resolved),
+            "contexts_seen": len(groups),
+            "contexts_promoted": len(promoted),
+            "contexts_rejected": len(rejected),
+            "validated_contexts": len(validated),
+            "reports": reports,
+            "note": "هیچ context دارای اعتبارسنجی مستقل کافی نبود؛ وزن‌ها تغییر نکردند.",
+        }
 
     with open(WEIGHTS_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)

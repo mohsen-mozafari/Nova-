@@ -111,8 +111,40 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
 
 def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):
     data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+    fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
     market_sources_snapshot = mobile_research.market_sources_snapshot
+    fx_provider.latest_iran_fx_quotes = lambda: {
+        "generated_at": "2026-11-29T00:00:00+00:00",
+        "quotes": {
+            "usd": {
+                "provider": "NerkhAra",
+                "price": 298950.0,
+                "unit": "تومان",
+                "updated_at": "2026-11-29T00:00:00+00:00",
+                "age_seconds": 30.0,
+                "stale": False,
+                "cross_checked_by": "Tabloo / TGJU snapshot",
+                "cross_source_divergence_pct": 0.08,
+                "cross_check_ok": True,
+            },
+            "usdt": {
+                "provider": "NerkhAra",
+                "price": 298988.0,
+                "unit": "تومان",
+                "updated_at": "2026-11-29T00:00:00+00:00",
+                "age_seconds": 30.0,
+                "stale": False,
+                "cross_checked_by": "Bitpin public market ticker",
+                "cross_source_divergence_pct": 0.2,
+                "cross_check_ok": True,
+            },
+        },
+        "providers": [
+            {"id": "iran-fx-usd", "name": "دلار آزاد", "status": "connected"},
+            {"id": "iran-fx-usdt", "name": "تتر", "status": "connected"},
+        ],
+    }
 
     def fake_nobitex(src_currency, dst_currency):
         return {
@@ -140,8 +172,15 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
     providers = {item["id"]: item for item in result["providers"]}
     assert providers["nobitex"]["status"] == "connected"
     assert providers["tsetmc"]["status"] == "connected"
-    assert len(result["quotes"]) == 6
+    assert len(result["quotes"]) == 8
     assert all(item["price"] is not None for item in result["quotes"])
+    quotes_by_symbol = {item["symbol"]: item for item in result["quotes"]}
+    assert quotes_by_symbol["USD_IRR"]["unit"] == "تومان"
+    assert quotes_by_symbol["USD_IRR"]["provider"] == "NerkhAra"
+    assert quotes_by_symbol["USDT_IRR"]["unit"] == "تومان"
+    assert quotes_by_symbol["USDT_IRR"]["provider"] == "NerkhAra"
+    assert quotes_by_symbol["USD_IRR"]["cross_check_ok"] is True
+    assert quotes_by_symbol["USDT_IRR"]["cross_check_ok"] is True
 
 
 def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):

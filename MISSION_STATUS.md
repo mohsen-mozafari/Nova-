@@ -2,41 +2,53 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — 2026-11-29
+## Current checkpoint — verified after Cycle 6
 
 - Mission state: active. No background work or unperformed hours are claimed.
-- Code bundle commit: `5c2abe62622b45b7087e36e0ab09af46ed5ab556`.
-- Regression-hardening commit: `164f21e84f5ef57858f3c2e5b1747a1d69740df0`.
-- APK target in this bundle: versionName `15.14.2`, versionCode `183`.
-- Qualified engineering cycles: 4 of 20. This new update does not count as a completed cycle until its tests, signed Release build, package/signature checks, Artifact download, and applicable live diagnostics succeed.
-- Failed build attempts added since the previous checkpoint: Bootstrap #199 and #200. Historical failed attempts #130, #131, #132, #135, #136 remain counted; total known failed attempts: 7.
-- Latest previous signed Release APK: Bootstrap #198, run `46218011286`, source commit `7de3e4cf39adcd3b5246b02db81eae0b9de9fb4e`, artifact `15292399065` (`NOVA-Android-signed-release`, 74,809,409 bytes compressed). GitHub log confirms package `com.mohsen.nova`, versionCode `181`, versionName `15.14.0`; APK signer SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching the permanent keystore. This APK predates the present fixes and is not version 15.14.2.
-- Bootstrap #199 (run `46240048263`) failed after 438 tests passed and one failed: the desktop/root `unified_signal_provider.py` still joined microsecond and nanosecond timestamp keys. The Android and root copies plus a regression test were fixed in commit `5b4103da9d8438165982fafed53435ab4c528b87`.
-- Bootstrap #200 (run `46240411614`) passed 440 regression tests and the bundled Android factor smoke test, then failed the Android bridge smoke at the four-asset assertion. The smoke step ran from the repository root with only `PYTHONPATH=android/app/src/main/python`; Python gives the working directory precedence over PYTHONPATH, so the Android bridge could import same-named desktop `nova_services`, `watchlist_analysis`, `multi_factor` and `data_fetcher` modules. The live diagnostic already used an explicit Android path and passed. The smoke step now runs in the Android Python directory and asserts that every loaded module resolves inside the bundled APK source directory; failure output also includes the complete asset diagnostics.
-- Live diagnostic #36 (run `46240048261`) passed on four real assets with complete watchlist validation. It showed different chart results: عیار +0.1251, سیلور −0.0729, BTC −0.0149 and ETH −0.0713. These were research scores, not approved trade entries.
-- Changes in the current code bundle:
-  1. Fix Android bridge CI import precedence and expose actionable diagnostics if any required asset is missing.
-  2. Use a shared fund-analysis call so both عیار and سیلور receive the independent free-market USD history.
-  3. Attribute gold/silver evidence factors to their actual providers (TSETMC, Yahoo/DXY, NerkhAra/Bitpin, TGJU) instead of defaulting all factors to TSETMC.
-  4. Make the risk-gated final decision the sole primary decision card; label raw research stance as non-executable, and avoid contradictory title/detail messages.
-  5. Display BTC/ETH local toman quotes and USDT candle prices separately; preserve FX as valuation context only.
-  6. Bound the analysis page scroll viewport and compact header/navigation to reduce overlap on phone screens.
-  7. Add regression tests for source attribution, silver USD context, UI decision ordering, and Android module resolution.
-- Current CI state for version 15.14.2: pending the push of this checkpoint and the resulting Actions run. No version 15.14.2 APK is claimed until the artifact is retrieved and its signature is verified.
+- Current branch: `main`.
+- Latest engineering commit: `78f088236de3caf63900d39a1b58fe193525e79e` — exact four-asset identity validation, regression tests, and Android Release version bump.
+- Android Release: versionName `15.14.3`, versionCode `184`.
+- Qualified engineering cycles: **6 of 20**. Cycle counts require meaningful code changes, relevant passing tests, a successful signed Release APK, package/signature verification, a downloadable Artifact, and live validation where relevant.
+- Recent successful runs: Bootstrap #201 (`46245467037`), Live #37 (`46245467030`), Bootstrap #202 attempt 2 (`46247043240`), and Live #38 (`46247043273`). Bootstrap #202 attempt 1 was cancelled after its 446-test run and both Android smoke tests passed; Android SDK/build steps were not reached in that attempt. It is tracked as a cancellation, not as a successful build or a code failure.
+- Failed build attempts remain **7 known** from the previous checkpoint: #130, #131, #132, #135, #136, #199, and #200. The first attempt of #202 is one additional cancellation, not added to this failure count.
+- Latest signed Release Artifact: ID `15304182981`, name `NOVA-Android-signed-release`, Build #202 attempt 2. ZIP size 74,812,770 bytes; SHA-256 `0c3e4735f1905c48bed87332741514b3388cff920a2e3174fc7664af2ac95b80`.
+- Downloaded APK: `app-release.apk`, 96,095,077 bytes; SHA-256 `76d38a5507e03d35e2e08e7c878b4e2725a756231a58fd4d2dcaeeeb770d0473`. ZIP integrity and APK ZIP structure passed; DEX, manifest, resources, and ABIs `arm64-v8a` and `x86_64` were inspected.
+- CI verified package `com.mohsen.nova`, versionCode `184`, versionName `15.14.3`, and signer certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3`, matching the permanent Release keystore.
+- Bootstrap #202 attempt 2 passed **446 tests, 2 warnings**; Android factor smoke and Android bridge synthetic smoke passed. Gradle reported `BUILD SUCCESSFUL in 58s`; package/signature check and Artifact upload passed.
+- Live #38 passed with four real assets: `asset_count=4`, `complete_watchlist=true`, `missing_assets=[]`, provenance validation `ok=true`, and no market, macro, or provider-fallback errors. Sources included TSETMC for the funds, Nobitex for BTC/ETH, NerkhAra for free-market FX, and Yahoo Finance/DXY context.
+- Live decision gate remains fail-closed: research labels differed (AYAR BUY; silver, BTC and ETH WAIT), but all four final decisions were blocked by `model:not_fitted`. No calibrated champion probability model is currently approved for these four instruments. Do not weaken the gate or present research labels as executable orders.
+- Work hours: not measured; no claim of 20 hours is made.
 
-## Remaining work
+## Cycle 6 — exact identity and uniqueness of the four required assets
 
-1. Verify the new workflow end-to-end, especially Android bridge synthetic smoke, Android factor smoke, Gradle Release assembly, package/version validation, and signature match.
-2. Download and inspect the new signed Release APK; verify artifact ZIP integrity and APK package, version, signer digest, ABI set, and file SHA-256.
-3. Re-run live four-asset diagnostic after the bundle commit and validate data source, quote units, timestamps, freshness, fallback flags and all four per-asset outputs.
-4. Audit TSETMC quote freshness/market-closed handling and zero/missing volume, trade count, day range, and NAV fields; do not treat a closing-price timestamp as proof that an active market is trading.
-5. Add and validate an independent, time-stamped live USD-free-market confirmation source. Keep the quote flagged as single-source when a second current source is unavailable.
-6. Audit cross-market timestamp alignment and stale-source tolerances across all Android and desktop data paths; forbid future joins.
-7. Validate per-asset news relevance, publisher quality, publication time, duplicates, and source attribution.
-8. Assess calibrated champion-model coverage for each asset and horizon using out-of-sample evidence only; do not weaken fail-closed risk gates just to produce BUY/SELL labels.
-9. Verify external AI evidence sanitization and independent second-opinion schemas across all provider routes.
-10. Verify demo/synthetic data cannot enter live analysis paths and that all live outputs remain read-only/paper-only.
-11. Continue distinct engineering cycles toward 20. A cycle counts only after a meaningful code change, relevant tests, successful signed Release build, package/signature verification, and downloadable Artifact. Live validation is required where the changed logic affects live data.
+Engineering commit: `78f088236de3caf63900d39a1b58fe193525e79e`.
+
+- Replaced substring-based watchlist validation in the Android engine with exact canonical asset matching.
+- Added duplicate, missing, unknown-symbol, and null-report diagnostics; exactly one each of AYAR, SILVER, BTC, and ETH is now required for a complete watchlist.
+- Connected the same strict validation result to the full-decision evidence gate.
+- Added regression coverage proving that duplicate BTC rows cannot stand in for ETH and that a lookalike such as `XBTC/USDT` is not accepted as BTC.
+- Bumped Android versionCode to 184 and versionName to 15.14.3.
+- Bootstrap #202 attempt 2: 446 passed, 2 warnings; Android factor and bridge smoke tests passed; signed Release build, package/version check, permanent signature match, and Artifact upload all passed.
+- Live #38 passed on the real four-asset watchlist and preserved source provenance. All final actions remained blocked because the calibrated probability model is not fitted.
+- Attempt 1 of Bootstrap #202 was cancelled after tests and the Bridge smoke passed, before Java/Android build. Attempt 2 was a continuation of the same engineering cycle, not a separate cycle.
+
+## Remaining work — next engineering sequence
+
+1. Mirror exact four-asset identity validation into root/Desktop `watchlist_analysis.py`; add a desktop-path regression test and ensure the main workflow covers it.
+2. Fix future-dated OHLCV/source timestamps in both copies of `market_quality.py` and both `_attach_source_quality` paths. Future data relative to the decision's `as_of` must not be clamped to age zero or scored as fresh.
+3. Add tests for unsorted history, latest timestamp selection, future timestamps, allowed clock skew, historical replay, and explicit source-quality diagnostics.
+4. Audit TSETMC freshness and session status, last-trade timestamp, zero/missing volume, day range, trade count, and NAV; do not infer active trading from a closing-price timestamp.
+5. Verify independent USD-free-market confirmation and keep single-source status explicit when a fresh second provider is unavailable.
+6. Continue cross-market timestamp, stale-source, and unit-alignment audits across Android and Desktop; reject future joins.
+7. Validate news recency, per-asset relevance, publisher reliability, duplicates, and source attribution.
+8. Build/validate calibrated champion-model coverage per asset and horizon using out-of-sample evidence only; retain fail-closed decision gates while coverage is absent.
+9. Continue AI evidence sanitization and independent second-opinion schema checks across every provider route.
+10. Verify synthetic/demo data cannot leak into live analysis and that all outputs remain read-only/paper-only.
+11. Continue distinct engineering cycles toward 20. Every counted cycle needs an engineering change, relevant tests, signed Release build, package/signature verification, downloadable Artifact, and live validation where the changed logic affects live data.
+
+## Accounting rules
+
+A cycle counts only when a distinct meaningful code change is committed, relevant tests pass, an Android APK is built and package/signature checks pass, and a downloadable Artifact exists. Live validation is required where applicable. Re-runs without a new engineering change do not count as new cycles. Failed attempts and cancellations are tracked separately. No elapsed time is translated into claimed work hours.
 
 
 ## Cycle 1 — partial-evidence research and point-in-time news diagnostics
@@ -103,7 +115,7 @@ Findings and changes:
 - Root desktop router now reuses `ai_second_opinion._sanitize_external_evidence`, sanitizes before prompt construction, and passes the same cleaned evidence object to every provider, including Gemini.
 - CI path filters now include `ai_router.py`, `ai_second_opinion.py`, and `test_ai_provider_chain.py`, preventing this class of desktop-only regression from escaping the Android bootstrap test workflow.
 - Existing tests cover nested probability, bot score, recommendation, risk gate, decision_result and derived_evidence removal while preserving raw prices, volume, market regime and news.
-- Bootstrap #137 result: pending verification; do not count cycle 5 until tests, Android build, package/signature checks and artifact download all pass.
+- Validation checkpoint: the consolidated implementation is covered by Bootstrap #201 (`46245467037`) and Live #37 (`46245467030`), both successful on the integrated source bundle. The following four-asset identity work is recorded separately as Cycle 6.
 
 ## Remaining engineering work
 

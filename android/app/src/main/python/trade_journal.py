@@ -544,7 +544,10 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
                                 final_frac=max(0.15, min(0.25, holdout_frac)),
                                 purge_days=purge_days, embargo_days=(embargo_days if embargo_days > 0 else None), seed=20260818 + len(group))
         reports.append({"context": key, **{k: v for k, v in result.items() if k not in {"weights"}}})
-        if result.get("status") in {"updated", "rejected_challenger"}:
+        # Persist only a genuinely promoted challenger. A rejected first
+        # candidate is not a champion; a rejected later candidate must leave its
+        # incumbent byte-for-byte intact.
+        if result.get("status") == "updated":
             updated_contexts[key] = result
 
     promoted = [r for r in reports if r.get("status") == "updated"]

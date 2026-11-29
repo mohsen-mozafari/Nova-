@@ -2268,3 +2268,24 @@ def test_ai_health_probe_skips_cleanly_when_no_provider_is_configured(monkeypatc
 
     assert result.status == "SKIP"
     assert "save at least one API key" in result.detail
+
+
+def test_news_page_auto_load_retries_after_global_busy_state_clears():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert "LaunchedEffect(page, newsAsset, coreReady, busy)" in source
+    assert "lastNewsAutoKey != newsAsset" in source
+    assert 'lastNewsAutoKey = ""' in source
+    assert 'PythonBridge.call("news_json", newsAsset, 40)' in source
+
+
+def test_news_page_auto_load_marks_request_before_busy_recomposition():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    state_mark = source.index("lastNewsAutoKey = newsAsset")
+    request = source.index('PythonBridge.call("news_json", newsAsset, 40)')
+    assert state_mark < request

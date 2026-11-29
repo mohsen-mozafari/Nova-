@@ -181,6 +181,8 @@ private fun NovaApp() {
     var webJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "web.json")) }
     var updateJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "updates.json")) }
     var activityJson by remember { mutableStateOf("") }
+    var lastNewsAutoKey by remember { mutableStateOf("") }
+    var lastReportAutoLoad by remember { mutableStateOf(false) }
 
     var geminiKey by remember { mutableStateOf(SecretVault.get(context, "gemini") ?: "") }
     var xaiKey by remember { mutableStateOf(SecretVault.get(context, "xai") ?: "") }
@@ -382,11 +384,22 @@ private fun NovaApp() {
         }
     }
 
-    LaunchedEffect(page, newsAsset, coreReady) {
-        if (coreReady && !busy && page == NovaPage.NEWS) {
+    LaunchedEffect(page, newsAsset, coreReady, busy) {
+        // Do not lose the one-shot auto-load when another task is busy during
+        // navigation. Re-run as soon as busy becomes false, and mark the key
+        // before scheduling task() so its busy=true recomposition cannot launch
+        // a duplicate request.
+        if (page != NovaPage.NEWS) {
+            lastNewsAutoKey = ""
+        } else if (coreReady && !busy && lastNewsAutoKey != newsAsset) {
+            lastNewsAutoKey = newsAsset
             task({ PythonBridge.call("news_json", newsAsset, 40) }) { newsJson = it }
         }
-        if (coreReady && !busy && page == NovaPage.REPORT) {
+
+        if (page != NovaPage.REPORT) {
+            lastReportAutoLoad = false
+        } else if (coreReady && !busy && !lastReportAutoLoad) {
+            lastReportAutoLoad = true
             task({ PythonBridge.call("activity_log_json", 60) }) { activityJson = it }
         }
     }

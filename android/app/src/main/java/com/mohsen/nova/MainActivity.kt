@@ -1226,7 +1226,10 @@ private fun humanModelHealth(raw: String): String {
         "ok" -> "مدل آموزش‌دیده و ارزیابی‌شده"
         "not_fitted" -> "مدل احتمال هنوز آموزش‌دیده یا منتخب نشده است"
         "uncalibrated" -> "مدل هنوز با نمونه‌های مستقل کالیبره نشده است"
-        "insufficient_oos" -> "نمونهٔ مستقل خارج از آموزش کافی نیست"
+        "insufficient_oos" -> "نمونهٔ مستقل خارج از آموزش برای ارزیابی این افق کافی نیست"
+        "profit_insufficient_oos" -> "مدل سودآوری نمونهٔ مستقل کافی برای ارزیابی ندارد"
+        "profit_uncalibrated" -> "مدل برآورد سودآوری هنوز کالیبره نشده است"
+        "profit_poor_calibration" -> "خطای کالیبراسیون مدل سودآوری بیش از حد مجاز است"
         "probability_missing_or_invalid" -> "خروجی احتمال خالی یا خارج از بازهٔ معتبر است"
         "weak_selection_auc" -> "قدرت تفکیک مدل در ارزیابی مستقل کافی نیست"
         "no_selection_brier_skill" -> "مدل در معیار خطای احتمال از خط مبنا بهتر نیست"
@@ -1243,6 +1246,7 @@ private fun humanRiskGate(raw: String): String {
     val value = raw.lowercase()
     return when {
         "blocked:model:" in value -> humanModelHealth(value.substringAfter("blocked:model:"))
+        "blocked:evidence_gate" in value -> "کنترل کامل بودن گزارش چهار دارایی عبور نکرده است؛ نتیجهٔ این نوبت صبر است."
         "blocked:data_quality" in value -> "کیفیت یا تازگی دادهٔ این دارایی به حد لازم نرسیده است."
         "blocked:market:" in value -> "وضعیت بازار یا زمان مجاز معامله تأیید نشده است."
         "blocked:extreme_volatility" in value -> "نوسان نسبت به خط پایهٔ اخیر غیرعادی است؛ فعلاً ورود نکن."
@@ -1287,6 +1291,14 @@ private fun readableDiagnosticError(raw: String): String {
         "timeout" in value || "timed out" in value -> "سرویس در مهلت تعیین‌شده پاسخ نداد؛ اتصال یا زمان پاسخ را بررسی کن."
         "connectionerror" in value || "name resolution" in value || "name or service not known" in value -> "اتصال به سرویس برقرار نشد؛ اینترنت یا دسترسی شبکه را بررسی کن."
         "sslerror" in value || "certificate verify failed" in value -> "اعتبارسنجی اتصال امن سرویس ناموفق بود."
+        "four_asset_reports_incomplete" in value || "required_assets_missing" in value ->
+            "گزارش یک یا چند دارایی اصلی کامل نیست؛ برای همهٔ نمادها فعلاً صبر ثبت می‌شود."
+        "not_fitted" in value || "no champion model" in value ->
+            "مدل احتمالاتی آموزش‌دیده و منتخب برای این نماد/افق ثبت نشده است."
+        "uncalibrated" in value ->
+            "مدل آموزش‌دیده است، اما ارزیابی کالیبراسیون مستقل را نگذرانده است."
+        "insufficient_oos" in value ->
+            "نمونهٔ خارج از آموزش برای اعتبارسنجی مدل کافی نیست."
         "empty" in value || "no candles" in value || "no data" in value -> "سرویس داده‌ای برای این نماد یا بازه برنگرداند."
         else -> raw.take(280).ifBlank { "علت فنی از سوی سرویس گزارش نشده است." }
     }

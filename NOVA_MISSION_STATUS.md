@@ -17,10 +17,13 @@ Mission scope: Android four-asset analysis (gold fund, silver fund, BTC, ETH), d
 | #221 / 46283758222 | 89b4f4ade2363fe4fee7abee96af6e5c0e5e63b0 | Superseded while fixing missing Compose annotation | Cancelled | Failed |
 | #222 / 46284064797 | 29bfb223fcdc9bcf4d175e3ced7723516b54439b | Superseded by serializer/action-type fix | Cancelled | Failed |
 | #223 / 46284308288 | 0a0428fb037b50927524ce28ac9fb55fcab428b6 | Passed; signed APK verified and uploaded (artifact 15319054213) | 492 passed, 1 failed (fixture omitted train_all_horizons stub) | Failed |
+| #224 / 46285135641 | 2314c47115e3eeeb37487eac981a0c43b90513b8 | Passed; signed APK verified and uploaded (artifact 15320185919) | 494 passed, 2 warnings; factor engine, synthetic bridge, live 4-asset analysis all passed | **Success** |
 
-Qualifying complete cycles: 0 of 20. A workflow is not counted as a successful cycle until the complete Actions run succeeds and the resulting signed APK is independently inspected. No 20-cycle or 20-hour claim is made.
+Qualifying complete cycles: 1 of 20. Workflow #224 is the first complete passing cycle in this session. A workflow is not counted as a successful cycle until the complete Actions run succeeds and the resulting signed APK is independently inspected. No 20-cycle or 20-hour claim is made.
 
 ## Latest source changes
+
+Workflow #224 completed successfully: 494 regression tests passed (2 warnings), Python compilation passed, Android factor-engine smoke passed, synthetic Android bridge smoke passed, and APK-equivalent live analysis passed for all four assets. Both jobs and the full workflow concluded SUCCESS.
 
 - Only a fitted, calibrated, finite probability in [0, 1] is allowed through the Android watchlist probability attachment.
 - An unavailable/unfitted probability model no longer reuses a technical factor score as a second independent model vote.
@@ -39,6 +42,7 @@ Qualifying complete cycles: 0 of 20. A workflow is not counted as a successful c
 
 ## Artifact and remaining tasks
 
-- Latest downloaded and inspected artifact: workflow #223, artifact ID 15319054213, extracted to /mnt/data/NOVA-Android-decision-summary.apk; 96,160,937 bytes; SHA-256 85a3faedacdeac5268fed2909bae6debae82c1ffd70c1eb3a98497bdf930874a. APK zip integrity passed locally; GitHub Actions package/version/signature verification passed. Full regression workflow failed only on the test fake import described above.
+- Latest downloaded and inspected artifact: workflow #224, artifact ID 15320185919, extracted to /mnt/data/NOVA-Android-horizon-diagnostics.apk; 96,161,005 bytes; SHA-256 0867a717dd929e2d254ea0f37bf08442eea730e9b03f9db3f3bd44cae5458426. APK zip integrity and v2 signing block passed local inspection; GitHub Actions package/version/permanent-certificate verification passed. Package com.mohsen.nova, versionCode 196, versionName 15.15.5. Full regression workflow failed only on the test fake import described above.
 - Earlier verified-but-pre-fix APK: workflow #217 artifact ID 15317772868; extracted locally as NOVA-Android.apk, SHA-256 f0a03de9a69678571b722005495f0e5b573197709789fbca022dec0ef30580da. It predates the engine hardening commit and is not the latest corrected APK.
-- Next: connect and sanitize the three-horizon model registry payload; add explicit per-horizon eligibility and error diagnostics; repair the one fixture import; rerun complete Actions and APK build; then continue four-asset live/read-only smoke checks and data/model review.
+- Live #224 outcomes: all four assets produced explicit WAIT. Reasons: all four lacked a fitted, calibrated Champion probability model (risk_gate=blocked:model:not_fitted). Gold and silver chart evidence coverage was 0.60, with news/web absent or below quality threshold; BTC/ETH coverage was 0.85 with small chart/news directional scores and no asset-specific web score. Data/source validation passed for all four. Gold/silver used verified TSETMC trade quotes; BTC/ETH used live Nobitex quotes; the USD/USDT FX pair was fresh in IRR-to-Toman units and USDT was cross-checked by Bitpin at 0.238% divergence. This run does not establish a BUY or SELL signal; it establishes that WAIT is the only model-valid action with the currently absent Champion models.
+- Next: improve remaining Persian diagnostics; design an explicit research-only four-asset model training/validation workflow that persists only Champions passing OOS/calibration gates; inspect how its outputs can be delivered safely into Android model registry; continue signed APK validation cycles.

@@ -1513,6 +1513,10 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "humanAgreement(" in source and "humanVolatility(" in source
     assert "not_fitted" in source and "partial" in source and "normal" in source
     assert "احتمال سود یا تضمین بازده نیستند" in source
+    assert "blocked:evidence_gate" in source
+    assert "مدل احتمالاتی آموزش‌دیده و منتخب" in source
+    assert "نمونهٔ خارج از آموزش برای اعتبارسنجی مدل کافی نیست" in source
+    assert "مدل برآورد سودآوری هنوز کالیبره نشده است" in source
 
 def test_android_watchlist_validation_requires_exact_unique_asset_identities():
     """Four rows must represent the four distinct instruments, not substring matches."""

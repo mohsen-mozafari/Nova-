@@ -211,6 +211,13 @@ def test_probability_research_path_persists_candidates_and_rereads_champions(mon
     def train(symbol, frame, **kwargs):
         calls["train"] = (symbol, kwargs)
         return {
+            "completion_status": "partial",
+            "candidate_count": 1,
+            "promoted_count": 1,
+            "horizon_errors": {
+                "SHORT": "insufficient_training_samples",
+                "LONG": "feature_matrix_unavailable",
+            },
             "results": {
                 "MEDIUM": {
                     "model": {"fitted": True, "calibrated": True, "oos_samples": 140,
@@ -252,6 +259,11 @@ def test_probability_research_path_persists_candidates_and_rereads_champions(mon
     assert report.metadata["training_mode"] == "research_candidate_training_then_champion_inference"
     assert report.metadata["horizon_training"]["MEDIUM"]["promoted"] is True
     assert report.metadata["horizon_training"]["MEDIUM"]["candidate_version"] == "candidate-123"
+    assert report.metadata["horizon_training_status"] == "partial"
+    assert report.metadata["horizon_training"]["SHORT"]["reasons"] == ["insufficient_training_samples"]
+    assert report.metadata["horizon_training"]["LONG"]["reasons"] == ["feature_matrix_unavailable"]
+    assert report.metadata["probability_horizon_errors"]["TRAINING_SHORT"] == "insufficient_training_samples"
+    assert report.metadata["probability_horizon_errors"]["TRAINING_LONG"] == "feature_matrix_unavailable"
 
 
 def test_probability_training_is_not_enabled_by_default_or_outside_research(monkeypatch):
@@ -287,3 +299,84 @@ def test_probability_training_is_not_enabled_by_default_or_outside_research(monk
 
     assert calls["train"] == 0
     assert "research_fit_requires" in blocked.metadata["probability_model"]["error"]
+
+
+
+def test_model_service_persists_partial_and_fully_failed_horizon_diagnostics(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    import pandas as pd
+
+    runtime = types.ModuleType("runtime_config")
+    runtime.DECISION_MODE = "research"
+    runtime.ALLOW_LIVE_TRAINING = True
+    runtime.MODEL_TRAINING_DIR = str(tmp_path)
+    runtime.RESEARCH_LEDGER_PATH = str(tmp_path / "research_ledger.jsonl")
+    monkeypatch.setitem(sys.modules, "runtime_config", runtime)
+
+    horizon_specs = (
+        SimpleNamespace(code="SHORT", days=2),
+        SimpleNamespace(code="MEDIUM", days=10),
+        SimpleNamespace(code="LONG", days=30),
+    )
+    fitted_model = {
+        "horizon": 10,
+        "horizon_spec": {"value": 10},
+        "fitted": True,
+        "calibrated": True,
+        "oos_samples": 120,
+        "selection_auc": 0.60,
+        "selection_brier_skill_score": 0.03,
+    }
+    fit_state = {"all_failed": False}
+    fake_multi = types.ModuleType("multi_horizon")
+    fake_multi.default_specs = lambda: horizon_specs
+    def fit_all(*args, **kwargs):
+        if fit_state["all_failed"]:
+            return {
+                "horizon_models": {},
+                "horizon_errors": {
+                    "SHORT": "insufficient_training_samples",
+                    "MEDIUM": "feature_matrix_unavailable",
+                    "LONG": "no_valid_champion_candidate",
+                },
+            }
+        return {
+            "horizon_models": {"MEDIUM": dict(fitted_model)},
+            "horizon_errors": {
+                "SHORT": "insufficient_training_samples",
+                "LONG": "no_valid_champion_candidate",
+            },
+        }
+    fake_multi.fit_all_horizons = fit_all
+    monkeypatch.setitem(sys.modules, "multi_horizon", fake_multi)
+
+    fake_registry = types.ModuleType("model_registry")
+    fake_registry.register = lambda *args, **kwargs: "candidate-medium"
+    fake_registry.promote_candidate = lambda *args, **kwargs: {
+        "promoted": True, "candidate_version": "candidate-medium", "reasons": []
+    }
+    fake_registry.score_champion_latest = lambda *args, **kwargs: None
+    fake_registry.load_champion = lambda *args, **kwargs: None
+    monkeypatch.setitem(sys.modules, "model_registry", fake_registry)
+
+    fake_pit = types.ModuleType("pit_utils")
+    fake_pit.dataframe_hash = lambda frame: "dataset-hash"
+    monkeypatch.setitem(sys.modules, "pit_utils", fake_pit)
+
+    service = _load_android_module("model_service")
+    frame = pd.DataFrame({"date": pd.to_datetime(["2026-11-20", "2026-11-29"], utc=True)})
+
+    partial = service.train_all_horizons("BTC/Nobitex", frame)
+    assert partial["completion_status"] == "partial"
+    assert partial["candidate_count"] == 1
+    assert partial["promoted_count"] == 1
+    assert partial["horizon_errors"]["SHORT"] == "insufficient_training_samples"
+    assert partial["horizon_errors"]["LONG"] == "no_valid_champion_candidate"
+    assert partial["expected_horizons"] == ["SHORT", "MEDIUM", "LONG"]
+
+    fit_state["all_failed"] = True
+    failed = service.train_all_horizons("ETH/Nobitex", frame)
+    assert failed["completion_status"] == "failed"
+    assert failed["candidate_count"] == 0
+    assert failed["promoted_count"] == 0
+    assert failed["horizon_errors"]["MEDIUM"] == "feature_matrix_unavailable"

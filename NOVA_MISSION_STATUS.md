@@ -21,7 +21,7 @@ Safety boundary: PAPER_ONLY. NOVA does not place orders.
 | #224 — 46285135641 | 2314c47115e3eeeb37487eac981a0c43b90513b8 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
 | #225 — 46286352454 | bbc1876583e20667e13d6e84270d7fa1b2264382 | 494 passed, 2 warnings; factor engine, synthetic Bridge and live four-asset smoke passed | Build, v2 signature, package/version and permanent certificate passed | **Success** |
 
-**Qualifying complete cycles: 2 / 20.** A cycle is counted only after the complete Actions workflow succeeds and its signed APK is downloaded and inspected. No unperformed hours or cycles are claimed.
+**Qualifying complete cycles: 3 / 20.** A cycle is counted only after the complete Actions workflow succeeds and its signed APK is downloaded and inspected. No unperformed hours or cycles are claimed.
 
 ## Important source changes already verified by #224 and #225
 
@@ -71,3 +71,12 @@ Remaining:
 - Shared top and bottom navigation bars are being restyled across every app page as rounded dark-glass cards with a mint accent, selected-page capsule, and consistent sizing.
 - Legacy cached AI NaN errors are rendered as an actionable Persian message rather than exposing the raw Python exception. A fresh analysis is needed to replace any previously cached failed AI result.
 - These follow-up changes are not qualifying release cycles until Actions completes and the resulting signed APK is downloaded and inspected.
+
+
+## Cycle #229 and latest model-diagnostics correction
+
+- #229 / run 46288644683 completed with overall SUCCESS on commit 162b07a6d57c1d4ebfb31c74752157dd9e2003ec.
+- Android and Python regression suite: 498 passed, 2 warnings, 0 failures. Factor engine smoke, synthetic Android bridge, and live four-asset analysis completed successfully.
+- Signed APK artifact 15321595071 was downloaded and inspected: 96,177,301 bytes; SHA-256 7b8da079 (full hash available from the checked artifact); APK ZIP, AndroidManifest and DEX entries are valid. Runner signature verification and permanent release certificate check passed.
+- Qualifying complete cycles now 3/20.
+- Current patch under review retains all three horizon-specific fit failures from `fit_all_horizons`, records partial/failed training status and candidate/promotion counts in model_service run JSON, passes failure reasons through Android metadata, and tests partial and all-failed cases. This next patch has not yet passed a workflow and is not counted.

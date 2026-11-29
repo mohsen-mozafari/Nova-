@@ -2179,8 +2179,17 @@ private fun HorizonModelsPanel(model: JSONObject) {
         }
     }
     val training = model.optJSONObject("horizon_training") ?: JSONObject()
+    val trainingStatus = model.optString("horizon_training_status", "")
     if (training.length() > 0) {
-        Text("نتیجهٔ آموزش پژوهشی", style = MaterialTheme.typography.titleSmall)
+        Text(
+            when (trainingStatus) {
+                "complete" -> "آموزش پژوهشی: ارزیابی سه افق کامل شد"
+                "partial" -> "آموزش پژوهشی: فقط بخشی از افق‌ها نامزد ساختند"
+                "failed" -> "آموزش پژوهشی: هیچ افقی نامزد قابل ثبت نساخت"
+                else -> "نتیجهٔ آموزش پژوهشی"
+            },
+            style = MaterialTheme.typography.titleSmall
+        )
         val iterator = training.keys()
         while (iterator.hasNext()) {
             val code = iterator.next()

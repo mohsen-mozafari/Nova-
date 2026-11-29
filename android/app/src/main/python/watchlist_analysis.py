@@ -66,7 +66,25 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
                     report.symbol, price_df, extra_features=extra_features,
                     cost_bps=cost_bps, promote=True, dataset_label="explicit_asset_research",
                 )
-                for code, item in (training_run.get("results") or {}).items():
+                training_errors = {
+                    str(code): str(reason)
+                    for code, reason in (training_run.get("horizon_errors") or {}).items()
+                }
+                training_results = training_run.get("results") or {}
+                for code in ("SHORT", "MEDIUM", "LONG"):
+                    item = training_results.get(code)
+                    if item is None:
+                        reason = training_errors.get(code, "model_not_generated_without_reported_reason")
+                        training_diagnostics[code] = {
+                            "promoted": False,
+                            "candidate_version": "",
+                            "oos_samples": 0,
+                            "selection_auc": None,
+                            "selection_brier_skill_score": None,
+                            "error": reason,
+                            "reasons": [reason],
+                        }
+                        continue
                     model_meta = item.get("model") or {}
                     promotion = item.get("promotion") or {}
                     training_diagnostics[str(code)] = {
@@ -75,8 +93,12 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
                         "oos_samples": int(model_meta.get("oos_samples", 0) or 0),
                         "selection_auc": model_meta.get("selection_auc"),
                         "selection_brier_skill_score": model_meta.get("selection_brier_skill_score"),
-                        "reasons": list(promotion.get("reasons") or []),
+                        "error": training_errors.get(str(code), ""),
+                        "reasons": list(promotion.get("reasons") or ([training_errors[str(code)]] if str(code) in training_errors else [])),
                     }
+                report.metadata["horizon_training_status"] = str(training_run.get("completion_status") or "unknown")
+                report.metadata["horizon_training_candidate_count"] = int(training_run.get("candidate_count", len(training_results)) or 0)
+                report.metadata["horizon_training_promoted_count"] = int(training_run.get("promoted_count", 0) or 0)
             except Exception as exc:
                 training_diagnostics["all"] = {
                     "promoted": False,
@@ -106,8 +128,14 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
         report.metadata["decision_mode"] = str(DECISION_MODE).lower()
         report.metadata["probability_models_by_horizon"] = all_meta.get("horizon_models", {})
         merged_errors = dict(all_meta.get("horizon_errors") or {})
+        training_errors = {
+            str(code): str(reason)
+            for code, reason in (locals().get("training_errors", {}) or {}).items()
+        }
+        for code, reason in training_errors.items():
+            merged_errors[f"TRAINING_{code}"] = reason
         for code, diagnostic in training_diagnostics.items():
-            if not diagnostic.get("promoted"):
+            if not diagnostic.get("promoted") and code not in training_errors:
                 reasons = diagnostic.get("reasons") or [diagnostic.get("error") or "candidate_not_promoted"]
                 merged_errors[f"TRAINING_{code}"] = "candidate_not_promoted: " + ", ".join(map(str, reasons))
         report.metadata["probability_horizon_errors"] = merged_errors

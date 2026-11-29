@@ -13,7 +13,13 @@ def train_all_horizons(symbol, df, *, extra_features=None, cost_bps=None, promot
     guard_live_training("train")
     meta=fit_all_horizons(df, extra_features=extra_features, cost_bps=cost_bps)
     results={}
-    for code,m in (meta.get("horizon_models") or {}).items():
+    expected_horizons = tuple(spec.code for spec in default_specs())
+    horizon_models = meta.get("horizon_models") or {}
+    horizon_errors = {str(code): str(reason) for code, reason in (meta.get("horizon_errors") or {}).items()}
+    for code in expected_horizons:
+        if code not in horizon_models and code not in horizon_errors:
+            horizon_errors[code] = "model_not_generated_without_reported_reason"
+    for code,m in horizon_models.items():
         hspec=m.get("horizon_spec") or {}; horizon=int(m.get("horizon",hspec.get("value",1)))
         m["training_dataset_hash"]=dataframe_hash(df)
         try:
@@ -28,9 +34,15 @@ def train_all_horizons(symbol, df, *, extra_features=None, cost_bps=None, promot
                 m.setdefault("label_end", m.get("label_end") or m.get("training_end"))
         except Exception:
             pass
-        version=register(symbol,horizon,m,horizon_spec=None,dataset_hash=m.get("dataset_hash"),feature_schema_hash=m.get("feature_schema_hash"),role="candidate",artifacts=m.get("_artifacts"))
-        m["model_version"]=version
-        promo=promote_candidate(version,m,symbol=symbol,horizon=horizon) if promote else {"promoted":False,"reasons":["promotion_disabled"]}
+        try:
+            version=register(symbol,horizon,m,horizon_spec=None,dataset_hash=m.get("dataset_hash"),feature_schema_hash=m.get("feature_schema_hash"),role="candidate",artifacts=m.get("_artifacts"))
+            m["model_version"]=version
+            promo=promote_candidate(version,m,symbol=symbol,horizon=horizon) if promote else {"promoted":False,"reasons":["promotion_disabled"]}
+        except Exception as exc:
+            reason=f"{type(exc).__name__}: {exc}"[:500]
+            horizon_errors[str(code)] = "candidate_registry_error: " + reason
+            results[str(code)]={"model":m,"promotion":{"promoted":False,"reasons":["candidate_registry_error",reason]}}
+            continue
         try:
             from research_ledger import record_experiment
             from VERSION import __version__ as code_version
@@ -51,8 +63,27 @@ def train_all_horizons(symbol, df, *, extra_features=None, cost_bps=None, promot
         except Exception:
             pass
         results[code]={"model":m,"promotion":promo}
-    run={"status":"ok","symbol":symbol,"dataset_hash":dataframe_hash(df),"results":results}
-    out=Path(MODEL_TRAINING_DIR)/f"run_{symbol.replace('/','_')}_{dataframe_hash(df)[:12]}.json"; out.write_text(json.dumps(run,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
+    candidate_count = len(results)
+    promoted_count = sum(1 for item in results.values() if (item.get("promotion") or {}).get("promoted"))
+    if not results:
+        completion_status = "failed"
+    elif horizon_errors or candidate_count < len(expected_horizons):
+        completion_status = "partial"
+    else:
+        completion_status = "complete"
+    run={
+        "status":"ok",  # retain the legacy run-envelope status for older readers
+        "completion_status":completion_status,
+        "symbol":symbol,
+        "dataset_hash":dataframe_hash(df),
+        "expected_horizons":list(expected_horizons),
+        "candidate_count":candidate_count,
+        "promoted_count":promoted_count,
+        "horizon_errors":horizon_errors,
+        "results":results,
+    }
+    out=Path(MODEL_TRAINING_DIR)/f"run_{symbol.replace('/','_')}_{dataframe_hash(df)[:12]}.json"
+    out.write_text(json.dumps(run,ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     return run
 
 def infer_all_horizons(symbol, df, *, extra_features=None, allow_degraded=False, selected_horizon_days=None, as_of=None):

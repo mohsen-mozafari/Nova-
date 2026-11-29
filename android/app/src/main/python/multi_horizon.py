@@ -53,7 +53,23 @@ def fit_all_horizons(df, *, specs=None, extra_features=None, cost_bps=None) -> d
         except Exception as exc:
             errors[spec.code] = str(exc)
     if not result:
-        raise ValueError(f"هیچ مدل افقی قابل استفاده ساخته نشد: {errors}")
+        # Return the per-horizon failure detail as structured data. Raising here
+        # used to collapse three independent reasons into one opaque exception,
+        # which the Android research panel could not attribute to each horizon.
+        for spec in specs:
+            errors.setdefault(spec.code, "no_model_generated")
+        return {
+            "fitted": False,
+            "calibrated": False,
+            "probability_up": None,
+            "horizon_models": {},
+            "horizon_errors": errors,
+            "horizon_count": 0,
+            "horizon_weights": {},
+            "horizon_directions": {},
+            "training_status": "failed",
+            "trained_in_live_path": False,
+        }
     canonical = dict(result.get("MEDIUM") or result.get("SHORT") or result.get("LONG") or {})
     # Horizon consensus is weighted by empirical OOS quality, not by model confidence.
     def healthy(m):

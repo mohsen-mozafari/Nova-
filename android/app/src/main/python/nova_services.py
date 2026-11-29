@@ -233,6 +233,9 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     probability_model_payload["horizon_models"] = horizon_models
     probability_model_payload["horizon_errors"] = _safe_json(raw_horizon_errors)
     probability_model_payload["horizon_training"] = _safe_json(metadata.get("horizon_training") or {})
+    probability_model_payload["horizon_training_status"] = str(metadata.get("horizon_training_status") or "")
+    probability_model_payload["horizon_training_candidate_count"] = int(metadata.get("horizon_training_candidate_count", 0) or 0)
+    probability_model_payload["horizon_training_promoted_count"] = int(metadata.get("horizon_training_promoted_count", 0) or 0)
     probability_model_payload["selected_horizon"] = str(
         metadata.get("selected_horizon") or probability_model.get("horizon_code") or ""
     )

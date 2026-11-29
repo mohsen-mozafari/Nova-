@@ -1,7 +1,7 @@
 """End-to-end four-asset watchlist: AYAAR, configured silver ETF, BTC, ETH."""
 import argparse,hashlib
 import pandas as pd
-from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features
+from data_fetcher import fetch_tse_fund,fetch_global_metal,fetch_usd_index,fetch_nobitex,fetch_usd_irr_proxy,fetch_nobitex_dual_watchlist,generate_synthetic_data,build_cross_market_features,fetch_usdt_irr_proxy,fetch_usd_irr_market_history
 from multi_horizon import fit_all_horizons
 from instrument_registry import resolve
 from multi_factor import analyze_gold_silver_fund,analyze_crypto
@@ -216,11 +216,13 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
     reports=[]
     try: usd=generate_synthetic_data(seed=103,drift=-.0001,vol=.004,start_price=100) if use_synthetic else fetch_usd_index()
     except Exception as e: print("DXY رد شد:",e); usd=None
-    try: fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usd_irr_proxy()
-    except Exception as e: print("USDTIRT رد شد:",e); fx=None
+    try: fx=generate_synthetic_data(seed=104,drift=.002,vol=.01,start_price=60000) if use_synthetic else fetch_usdt_irr_proxy(days_back=180)
+    except Exception as e: print("USDT/IRT مستقل در دسترس نبود:",e); fx=None
+    try: usd_irr=generate_synthetic_data(seed=105,drift=.001,vol=.008,start_price=58000) if use_synthetic else fetch_usd_irr_market_history(days_back=180)
+    except Exception as e: print("USD آزاد در دسترس نبود:",e); usd_irr=None
     required_failures=[]
     try:
-        fund=generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار"); metal=generate_synthetic_data(seed=102,drift=.0006,vol=.008,start_price=2000) if use_synthetic else fetch_global_metal("GC=F"); r=analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False); _attach_source_quality(r,market="عیار",fund=fund,global_metal=metal,usd=usd,fx=fx); r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1])}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
+        fund=generate_synthetic_data(seed=101,drift=.0015,vol=.012,start_price=50000) if use_synthetic else fetch_tse_fund("عیار"); metal=generate_synthetic_data(seed=102,drift=.0006,vol=.008,start_price=2000) if use_synthetic else fetch_global_metal("GC=F"); r=analyze_gold_silver_fund("عیار (طلا)",fund,metal,usd,fx,use_news,as_of=pd.to_datetime(fund["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr); from cost_model import round_trip_cost_bps; _attach_probability(r,fund,horizon_days,cost_bps=round_trip_cost_bps("عیار"),research_fit=False); _attach_source_quality(r,market="عیار",fund=fund,global_metal=metal,usd=usd,fx_usdt_irt=fx,usd_free_market_irt=usd_irr); r.metadata["data_sources"]={"usd_free_market_irt":usd_irr.attrs.get("provider") if usd_irr is not None else None,"usdt_irt":fx.attrs.get("provider") if fx is not None else None}; r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"metal_last":float(metal.close.iloc[-1]),"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None else None}; r.metadata["_ai_price_history"]=fund.tail(168).copy(); reports.append((r,float(fund.close.iloc[-1])))
     except Exception as e:
         required_failures.append(f"عیار:{e}"); print("عیار رد شد:",e)
     try:
@@ -231,11 +233,11 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
         if use_synthetic:
             btc_usdt=generate_synthetic_data(180,seed=301,drift=.0008,vol=.02,start_price=60000); btc_irt=generate_synthetic_data(180,seed=302,drift=.0008,vol=.02,start_price=3_600_000_000); eth_usdt=generate_synthetic_data(180,seed=401,drift=.0006,vol=.025,start_price=3000); eth_irt=generate_synthetic_data(180,seed=402,drift=.0008,vol=.025,start_price=180_000_000)
         else:
-            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=d["USDTIRT"]
+            d=fetch_nobitex_dual_watchlist(); btc_usdt=d["BTCUSDT"]; btc_irt=d["BTCIRT"]; eth_usdt=d["ETHUSDT"]; eth_irt=d["ETHIRT"]; fx=fx if fx is not None else d["USDTIRT"]
         d={"BTCUSDT":btc_usdt,"BTCIRT":btc_irt,"ETHUSDT":eth_usdt,"ETHIRT":eth_irt,"USDTIRT":fx}
         cross=build_cross_market_features(d)
         for asset,usdt,irt in (("BTC",btc_usdt,btc_irt),("ETH",eth_usdt,eth_irt)):
-            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
+            r=analyze_crypto(f"{asset}/Nobitex",usdt,use_news,use_orderbook and not use_synthetic and f"{asset}USDT",irt,fx,as_of=pd.to_datetime(irt["date"].iloc[-1],utc=True,errors="coerce"),horizon_days=horizon_days,usd_free_market_df=usd_irr); extras=_cross_features_for_price(irt,cross,asset); _attach_probability(r,irt,horizon_days,extra_features=extras,cost_bps=round_trip_cost_bps(f"{asset}IRT"),research_fit=False); _attach_source_quality(r,market="nobitex",usdt=usdt,irt=irt,fx=fx); r.metadata["quotes"]={"USDT":float(usdt.close.iloc[-1]),"IRT_toman":float(irt.close.iloc[-1])}; r.metadata["cross_market_latest"]=cross.iloc[-1].to_dict() if not cross.empty else {}; r.metadata["_ai_price_history"]=irt.tail(168).copy(); r.metadata["_ai_cross_history"]=cross.tail(120).copy(); reports.append((r,float(irt.close.iloc[-1])))
     except Exception as e: print("کریپتو دو-قیمتی رد شد:",e)
     validation = validate_required_assets(reports)
     if strict_required_assets and not validation["ok"]:

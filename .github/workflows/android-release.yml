@@ -42,16 +42,12 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
         run: |
           test -n "$KEYSTORE_B64" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_BASE64 repository secret"; exit 1; }
           test -n "$STORE_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_PASSWORD repository secret"; exit 1; }
-          test -n "$KEY_ALIAS" || { echo "::error::Missing NOVA_ANDROID_KEY_ALIAS repository secret"; exit 1; }
-          test -n "$KEY_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEY_PASSWORD repository secret"; exit 1; }
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
@@ -85,12 +81,25 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/nova-release.jks"
+          EXPECTED_KEYSTORE_SHA256="0071360b6377394c860e08a87332e169dc17bba3796faec2adbf052b6c9bf014"
+          KEY_ALIAS="nova-release"
+          KEY_PASSWORD="$STORE_PASSWORD"
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
           test -s "$KEYSTORE_PATH"
+          ACTUAL_KEYSTORE_SHA256="$(sha256sum "$KEYSTORE_PATH" | awk '{print $1}')"
+          if [ "$ACTUAL_KEYSTORE_SHA256" != "$EXPECTED_KEYSTORE_SHA256" ]; then
+            echo "::error::NOVA_ANDROID_KEYSTORE_BASE64 does not match the expected release keystore. Replace it with the complete KEYSTORE_BASE64.txt contents."
+            exit 1
+          fi
+          if ! keytool -list -storetype JKS -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>&1; then
+            echo "::error::NOVA_ANDROID_KEYSTORE_PASSWORD does not match the NOVA release keystore. Replace this one secret with the complete NOVA_ANDROID_KEYSTORE_PASSWORD.txt contents."
+            exit 1
+          fi
+          keytool -certreq -storetype JKS -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file "$RUNNER_TEMP/nova-signing-key-check.csr" >/dev/null 2>&1
+          rm -f "$RUNNER_TEMP/nova-signing-key-check.csr"
           {
             echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
             echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
@@ -106,8 +115,8 @@ jobs:
         working-directory: android
         shell: bash
         env:
-          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ env.NOVA_RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ env.NOVA_RELEASE_KEY_ALIAS }}
           KEYSTORE_PATH: ${{ env.NOVA_RELEASE_STORE_FILE }}
         run: |
           set -euo pipefail
@@ -116,7 +125,7 @@ jobs:
           EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
           EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' app/build.gradle.kts)"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.mohsen.nova' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
-          KEYSTORE_CERT="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          KEYSTORE_CERT="$(keytool -list -v -storetype JKS -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
           APK_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2); exit}')"
           test -n "$KEYSTORE_CERT"
           test -n "$APK_CERT"

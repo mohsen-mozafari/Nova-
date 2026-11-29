@@ -1402,8 +1402,6 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             r.metadata["decision_gate"] = {"status": "NO_TRADE", "reasons": gate["reasons"]}
             r.recommendation = "HOLD"
             r.metadata["no_trade_reason_codes"] = list(gate["reasons"])
-        if DECISION_MODE != "research" and record_to_journal:
-            record_to_journal = False
     for r,price in reports:
         from decision_engine import make_final_decision
         opinion = ai_results.get(r.symbol)
@@ -1447,13 +1445,33 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             price_age_seconds=price_quote.get("age_seconds"),
             price_timestamp_status=price_quote.get("timestamp_status") if price_quote.get("timestamp_status") == "unverified" else None,
         )
+        r.metadata["analysis_horizon_days"] = int(horizon_days)
         r.metadata["final_decision"] = dict(getattr(d, "__dict__", {}) or {})
         print(f"{r.symbol}: research={r.metadata['internal_research_signal']['recommendation']}, decision={d.label}, risk_gate={d.risk_gate}")
         if r.symbol in ai_results and str(ai_results[r.symbol].get("status", "")).lower() == "success":
             decisions.append(d)
-        if record_to_journal and gate["ok"] and not use_synthetic:
+        if record_to_journal and not use_synthetic:
             research_signal = r.metadata.get("internal_research_signal") or {}
-            if research_signal and float(getattr(r, "data_quality", 0.0) or 0.0) >= 0.50:
+            source_summary = r.metadata.get("source_quality_summary") or {}
+            limitations = set(str(value) for value in (research_signal.get("limitations") or []))
+            eligible_factors = [
+                factor for factor in list(getattr(r, "factors", []) or [])
+                if float(getattr(factor, "weight", 0.0) or 0.0) > 0.0
+                and float((getattr(factor, "metadata", {}) or {}).get("quality", 0.75) or 0.0) >= 0.45
+            ]
+            observation_ready = bool(
+                research_signal
+                and research_signal.get("chart_score") is not None
+                and float(getattr(r, "data_quality", 0.0) or 0.0) >= 0.70
+                and float(source_summary.get("mean_source_quality", 0.0) or 0.0) >= 0.50
+                and len(eligible_factors) >= 3
+                and "quote_timestamp_unverified" not in limitations
+                and "market_price_older_than_24_hours" not in limitations
+            )
+            if observation_ready:
+                # The research observation is useful for future outcome learning even
+                # when the stricter report-wide trade gate blocks an actual BUY/SELL.
+                # It is always recorded as NO_ACTION and never relaxes that gate.
                 journal_decision = dict(getattr(d, "__dict__", {}) or {})
                 research_direction = str(research_signal.get("recommendation", "WAIT")).upper()
                 journal_decision["label"] = {

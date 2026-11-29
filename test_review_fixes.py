@@ -193,10 +193,17 @@ def test_learn_from_journal_reports_holdout_accuracy():
         entries = []
         for i in range(180):
             score = float(rng.normal())
+            unrelated_noise = float(rng.normal(scale=3.0))
             outcome = score * 2 + rng.normal(scale=0.5)
             entries.append({
                 "id": str(i), "final_score": score,
-                "factors": {"f1": {"score": score, "weight": 1.0}},
+                # f1 carries the real signal; f2 is deliberately independent
+                # noise so a learned model can demonstrate improvement over
+                # the equal-weight baseline on a fresh promotion slice.
+                "factors": {
+                    "f1": {"score": score, "weight": 1.0},
+                    "f2": {"score": unrelated_noise, "weight": 1.0},
+                },
                 "outcome_return_pct": float(outcome),
                 "date": "2024-01-01", "resolve_after": "2024-01-01",
             })

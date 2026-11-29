@@ -1827,3 +1827,526 @@ def test_live_watchlist_uses_parallel_market_prefetch_and_reports_timing():
     for key in ("gold_fund", "silver_fund", "crypto_btc", "crypto_eth", "crypto_fx_intraday"):
         assert f'"{key}"' in source
     assert "market_prefetch_seconds" in source and "analysis_elapsed_seconds" in source
+
+
+def test_firecrawl_retries_one_connection_timeout_without_hiding_rss(monkeypatch):
+    import requests
+
+    mobile_research = _load_android_module(
+        "_nova_mobile_research_connect_retry_test", "mobile_research.py"
+    )
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-firecrawl-key")
+    mobile_research._WEB_SEARCH_CACHE.clear()
+    monkeypatch.setattr(mobile_research.time, "sleep", lambda _seconds: None)
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "success": True,
+                "data": {
+                    "news": [{
+                        "title": "Bitcoin spot ETF market update",
+                        "description": "Bitcoin price and ETF flows",
+                        "url": "https://example.org/bitcoin-news",
+                    }]
+                },
+                "creditsUsed": 1,
+            }
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        if len(calls) == 1:
+            raise requests.exceptions.ConnectTimeout("temporary connect timeout")
+        return FakeResponse()
+
+    monkeypatch.setattr(mobile_research.requests, "post", fake_post)
+
+    result = mobile_research.firecrawl_search("Bitcoin spot ETF market update", limit=2)
+
+    assert len(calls) == 2
+    assert result["count"] == 1
+    assert result["results"][0]["url"] == "https://example.org/bitcoin-news"
+
+
+def test_firecrawl_does_not_retry_read_timeout_to_avoid_duplicate_search(monkeypatch):
+    import requests
+
+    mobile_research = _load_android_module(
+        "_nova_mobile_research_read_timeout_test", "mobile_research.py"
+    )
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-firecrawl-key")
+    mobile_research._WEB_SEARCH_CACHE.clear()
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise requests.exceptions.ReadTimeout("response timed out")
+
+    monkeypatch.setattr(mobile_research.requests, "post", fake_post)
+
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        mobile_research.firecrawl_search("Bitcoin market research", limit=2)
+
+    assert len(calls) == 1
+
+
+def test_news_page_prioritizes_articles_and_hides_null_source_errors():
+    source_path = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    )
+    source = source_path.read_text(encoding="utf-8")
+    start = source.index("private fun JSONObject.safeText")
+    end = source.index("@Composable\nprivate fun WebPage", start)
+    news_page = source[start:end]
+
+    assert 'status.safeText("error")' in news_page
+    assert 'status.optString("error")' not in news_page
+    assert news_page.index("for (i in 0 until articles.length())") < news_page.index("val sourceStatus")
+    assert "showDiagnostics" in news_page
+    assert 'item.safeText("title", "عنوان خبر در دسترس نیست")' in news_page
+
+
+def _android_learning_rows(count: int = 120):
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2021, 1, 1, tzinfo=timezone.utc)
+    return [{
+        "id": str(index),
+        "date": (start + timedelta(days=index)).isoformat(),
+        "symbol": "BTC/Nobitex",
+        "horizon_days": 1,
+        "regime": "bull",
+        "factors": {
+            "f1": {"score": float(index % 7) / 7.0},
+            "f2": {"score": float(index % 5) / 5.0},
+        },
+        "outcome_return_pct": 1.0 if index % 2 == 0 else -1.0,
+        "future_market_return_pct": 1.0 if index % 2 == 0 else -1.0,
+    } for index in range(count)]
+
+
+def test_android_first_champion_must_beat_static_baseline(monkeypatch):
+    learner = _load_android_module(
+        "_nova_android_evolutionary_learner_first_champion_test",
+        "evolutionary_learner.py",
+    )
+    import numpy as np
+
+    monkeypatch.setattr(
+        learner, "_logistic_weights",
+        lambda X, y, sample_weight=None: np.ones(X.shape[1], dtype=float),
+    )
+    monkeypatch.setattr(
+        learner, "_mutate",
+        lambda base, rng, sigma=0.15, flips=False: base.copy(),
+    )
+    monkeypatch.setattr(
+        learner, "_evaluate",
+        lambda weights, X, y, returns, round_trip_cost_pct=0.0: (0.70, 0.60, 0.01),
+    )
+
+    result = learner.evolve_context(_android_learning_rows(), None, min_samples=120)
+
+    assert result["status"] == "rejected_challenger"
+    assert result["promoted"] is False
+    assert result["promotion_comparator"] == "static_equal_weight_baseline"
+
+
+def test_android_rejected_first_challenger_is_not_persisted(tmp_path, monkeypatch):
+    import sys
+
+    learner = _load_android_module(
+        "_nova_android_evolutionary_learner_journal_test",
+        "evolutionary_learner.py",
+    )
+    journal = _load_android_module(
+        "_nova_android_trade_journal_journal_test",
+        "trade_journal.py",
+    )
+    monkeypatch.setitem(sys.modules, "evolutionary_learner", learner)
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(tmp_path / "weights.json"))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(tmp_path / "health.json"))
+    rows = _android_learning_rows()
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+    monkeypatch.setattr(
+        learner, "evolve_context",
+        lambda *args, **kwargs: {
+            "status": "rejected_challenger",
+            "weights": {"f1": {"weight": 2.0, "direction": -1}},
+            "trained_on_samples": 120,
+            "final_holdout_samples": 20,
+        },
+    )
+
+    result = journal.learn_from_journal(min_samples=120)
+
+    assert result["status"] == "insufficient_validation"
+    assert result["contexts_promoted"] == 0
+    assert result["contexts_rejected"] == 1
+    assert not (tmp_path / "weights.json").exists()
+    assert not (tmp_path / "health.json").exists()
+
+
+def test_android_package_and_python_runtime_versions_stay_synchronized():
+    import re
+
+    root = Path(__file__).parent
+    gradle = (root / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+    desktop_version = (root / "VERSION.py").read_text(encoding="utf-8")
+    android_version = (
+        root / "android" / "app" / "src" / "main" / "python" / "VERSION.py"
+    ).read_text(encoding="utf-8")
+
+    version_code = re.search(r"versionCode\s*=\s*(\d+)", gradle)
+    version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
+    assert version_code and version_code.group(1) == "198"
+    assert version_name and version_name.group(1) == "15.15.7"
+    assert '__version__ = "15.15.7"' in desktop_version
+    assert '__version__ = "15.15.7"' in android_version
+    assert "NOVA 15.15.7" in desktop_version
+    assert "NOVA 15.15.7" in android_version
+
+
+def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):
+    import types
+
+    mobile = _load_android_module(
+        "_nova_release_updater_semver_test", "mobile_research.py"
+    )
+    version_module = types.ModuleType("VERSION")
+    version_module.__version__ = "15.15.6"
+    monkeypatch.setitem(sys.modules, "VERSION", version_module)
+    releases = [
+        {
+            "tag_name": "v15.15.7", "name": "NOVA 15.15.7",
+            "draft": False, "prerelease": False,
+            "published_at": "2026-11-30T10:00:00Z",
+            "html_url": "https://github.com/mohsen-mozafari/Nova-/releases/tag/v15.15.7",
+            "assets": [{
+                "name": "NOVA-15.15.7-release.apk",
+                "browser_download_url": "https://github.com/mohsen-mozafari/Nova-/releases/download/v15.15.7/NOVA.apk",
+            }],
+        },
+        {
+            "tag_name": "v99.0.0", "draft": True, "prerelease": False,
+            "assets": [{"name": "draft.apk", "browser_download_url": "https://example.test/draft.apk"}],
+        },
+        {
+            "tag_name": "v16.0.0-rc1", "draft": False, "prerelease": True,
+            "assets": [{"name": "rc.apk", "browser_download_url": "https://example.test/rc.apk"}],
+        },
+    ]
+
+    class FakeResponse:
+        status_code = 200
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return releases
+
+    calls = []
+    monkeypatch.setattr(mobile.requests, "get", lambda *args, **kwargs: (calls.append((args, kwargs)) or FakeResponse()))
+    result = mobile.latest_app_release()
+
+    assert calls and "/releases?per_page=20" in calls[0][0][0]
+    assert result["available"] is True
+    assert result["update_available"] is True
+    assert result["current_version"] == "15.15.6"
+    assert result["latest_version"] == "15.15.7"
+    assert result["apk_url"].endswith("NOVA.apk")
+
+    version_module.__version__ = "15.15.7"
+    current = mobile.latest_app_release()
+    assert current["available"] is True
+    assert current["update_available"] is False
+    assert "نصب است" in current["message"]
+
+
+def test_latest_app_release_reports_no_published_stable_release(monkeypatch):
+    import types
+
+    mobile = _load_android_module(
+        "_nova_release_updater_empty_test", "mobile_research.py"
+    )
+    version_module = types.ModuleType("VERSION")
+    version_module.__version__ = "15.15.7"
+    monkeypatch.setitem(sys.modules, "VERSION", version_module)
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return []
+
+    monkeypatch.setattr(mobile.requests, "get", lambda *args, **kwargs: FakeResponse())
+    result = mobile.latest_app_release()
+
+    assert result["available"] is False
+    assert result["update_available"] is False
+    assert result["current_version"] == "15.15.7"
+    assert result["latest_version"] is None
+    assert "هیچ GitHub Release پایدار" in result["message"]
+
+
+def test_learning_archive_backfill_uses_only_complete_raw_live_observations(tmp_path, monkeypatch):
+    import copy
+
+    archive = _load_android_module(
+        "_nova_learning_archive_backfill_history_test", "analysis_history.py"
+    )
+    journal = _load_android_module(
+        "_nova_learning_archive_backfill_journal_test", "trade_journal.py"
+    )
+    monkeypatch.setattr(journal, "JOURNAL_PATH", str(tmp_path / "trade_journal.json"))
+
+    stamp = "2026-11-01T10:00:00+00:00"
+    def asset(symbol, include_raw=True):
+        factors = []
+        for index, value in enumerate((0.2, -0.1, 0.35, 0.4)):
+            row = {
+                "name": f"factor_{index}",
+                "score": value,
+                "weight": 0.7,
+                "quality": 0.85,
+                "active": True,
+            }
+            if include_raw:
+                row["raw_score"] = value
+                row["raw_weight"] = 0.7
+            factors.append(row)
+        return {
+            "symbol": symbol,
+            "price": 100.0,
+            "price_updated_at": stamp,
+            "observation_as_of": stamp,
+            "as_of": stamp,
+            "horizon_days": 7,
+            "data_quality": 0.88,
+            "regime": "trend",
+            "journal_id": None,
+            "internal_research_signal": {
+                "recommendation": "WAIT",
+                "score": 0.08,
+                "chart_score": 0.10,
+                "limitations": [],
+            },
+            "source_quality_summary": {
+                "mean_source_quality": 0.82,
+                "source_count": 3,
+                "fresh_source_count": 3,
+            },
+            "factors": factors,
+        }
+
+    live_run = {
+        "generated_at": stamp,
+        "data_mode": "LIVE_PROVIDER_DATA",
+        "is_synthetic": False,
+        "asset_count": 4,
+        "required_asset_count": 4,
+        "complete_watchlist": True,
+        "assets": [asset(symbol, include_raw=True) for symbol in ("عیار", "سیلور", "BTC/Nobitex", "ETH/Nobitex")],
+    }
+    legacy_run = copy.deepcopy(live_run)
+    legacy_run["generated_at"] = "2026-11-02T10:00:00+00:00"
+    legacy_run["assets"] = [asset(symbol, include_raw=False) for symbol in ("عیار", "سیلور", "BTC/Nobitex", "ETH/Nobitex")]
+    archive.append_analysis_record(live_run, tmp_path)
+    archive.append_analysis_record(legacy_run, tmp_path)
+
+    result = journal.backfill_from_analysis_history(tmp_path)
+    rows = journal._load_journal()
+
+    assert result["imported"] == 4
+    assert result["skipped"]["missing_raw_features"] == 4
+    assert len(rows) == 4
+    assert all(row["outcome_return_pct"] is None for row in rows)
+    assert all(row["feature_source"] == "raw_analysis_archive" for row in rows)
+    assert all(row["prediction_kind"] == "research_observation" for row in rows)
+    assert all(row["factors"]["factor_0"]["score"] == 0.2 for row in rows)
+
+    repeated = journal.backfill_from_analysis_history(tmp_path)
+    assert repeated["imported"] == 0
+    assert len(journal._load_journal()) == 4
+
+
+def test_report_wide_trade_gate_does_not_disable_valid_per_asset_learning_observations():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "python"
+        / "watchlist_analysis.py"
+    ).read_text(encoding="utf-8")
+    assert 'if record_to_journal and not use_synthetic:' in source
+    assert 'if record_to_journal and gate["ok"] and not use_synthetic:' not in source
+    assert 'record_to_journal = False' not in source
+    assert '"market_price_older_than_24_hours" not in limitations' in source
+    assert 'len(eligible_factors) >= 3' in source
+
+
+def test_release_ui_does_not_hardcode_debug_for_release_install():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert "این نصب فعلی Debug است" not in source
+    assert "isDebugInstall" in source
+    assert "پایدار (Release امضاشده)" in source
+    assert "update_available" in source
+
+
+def test_learning_reports_per_context_sample_shortfall_separately(tmp_path, monkeypatch):
+    import sys
+
+    journal = _load_android_module(
+        "_nova_learning_context_shortfall_journal_test", "trade_journal.py"
+    )
+    learner = _load_android_module(
+        "_nova_learning_context_shortfall_learner_test", "evolutionary_learner.py"
+    )
+    monkeypatch.setitem(sys.modules, "evolutionary_learner", learner)
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(tmp_path / "weights.json"))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(tmp_path / "health.json"))
+    rows = _android_learning_rows(240)
+    symbols = ("AYAR", "SILVER", "BTC", "ETH")
+    for index, row in enumerate(rows):
+        row["symbol"] = symbols[index % len(symbols)]
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+
+    result = journal.learn_from_journal(min_samples=120)
+
+    assert result["status"] == "insufficient_context_data"
+    assert result["samples_used"] == 240
+    assert result["contexts_seen"] == 4
+    assert result["contexts_ready"] == 0
+    assert set(result["context_sample_counts"].values()) == {60}
+    assert set(result["contexts_below_minimum"].values()) == {60}
+    assert not (tmp_path / "weights.json").exists()
+    assert not (tmp_path / "health.json").exists()
+
+
+def test_ai_health_probe_uses_real_provider_failover_without_exposing_keys(monkeypatch):
+    import types
+
+    router = types.ModuleType("ai_router")
+    router.provider_status = lambda: {"ready_count": 1, "active_provider": "xai"}
+    router.get_opinion = lambda symbol, evidence: {
+        "status": "success",
+        "provider": "xai",
+        "provider_label": "Grok / xAI",
+        "model": "grok-test",
+        "fallback": False,
+        "attempts": [{"provider": "xai", "status": "success"}],
+    }
+    router._redact_provider_error = lambda value: str(value).replace("secret-test-token", "[REDACTED]")
+    monkeypatch.setitem(sys.modules, "ai_router", router)
+    health = _load_android_module("_nova_ai_provider_health_test", "integration_health.py")
+
+    result = health.probe_ai_provider_chain()
+
+    assert result.status == "PASS"
+    assert result.name == "ai_provider_chain"
+    assert "xAI" in result.detail
+    assert "grok-test" in result.detail
+    assert "secret-test-token" not in result.detail
+
+
+def test_ai_health_probe_skips_cleanly_when_no_provider_is_configured(monkeypatch):
+    import types
+
+    router = types.ModuleType("ai_router")
+    router.provider_status = lambda: {"ready_count": 0, "active_provider": None}
+    router.get_opinion = lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("network call must not run"))
+    router._redact_provider_error = lambda value: str(value)
+    monkeypatch.setitem(sys.modules, "ai_router", router)
+    health = _load_android_module("_nova_ai_provider_health_empty_test", "integration_health.py")
+
+    result = health.probe_ai_provider_chain()
+
+    assert result.status == "SKIP"
+    assert "save at least one API key" in result.detail
+
+
+def test_news_page_auto_load_retries_after_global_busy_state_clears():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert "LaunchedEffect(page, newsAsset, coreReady, busy)" in source
+    assert "lastNewsAutoKey != newsAsset" in source
+    assert 'lastNewsAutoKey = ""' in source
+    assert 'PythonBridge.call("news_json", newsAsset, 40, false)' in source
+
+
+def test_news_page_auto_load_marks_request_before_busy_recomposition():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    state_mark = source.index("lastNewsAutoKey = newsAsset")
+    request = source.index('PythonBridge.call("news_json", newsAsset, 40, false)')
+    assert state_mark < request
+
+
+def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
+    assert "خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند" in source
+
+
+@pytest.mark.parametrize(
+    "relative_path,module_name",
+    [
+        ("ai_router.py", "_nova_android_cloudflare_model_default_test"),
+    ],
+)
+def test_cloudflare_fallback_uses_a_current_workers_ai_model(monkeypatch, relative_path, module_name):
+    """The Android secondary-AI fallback must not call a retired Cloudflare model."""
+    router = _load_android_module(module_name, relative_path)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
+    monkeypatch.delenv("CLOUDFLARE_MODEL", raising=False)
+    captured = {}
+
+    def fake_post(url, key, body, **kwargs):
+        captured.update({"url": url, "key": key, "body": body})
+        return {"stub": True}
+
+    monkeypatch.setattr(router, "_post_json", fake_post)
+    monkeypatch.setattr(router, "_extract_openai_content", lambda payload: '{"recommendation":"HOLD"}')
+    monkeypatch.setattr(router, "_parse_json_text", lambda raw: {"recommendation": "HOLD"})
+
+    result, model = router._call_cloudflare("system", "user")
+
+    assert model == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    assert captured["body"]["model"] == model
+    assert captured["url"].endswith("/accounts/test-account/ai/v1/chat/completions")
+    assert captured["key"] == "test-token"
+    assert result["recommendation"] == "HOLD"
+
+
+def test_cloudflare_provider_model_can_be_overridden_without_changing_default(monkeypatch):
+    router = _load_android_module(
+        "_nova_cloudflare_model_override_test", "ai_router.py"
+    )
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CLOUDFLARE_MODEL", "@cf/custom/model")
+
+    captured = {}
+    monkeypatch.setattr(
+        router, "_post_json",
+        lambda url, key, body, **kwargs: (captured.update(body) or {"stub": True}),
+    )
+    monkeypatch.setattr(router, "_extract_openai_content", lambda payload: '{"ok":true}')
+    monkeypatch.setattr(router, "_parse_json_text", lambda raw: {"ok": True})
+
+    router._call_cloudflare("system", "user")
+
+    assert captured["model"] == "@cf/custom/model"

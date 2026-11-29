@@ -534,7 +534,10 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
                                 final_frac=max(0.15, min(0.25, holdout_frac)),
                                 purge_days=purge_days, embargo_days=(embargo_days if embargo_days > 0 else None), seed=20260818 + len(group))
         reports.append({"context": key, **{k: v for k, v in result.items() if k not in {"weights"}}})
-        if result.get("status") in {"updated", "rejected_challenger"}:
+        # Persist only a genuinely promoted challenger. A rejected first
+        # candidate is not a champion; a rejected later candidate must leave its
+        # incumbent byte-for-byte intact.
+        if result.get("status") == "updated":
             updated_contexts[key] = result
 
     promoted = [r for r in reports if r.get("status") == "updated"]
@@ -565,8 +568,16 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
     # Never overwrite the champion file merely because a candidate failed.
     # If nothing has ever been learned, a validated first champion is allowed.
     if not updated_contexts:
-        return {"status": "insufficient_validation", "samples_used": len(resolved), "reports": reports,
-                "note": "هیچ context دارای اعتبارسنجی مستقل کافی نبود؛ وزن‌ها تغییر نکردند."}
+        return {
+            "status": "insufficient_validation",
+            "samples_used": len(resolved),
+            "contexts_seen": len(groups),
+            "contexts_promoted": len(promoted),
+            "contexts_rejected": len(rejected),
+            "validated_contexts": len(validated),
+            "reports": reports,
+            "note": "هیچ context دارای اعتبارسنجی مستقل کافی نبود؛ وزن‌ها تغییر نکردند.",
+        }
 
     with open(WEIGHTS_PATH, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)

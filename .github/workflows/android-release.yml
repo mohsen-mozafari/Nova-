@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag, e.g. v15.9.0"
+        description: "Release tag, e.g. v15.15.7"
         required: true
-        default: "v15.14.0"
+        default: "v15.15.7"
 
 permissions:
   contents: write
@@ -109,7 +109,22 @@ jobs:
 
       - name: Build signed release APK
         working-directory: android
-        run: gradle --no-daemon --stacktrace :app:assembleRelease
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            echo "Signed Release APK build attempt $attempt/3"
+            if gradle --no-daemon --stacktrace :app:assembleRelease; then
+              exit 0
+            else
+              status=$?
+              if [ "$attempt" -eq 3 ]; then
+                exit "$status"
+              fi
+              echo "Gradle failed with exit $status; retrying after a short dependency-repository cooldown."
+              sleep $((attempt * 15))
+            fi
+          done
 
       - name: Verify signed APK package and certificate
         working-directory: android

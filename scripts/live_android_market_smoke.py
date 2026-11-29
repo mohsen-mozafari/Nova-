@@ -28,7 +28,7 @@ for name in (
 state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
 os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 
-from android_bridge import initialize, analysis_json, market_sources_json  # noqa: E402
+from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json, news_json  # noqa: E402
 
 
 def main() -> int:
@@ -71,6 +71,20 @@ def main() -> int:
         print(json.dumps({"stage": "initialize", "response": initialized}, ensure_ascii=False))
         return 3
 
+    # Exercise the exact Android news bridge independently from Firecrawl.
+    # RSS and publisher RSS must still return useful articles with no API key.
+    news_raw = news_json("all", 40, False)
+    try:
+        news_payload = json.loads(news_raw)
+        news_result = news_payload.get("result") or {}
+        news_articles = news_result.get("articles") or []
+        news_status = news_result.get("source_status") or []
+    except Exception as exc:
+        news_payload = {"ok": False, "error": f"news_json_decode_failed: {exc}"}
+        news_result = {}
+        news_articles = []
+        news_status = []
+
     fx_raw = market_sources_json()
     try:
         fx_payload = json.loads(fx_raw)
@@ -100,9 +114,43 @@ def main() -> int:
     result = payload.get("result") or {}
     assets = result.get("assets") or []
     diagnostics = result.get("diagnostics") or {}
+    # Learning runs its guarded raw-archive backfill before the journal
+    # snapshot is read, so this validation sees both freshly recorded and
+    # safely recovered observations from this same analysis run.
+    learning_raw = learning_json(False, 120)
+    try:
+        learning_payload = json.loads(learning_raw)
+        learning_result = learning_payload.get("result") or {}
+    except Exception:
+        learning_payload = {"ok": False, "error": "learning_json_decode_failed"}
+        learning_result = {}
+
+    journal_raw = journal_json()
+    try:
+        journal_payload = json.loads(journal_raw)
+        journal_entries = journal_payload.get("entries") or []
+    except Exception:
+        journal_payload = {"ok": False, "error": "journal_json_decode_failed"}
+        journal_entries = []
     report = {
         "stage": "complete",
         "initialize": initialized,
+        "news_without_firecrawl": {
+            "ok": news_payload.get("ok", False),
+            "count": len(news_articles),
+            "declared_count": news_result.get("count"),
+            "iranian_publishers_present": news_result.get("iranian_sources_present"),
+            "international_publishers_present": news_result.get("international_sources_present"),
+            "source_counts": news_result.get("source_counts"),
+            "source_status": [{
+                "publisher": item.get("publisher"),
+                "status": item.get("status"),
+                "count": item.get("count"),
+                "error": item.get("error"),
+            } for item in news_status if isinstance(item, dict)],
+            "errors": news_result.get("errors"),
+            "message": news_result.get("message"),
+        },
         "data_mode": result.get("data_mode"),
         "asset_count": result.get("asset_count"),
         "required_asset_count": result.get("required_asset_count"),
@@ -125,10 +173,32 @@ def main() -> int:
                 "price_is_live": item.get("price_is_live"),
                 "price_updated_at": item.get("price_updated_at"),
                 "internal_research_signal": item.get("internal_research_signal"),
+                "decision": {
+                    "code": item.get("decision_code"),
+                    "risk_gate": (item.get("final_decision") or {}).get("risk_gate"),
+                    "reason": (item.get("final_decision") or {}).get("reasoning"),
+                    "factor_score": (item.get("final_decision") or {}).get("factor_score"),
+                    "directional_factor_count": (item.get("final_decision") or {}).get("directional_factor_count"),
+                    "directional_factor_support_pct": (item.get("final_decision") or {}).get("directional_factor_support_pct"),
+                    "trade_quality_score": (item.get("final_decision") or {}).get("trade_quality_score"),
+                    "decision_basis": (item.get("final_decision") or {}).get("decision_basis"),
+                },
             }
             for item in assets
         ],
         "diagnostics": diagnostics,
+        "learning_journal": {
+            "ok": journal_payload.get("ok", False),
+            "entries": len(journal_entries),
+            "symbols": sorted({str(row.get("symbol")) for row in journal_entries if isinstance(row, dict)}),
+            "research_observations": sum(1 for row in journal_entries if isinstance(row, dict) and row.get("prediction_kind") == "research_observation"),
+        },
+        "learning_cycle": {
+            "ok": learning_payload.get("ok", False),
+            "journal_stats": learning_result.get("journal_stats"),
+            "archive_backfill": learning_result.get("archive_backfill"),
+            "learner_status": (learning_result.get("learning") or {}).get("status"),
+        },
         "note": result.get("note"),
     }
     required_fx = {item.get("symbol"): item for item in fx_quotes if isinstance(item, dict)}
@@ -147,6 +217,102 @@ def main() -> int:
         "both_fresh_and_toman": fx_quotes_ok,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    decision_matrix = []
+    for item in assets:
+        final = item.get("final_decision") if isinstance(item.get("final_decision"), dict) else {}
+        research = item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        decision_matrix.append({
+            "symbol": item.get("symbol"),
+            "research_recommendation": research.get("recommendation"),
+            "research_score": research.get("score"),
+            "decision_code": item.get("decision_code"),
+            "risk_gate": final.get("risk_gate"),
+            "wait_reason": final.get("reasoning") if item.get("decision_code") == "WAIT" else None,
+            "factor_score": final.get("factor_score"),
+            "directional_factor_count": final.get("directional_factor_count"),
+            "directional_factor_support_pct": final.get("directional_factor_support_pct"),
+            "trade_quality_score": final.get("trade_quality_score"),
+            "decision_basis": final.get("decision_basis"),
+        })
+    print(json.dumps({
+        "stage": "four_asset_decision_matrix",
+        "assets": decision_matrix,
+        "wait_count": sum(1 for item in decision_matrix if item["decision_code"] == "WAIT"),
+        "buy_count": sum(1 for item in decision_matrix if item["decision_code"] == "BUY"),
+        "sell_count": sum(1 for item in decision_matrix if item["decision_code"] == "SELL"),
+        "note": "WAIT is evaluated per asset from the recorded risk gate; this smoke test reports reasons without forcing a trade signal.",
+    }, ensure_ascii=False, indent=2, default=str))
+
+    def journal_eligible(item):
+        signal = item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        quality = float(item.get("data_quality") or 0.0)
+        source = item.get("source_quality_summary") if isinstance(item.get("source_quality_summary"), dict) else {}
+        limitations = set(str(value) for value in (signal.get("limitations") or []))
+        factors = item.get("factors") if isinstance(item.get("factors"), list) else []
+        active = []
+        for factor in factors:
+            try:
+                if float(factor.get("weight") or 0.0) > 0 and float(factor.get("quality", 0.75) or 0.0) >= 0.45:
+                    active.append(factor)
+            except (TypeError, ValueError):
+                continue
+        return bool(
+            signal and signal.get("chart_score") is not None
+            and quality >= 0.70
+            and float(source.get("mean_source_quality") or 0.0) >= 0.50
+            and len(active) >= 3
+            and "quote_timestamp_unverified" not in limitations
+            and "market_price_older_than_24_hours" not in limitations
+        )
+
+    eligible_symbols = {str(item.get("symbol")) for item in assets if journal_eligible(item)}
+    recorded_symbols = {str(row.get("symbol")) for row in journal_entries if isinstance(row, dict)}
+    journal_missing = sorted(eligible_symbols - recorded_symbols)
+    print(json.dumps({
+        "stage": "learning_journal_validation",
+        "ok": journal_payload.get("ok") is True and not journal_missing,
+        "eligible_asset_count": len(eligible_symbols),
+        "recorded_observation_count": len(journal_entries),
+        "missing_eligible_symbols": journal_missing,
+        "note": "Eligible per-asset observations must be journaled even when the report-wide trade gate blocks BUY/SELL.",
+    }, ensure_ascii=False))
+    learning_stats = learning_result.get("journal_stats") or {}
+    learning_cycle_ok = bool(
+        learning_payload.get("ok") is True
+        and int(learning_stats.get("total_observations", -1)) == len(journal_entries)
+        and learning_result.get("learning") is not None
+    )
+    print(json.dumps({
+        "stage": "learning_cycle_validation",
+        "ok": learning_cycle_ok,
+        "stats": learning_stats,
+        "learner_status": (learning_result.get("learning") or {}).get("status"),
+        "note": "An insufficient_data learner status is valid before 120 resolved observations in that specific context; the learning endpoint itself must complete successfully.",
+    }, ensure_ascii=False))
+
+    news_source_ok = bool(
+        news_payload.get("ok") is True
+        and isinstance(news_articles, list)
+        and len(news_articles) == int(news_result.get("count", len(news_articles)) or 0)
+    )
+    news_has_headlines = len(news_articles) > 0
+    print(json.dumps({
+        "stage": "news_feed_validation",
+        "ok": news_source_ok and news_has_headlines,
+        "api_key_free_rss_count": len(news_articles),
+        "iranian_publishers_present": news_result.get("iranian_sources_present"),
+        "international_publishers_present": news_result.get("international_sources_present"),
+        "source_counts": news_result.get("source_counts"),
+        "source_status": [{
+            "publisher": item.get("publisher"),
+            "status": item.get("status"),
+            "count": item.get("count"),
+            "error": item.get("error"),
+        } for item in news_status if isinstance(item, dict)],
+        "errors": news_result.get("errors"),
+        "message": news_result.get("message"),
+        "note": "The Android news_json bridge was executed with Firecrawl disabled; this isolates free RSS feeds and publisher filters.",
+    }, ensure_ascii=False, default=str))
 
     signals_present = len(assets) == 4 and all(
         isinstance(item.get("internal_research_signal"), dict)
@@ -231,6 +397,10 @@ def main() -> int:
         and not quality_diagnostics_missing
         and not fund_cutoff_errors
         and fx_quotes_ok
+        and not journal_missing
+        and learning_cycle_ok
+        and news_source_ok
+        and news_has_headlines
     ) else 2
 
 

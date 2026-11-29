@@ -52,6 +52,11 @@ jobs:
           PYTHONPATH: android/app/src/main/python
         run: pytest -q
 
+      - name: Run read-only four-asset and learning-journal smoke
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: python scripts/live_android_market_smoke.py
+
   android-debug-build:
     name: Kotlin, Compose and Chaquopy debug build
     runs-on: ubuntu-latest
@@ -88,7 +93,22 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            echo "Debug APK build attempt $attempt/3"
+            if gradle --no-daemon --stacktrace :app:assembleDebug; then
+              exit 0
+            else
+              status=$?
+              if [ "$attempt" -eq 3 ]; then
+                exit "$status"
+              fi
+              echo "Gradle failed with exit $status; retrying after a short dependency-repository cooldown."
+              sleep $((attempt * 15))
+            fi
+          done
 
       - name: Verify debug APK exists
         shell: bash
@@ -174,7 +194,22 @@ jobs:
 
       - name: Build signed Release APK
         working-directory: android
-        run: gradle --no-daemon --stacktrace :app:assembleRelease
+        shell: bash
+        run: |
+          set -uo pipefail
+          for attempt in 1 2 3; do
+            echo "Signed Release APK build attempt $attempt/3"
+            if gradle --no-daemon --stacktrace :app:assembleRelease; then
+              exit 0
+            else
+              status=$?
+              if [ "$attempt" -eq 3 ]; then
+                exit "$status"
+              fi
+              echo "Gradle failed with exit $status; retrying after a short dependency-repository cooldown."
+              sleep $((attempt * 15))
+            fi
+          done
 
       - name: Verify package, version and permanent signature
         working-directory: android

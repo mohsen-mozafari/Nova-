@@ -242,15 +242,74 @@ def probe_gemini(timeout_seconds=20.0):
                 pass
 
 
+def probe_ai_provider_chain() -> ProbeResult:
+    """Exercise the same configured provider failover used by live analysis.
+
+    This is an explicit user-triggered connectivity test. It sends one small,
+    non-market prompt through the real router, which tries configured providers
+    in order and reports the first success plus any preceding provider errors.
+    API credentials are never included in the returned diagnostics.
+    """
+    try:
+        import ai_router
+        configuration = ai_router.provider_status()
+        if int(configuration.get("ready_count", 0) or 0) < 1:
+            return ProbeResult(
+                "ai_provider_chain", "SKIP", None,
+                "No external AI provider is configured; save at least one API key first.",
+                "https://github.com/mohsen-mozafari/Nova-",
+            )
+        started = time.perf_counter()
+        result = ai_router.get_opinion(
+            "__NOVA_CONNECTION_TEST__",
+            {
+                "symbol": "__NOVA_CONNECTION_TEST__",
+                "as_of": datetime.now(timezone.utc).isoformat(),
+                "market_snapshot": {"test": "API connectivity only; no market signal or trade"},
+            },
+        )
+        latency = (time.perf_counter() - started) * 1000.0
+        attempts = result.get("attempts") if isinstance(result, dict) else []
+        compact_attempts = []
+        for item in attempts or []:
+            if not isinstance(item, dict):
+                continue
+            row = {
+                "provider": str(item.get("provider") or "AI"),
+                "status": str(item.get("status") or "unknown"),
+            }
+            error = item.get("error") or item.get("reason")
+            if error:
+                row["detail"] = ai_router._redact_provider_error(error)
+            compact_attempts.append(row)
+        if isinstance(result, dict) and result.get("status") == "success":
+            provider = str(result.get("provider_label") or result.get("provider") or "AI")
+            model = str(result.get("model") or "")
+            detail = f"provider={provider}; model={model}; fallback={bool(result.get('fallback'))}; attempts={json.dumps(compact_attempts, ensure_ascii=False)}"
+            return ProbeResult("ai_provider_chain", "PASS", latency, detail, "https://github.com/mohsen-mozafari/Nova-")
+        error = ai_router._redact_provider_error(
+            (result or {}).get("error") or "All configured AI providers returned no valid answer."
+        )
+        detail = f"{error}; attempts={json.dumps(compact_attempts, ensure_ascii=False)}"
+        return ProbeResult("ai_provider_chain", "FAIL", latency, detail, "https://github.com/mohsen-mozafari/Nova-")
+    except Exception as exc:
+        try:
+            from ai_router import _redact_provider_error
+            detail = _redact_provider_error(f"{type(exc).__name__}: {exc}")
+        except Exception:
+            detail = f"{type(exc).__name__}: {exc}"[:700]
+        return ProbeResult("ai_provider_chain", "FAIL", None, detail, "https://github.com/mohsen-mozafari/Nova-")
+
+
 def run_live_smoke(*, include_gemini=True, timeout=8.0) -> dict[str, Any]:
-    """Run all read-only probes and return a serializable report."""
+    """Run read-only market probes and, on request, the actual external AI failover chain."""
     results = []
     results.extend(probe_nobitex_rest(timeout=timeout))
     results.append(probe_nobitex_websocket(timeout=timeout))
     results.extend(probe_iran_funds())
     results.extend([probe_gdelt(timeout=timeout), probe_newsapi(timeout=timeout), probe_macro_calendar(timeout=timeout)])
     if include_gemini:
-        results.append(probe_gemini(timeout_seconds=max(5.0, timeout)))
+        results.append(probe_ai_provider_chain())
     counts = {s: sum(1 for r in results if r.status == s) for s in ("PASS", "WARN", "FAIL", "SKIP")}
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),

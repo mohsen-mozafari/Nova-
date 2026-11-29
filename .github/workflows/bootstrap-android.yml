@@ -12,6 +12,7 @@ on:
       - "test_nova_engine_upgrades.py"
       - "test_nova_mobile_regressions.py"
       - "test_android_tse_adapter.py"
+      - "test_android_source_quality_diagnostics.py"
       - "test_android_background_signal_payload.py"
       - "test_iran_fx_provider.py"
       - "test_iran_fx_analysis_integration.py"

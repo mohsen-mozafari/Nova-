@@ -115,6 +115,9 @@ def main() -> int:
                 "price": item.get("price"),
                 "as_of": item.get("as_of"),
                 "data_quality": item.get("data_quality"),
+                "source_quality": item.get("source_quality"),
+                "source_quality_summary": item.get("source_quality_summary"),
+                "data_quality_gate": item.get("data_quality_gate"),
                 "data_source": item.get("data_source"),
                 "data_sources": item.get("data_sources"),
                 "price_quote": item.get("price_quote"),
@@ -161,10 +164,25 @@ def main() -> int:
         return isinstance(grouped, dict) and any(v not in (None, "", "unknown") for v in grouped.values())
 
     provenance_missing = [str(item.get("symbol", "unknown")) for item in assets if not has_nonempty_provenance(item)]
+    quality_diagnostics_missing = [
+        str(item.get("symbol", "unknown")) for item in assets
+        if not isinstance(item.get("source_quality"), dict)
+        or not item.get("source_quality")
+        or not isinstance(item.get("source_quality_summary"), dict)
+        or "mean_source_quality" not in item.get("source_quality_summary", {})
+        or not isinstance(item.get("data_quality_gate"), dict)
+        or "minimum_required" not in item.get("data_quality_gate", {})
+    ]
     print(json.dumps({
         "stage": "provenance_validation",
         "ok": len(assets) == 4 and not provenance_missing,
         "missing_assets": provenance_missing,
+    }, ensure_ascii=False))
+    print(json.dumps({
+        "stage": "source_quality_diagnostics_validation",
+        "ok": len(assets) == 4 and not quality_diagnostics_missing,
+        "missing_assets": quality_diagnostics_missing,
+        "four_assets_have_per_source_quality_and_gate_details": len(assets) == 4 and not quality_diagnostics_missing,
     }, ensure_ascii=False))
     return 0 if (
         result.get("complete_watchlist") is True
@@ -172,6 +190,7 @@ def main() -> int:
         and signals_present
         and crypto_quotes_live
         and not provenance_missing
+        and not quality_diagnostics_missing
         and fx_quotes_ok
     ) else 2
 

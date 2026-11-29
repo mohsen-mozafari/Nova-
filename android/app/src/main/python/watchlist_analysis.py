@@ -458,6 +458,7 @@ def _attach_source_quality(report, market=None, **sources):
         evaluate_ohlcv_quality,
         FUTURE_TIMESTAMP_TOLERANCE_SECONDS,
     )
+    from runtime_config import MIN_DATA_QUALITY
     qualities = []
     quality_map = {}
     explicit_market = str(market).lower() if market else None
@@ -474,6 +475,7 @@ def _attach_source_quality(report, market=None, **sources):
         error = None
         timestamp_status = "not_timestamped"
         future_skew_seconds = 0.0
+        ohlcv_quality = None
         try:
             if df is None or len(df) == 0:
                 q = 0.0
@@ -511,6 +513,7 @@ def _attach_source_quality(report, market=None, **sources):
                     evaluated = evaluate_ohlcv_quality(
                         df, market=mkt, as_of=report.metadata.get("as_of")
                     )
+                    ohlcv_quality = evaluated.as_dict()
                     q = min(q, float(evaluated.score))
                     if getattr(evaluated, "timestamp_status", None) == "future_dated":
                         q = 0.0
@@ -542,19 +545,58 @@ def _attach_source_quality(report, market=None, **sources):
         )
         quality_map[name] = {
             "quality": round(max(0.0, min(1.0, q)), 3),
+            "quality_method": (
+                "ohlcv_quality_components" if ohlcv_quality is not None
+                else "timestamp_age_heuristic" if last_ts is not None
+                else "non_timestamped_source"
+            ),
             "last_timestamp": last_ts,
             "age_seconds": age_seconds,
             "timestamp_status": timestamp_status,
             "future_skew_seconds": round(future_skew_seconds, 3),
             "freshness_score": round(freshness_score, 3),
+            "ohlcv_quality": ohlcv_quality,
             "error": error,
         }
         qualities.append(max(0.0, min(1.0, q)))
 
     source_quality = float(sum(qualities) / len(qualities)) if qualities else 0.0
-    report.data_quality = min(float(report.data_quality), source_quality)
+    original_report_quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+    final_quality = min(original_report_quality, source_quality)
+    report.data_quality = final_quality
+
+    ordered_sources = sorted(
+        quality_map.items(), key=lambda item: float(item[1].get("quality", 0.0))
+    )
+    summary = {
+        "reference_timestamp": reference.isoformat(),
+        "source_count": len(quality_map),
+        "mean_source_quality": round(source_quality, 3),
+        "lowest_quality_source": ordered_sources[0][0] if ordered_sources else None,
+        "low_quality_sources": [
+            name for name, item in quality_map.items()
+            if float(item.get("quality", 0.0)) < MIN_DATA_QUALITY
+        ],
+        "future_dated_sources": [
+            name for name, item in quality_map.items()
+            if item.get("timestamp_status") == "future_dated"
+        ],
+        "empty_sources": [
+            name for name, item in quality_map.items()
+            if item.get("timestamp_status") == "empty"
+        ],
+        "quality_aggregation": "unweighted_mean_of_configured_sources",
+    }
     report.metadata["source_quality"] = quality_map
-    report.metadata["data_quality_gate"] = {"value": round(report.data_quality, 3)}
+    report.metadata["source_quality_summary"] = summary
+    report.metadata["data_quality_gate"] = {
+        "value": round(final_quality, 3),
+        "original_report_quality": round(original_report_quality, 3),
+        "mean_source_quality": round(source_quality, 3),
+        "minimum_required": MIN_DATA_QUALITY,
+        "passed": bool(final_quality >= MIN_DATA_QUALITY),
+        "blocking_sources": summary["low_quality_sources"],
+    }
 
 def _seed(symbol):
     return int.from_bytes(hashlib.sha256(symbol.encode("utf-8")).digest()[:4], "big") % 1000

@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+
+
+ROOT = Path(__file__).resolve().parent
+ANDROID_PYTHON = ROOT / "android" / "app" / "src" / "main" / "python"
+if str(ANDROID_PYTHON) in sys.path:
+    sys.path.remove(str(ANDROID_PYTHON))
+sys.path.insert(0, str(ANDROID_PYTHON))
+
+_SPEC = importlib.util.spec_from_file_location(
+    "nova_android_watchlist_quality_under_test",
+    ANDROID_PYTHON / "watchlist_analysis.py",
+)
+assert _SPEC is not None and _SPEC.loader is not None
+_ANDROID_WATCHLIST = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = _ANDROID_WATCHLIST
+_SPEC.loader.exec_module(_ANDROID_WATCHLIST)
+
+
+def _ohlcv(timestamps: list[str]) -> pd.DataFrame:
+    size = len(timestamps)
+    return pd.DataFrame({
+        "date": pd.to_datetime(timestamps, utc=True),
+        "open": [100.0] * size,
+        "high": [102.0] * size,
+        "low": [98.0] * size,
+        "close": [101.0] * size,
+        "volume": [1000.0] * size,
+    })
+
+
+def test_source_quality_gate_exposes_each_ohlcv_component_and_future_blocker():
+    reference = "2026-11-29T10:00:00+00:00"
+    report = SimpleNamespace(data_quality=0.95, metadata={"as_of": reference})
+    valid = _ohlcv([
+        "2026-11-29T09:58:00Z",
+        "2026-11-29T09:59:00Z",
+        "2026-11-29T10:00:00Z",
+    ])
+    future = _ohlcv([
+        "2026-11-29T10:01:30Z",
+        "2026-11-29T10:02:00Z",
+    ])
+
+    _ANDROID_WATCHLIST._attach_source_quality(
+        report, market="tse", fund_history=valid, macro_history=future
+    )
+
+    quality = report.metadata["source_quality"]
+    summary = report.metadata["source_quality_summary"]
+    gate = report.metadata["data_quality_gate"]
+
+    assert quality["fund_history"]["quality_method"] == "ohlcv_quality_components"
+    assert quality["fund_history"]["ohlcv_quality"]["sample_size"] == 3
+    assert quality["fund_history"]["ohlcv_quality"]["score"] > 0.9
+    assert quality["macro_history"]["timestamp_status"] == "future_dated"
+    assert quality["macro_history"]["quality"] == 0.0
+    assert summary["reference_timestamp"] == reference
+    assert summary["future_dated_sources"] == ["macro_history"]
+    assert summary["low_quality_sources"] == ["macro_history"]
+    assert summary["lowest_quality_source"] == "macro_history"
+    assert gate["minimum_required"] == 0.70
+    assert gate["passed"] is False
+    assert gate["blocking_sources"] == ["macro_history"]
+    assert report.data_quality == 0.5
+
+
+def test_source_quality_gate_reports_empty_sources_without_hiding_them():
+    report = SimpleNamespace(
+        data_quality=0.9,
+        metadata={"as_of": "2026-11-29T10:00:00+00:00"},
+    )
+    empty = pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
+
+    _ANDROID_WATCHLIST._attach_source_quality(report, market="tse", empty_fund=empty)
+
+    assert report.metadata["source_quality"]["empty_fund"]["error"] == "empty_source"
+    assert report.metadata["source_quality_summary"]["empty_sources"] == ["empty_fund"]
+    assert report.metadata["data_quality_gate"]["passed"] is False
+    assert report.metadata["data_quality_gate"]["blocking_sources"] == ["empty_fund"]

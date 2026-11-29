@@ -74,6 +74,7 @@ def test_news_sentiment_scoring_drops_unrelated_sports_articles():
             "description": "The price of gold bullion increased.",
             "source": "IRNA",
             "published_at": None,
+            "available_at": pd.Timestamp.now(tz="UTC").isoformat(),
         },
         {
             "title": "Football player wins a gold medal",

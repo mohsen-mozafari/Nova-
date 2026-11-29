@@ -1013,51 +1013,157 @@ def _economic_news_relevance(text: str, target: str = "") -> float:
     return min(1.0, 0.35 + 0.15 * min(market_hits, 3) + 0.2 * bool(target_hits))
 
 
+
+def _news_timestamp_weight(
+    row,
+    reference_time,
+    *,
+    half_life_hours: float = 36.0,
+    max_age_hours: float = 336.0,
+):
+    """Return a conservative time weight and explicit timestamp provenance.
+
+    Publication time is the preferred evidence. If it is absent or malformed,
+    a recorded provider-availability timestamp may be used with a 0.35 penalty;
+    local ingestion time is a weaker 0.25 fallback. An article with no usable
+    time is never treated as fresh. Future-dated and older-than-14-day articles
+    are excluded from directional scoring.
+    """
+    if float(half_life_hours) <= 0:
+        raise ValueError("half_life_hours must be positive")
+    if float(max_age_hours) < 0:
+        raise ValueError("max_age_hours cannot be negative")
+
+    def parse(value):
+        return pd.to_datetime(value, utc=True, errors="coerce")
+
+    published_ts = parse(row.get("published_at"))
+    available_ts = parse(row.get("available_at"))
+    ingested_ts = parse(row.get("ingested_at"))
+
+    # The decision-time cutoff applies to every timestamp we can verify.
+    if pd.notna(available_ts) and available_ts > reference_time:
+        return 0.0, "future_available_at", None
+    if pd.notna(ingested_ts) and ingested_ts > reference_time:
+        return 0.0, "future_ingested_at", None
+    if pd.notna(published_ts) and published_ts > reference_time:
+        return 0.0, "future_published_at", None
+
+    if pd.notna(published_ts):
+        event_time = published_ts
+        basis = "published_at"
+        provenance_penalty = 1.0
+    elif pd.notna(available_ts):
+        event_time = available_ts
+        basis = "available_at_fallback"
+        provenance_penalty = 0.35
+    elif pd.notna(ingested_ts):
+        event_time = ingested_ts
+        basis = "ingested_at_fallback"
+        provenance_penalty = 0.25
+    else:
+        return 0.0, "unknown_timestamp", None
+
+    age_hours = max(0.0, (reference_time - event_time).total_seconds() / 3600.0)
+    if age_hours > float(max_age_hours):
+        return 0.0, "stale", age_hours
+
+    decay = 0.5 ** (age_hours / float(half_life_hours))
+    return float(decay * provenance_penalty), basis, age_hours
+
+
 def news_event_score(df,target="",as_of=None):
+    empty_result = {
+        "score": None, "label": "بدون خبر مرتبط", "article_count": 0,
+        "input_article_count": 0, "deduplicated_article_count": 0,
+        "future_filtered": 0, "unknown_timestamp_filtered": 0,
+        "stale_filtered": 0, "timestamp_fallback_count": 0,
+        "coverage": 0.0, "event_summary": "خبر اقتصادی مرتبط پیدا نشد",
+        "articles": [], "filtered_out": 0,
+    }
     if df is None or df.empty:
-        return {"score":None,"label":"بدون خبر مرتبط","article_count":0,"input_article_count":0,"deduplicated_article_count":0,"future_filtered":0,"coverage":0.0,"event_summary":"خبر اقتصادی مرتبط پیدا نشد","articles":[],"filtered_out":0}
+        return empty_result
+
     input_article_count = int(len(df))
-    df=deduplicate_news(df)
+    df = deduplicate_news(df)
     deduplicated_article_count = int(len(df))
-    now=_decay_reference_time(as_of); vals=[]; total=0; events=[]; relevant_rows=[]; filtered_out=0; future_filtered=0
-    for _,row in df.iterrows():
-        text=f"{row.get('title','')} {row.get('description','')}"
-        relevance=_economic_news_relevance(text,target)
-        if relevance<=0:
-            filtered_out+=1
+    now = _decay_reference_time(as_of)
+    vals = []
+    total = 0.0
+    events = []
+    relevant_rows = []
+    filtered_out = 0
+    future_filtered = 0
+    unknown_timestamp_filtered = 0
+    stale_filtered = 0
+    timestamp_fallback_count = 0
+
+    for _, row in df.iterrows():
+        text = f"{row.get('title','')} {row.get('description','')}"
+        relevance = _economic_news_relevance(text, target)
+        if relevance <= 0:
+            filtered_out += 1
             continue
-        weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55)*relevance
-        ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
-        available_ts = pd.to_datetime(row.get("available_at"), utc=True,errors="coerce") if row.get("available_at") is not None else pd.NaT
-        if pd.notna(available_ts) and available_ts > now:
+
+        freshness_weight, freshness_basis, age_hours = _news_timestamp_weight(row, now)
+        if freshness_basis.startswith("future_"):
             future_filtered += 1
             continue
-        if pd.notna(ts):
-            if ts > now:
-                future_filtered += 1
-                continue
-            weight*=0.5**((now-ts).total_seconds()/3600/36)
-        sentiment=score_text_sentiment(text); ev="economic_context"; evscore=0
-        low=text.lower()
-        for name,(dirs,needles) in EVENT_RULES.items():
-            if any(n.lower() in low for n in needles):
-                ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
-        vals.append((.6*sentiment+.4*np.tanh(evscore/2)*relevance)*weight)
-        total+=weight; events.append(ev)
-        enriched=row.to_dict(); enriched["relevance"]=round(float(relevance),3); enriched["event"]=ev
+        if freshness_basis == "unknown_timestamp":
+            unknown_timestamp_filtered += 1
+            continue
+        if freshness_basis == "stale":
+            stale_filtered += 1
+            continue
+        if freshness_basis != "published_at":
+            timestamp_fallback_count += 1
+
+        weight = SOURCE_WEIGHTS.get(str(row.get("source","")), 0.55) * relevance * freshness_weight
+        if weight <= 0:
+            continue
+        sentiment = score_text_sentiment(text)
+        event = "economic_context"
+        event_score = 0
+        low = text.lower()
+        for name, (directions, needles) in EVENT_RULES.items():
+            if any(needle.lower() in low for needle in needles):
+                event = name
+                event_score = directions[0] if sentiment >= 0 else directions[1]
+                break
+
+        vals.append((0.6 * sentiment + 0.4 * np.tanh(event_score / 2) * relevance) * weight)
+        total += weight
+        events.append(event)
+        enriched = row.to_dict()
+        enriched["relevance"] = round(float(relevance), 3)
+        enriched["event"] = event
+        enriched["freshness_basis"] = freshness_basis
+        enriched["freshness_weight"] = round(float(freshness_weight), 6)
+        enriched["age_hours"] = None if age_hours is None else round(float(age_hours), 3)
         relevant_rows.append(enriched)
-    final=float(sum(vals)/total) if total else None
-    label="بدون خبر مرتبط" if final is None else "مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
+
+    final = float(sum(vals) / total) if total else None
+    label = "بدون خبر مرتبط" if final is None else "مثبت" if final > 0.15 else "منفی" if final < -0.15 else "خنثی"
     from collections import Counter
-    summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
-    return {"score":None if final is None else round(float(np.clip(final,-1,1)),3),"label":label,
-            "article_count":len(relevant_rows),
-            "input_article_count":input_article_count,
-            "deduplicated_article_count":deduplicated_article_count,
-            "future_filtered":future_filtered,
-            "coverage":min(1.0,len(relevant_rows)/12),
-            "event_summary":summary,"articles":relevant_rows[:100],"filtered_out":filtered_out,
-            "relevance_method":"economic context + explicit target mention; unrelated headlines excluded"}
+    summary = ", ".join(f"{key}:{value}" for key, value in Counter(events).most_common(3)) if events else "هیچ رویداد اقتصادی مرتبطی تشخیص داده نشد"
+    return {
+        "score": None if final is None else round(float(np.clip(final, -1, 1)), 3),
+        "label": label,
+        "article_count": len(relevant_rows),
+        "input_article_count": input_article_count,
+        "deduplicated_article_count": deduplicated_article_count,
+        "future_filtered": future_filtered,
+        "unknown_timestamp_filtered": unknown_timestamp_filtered,
+        "stale_filtered": stale_filtered,
+        "timestamp_fallback_count": timestamp_fallback_count,
+        "coverage": min(1.0, len(relevant_rows) / 12),
+        "event_summary": summary,
+        "articles": relevant_rows[:100],
+        "filtered_out": filtered_out,
+        "relevance_method": "economic context + explicit target mention; unrelated headlines excluded",
+        "freshness_policy": "published_at preferred; provider/ingestion time fallback is penalized; unknown, future and >14-day news excluded",
+    }
+
 
 def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
     """

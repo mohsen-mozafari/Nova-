@@ -676,26 +676,147 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
     return combined.head(int(limit)).reset_index(drop=True)
 
+
+def _news_timestamp_weight(
+    row,
+    reference_time,
+    *,
+    half_life_hours: float = 36.0,
+    max_age_hours: float = 336.0,
+):
+    """Return a conservative time weight and explicit timestamp provenance.
+
+    Publication time is the preferred evidence. If it is absent or malformed,
+    a recorded provider-availability timestamp may be used with a 0.35 penalty;
+    local ingestion time is a weaker 0.25 fallback. An article with no usable
+    time is never treated as fresh. Future-dated and older-than-14-day articles
+    are excluded from directional scoring.
+    """
+    if float(half_life_hours) <= 0:
+        raise ValueError("half_life_hours must be positive")
+    if float(max_age_hours) < 0:
+        raise ValueError("max_age_hours cannot be negative")
+
+    def parse(value):
+        return pd.to_datetime(value, utc=True, errors="coerce")
+
+    published_ts = parse(row.get("published_at"))
+    available_ts = parse(row.get("available_at"))
+    ingested_ts = parse(row.get("ingested_at"))
+
+    # The decision-time cutoff applies to every timestamp we can verify.
+    if pd.notna(available_ts) and available_ts > reference_time:
+        return 0.0, "future_available_at", None
+    if pd.notna(ingested_ts) and ingested_ts > reference_time:
+        return 0.0, "future_ingested_at", None
+    if pd.notna(published_ts) and published_ts > reference_time:
+        return 0.0, "future_published_at", None
+
+    if pd.notna(published_ts):
+        event_time = published_ts
+        basis = "published_at"
+        provenance_penalty = 1.0
+    elif pd.notna(available_ts):
+        event_time = available_ts
+        basis = "available_at_fallback"
+        provenance_penalty = 0.35
+    elif pd.notna(ingested_ts):
+        event_time = ingested_ts
+        basis = "ingested_at_fallback"
+        provenance_penalty = 0.25
+    else:
+        return 0.0, "unknown_timestamp", None
+
+    age_hours = max(0.0, (reference_time - event_time).total_seconds() / 3600.0)
+    if age_hours > float(max_age_hours):
+        return 0.0, "stale", age_hours
+
+    decay = 0.5 ** (age_hours / float(half_life_hours))
+    return float(decay * provenance_penalty), basis, age_hours
+
+
 def news_event_score(df,target="",as_of=None):
-    if df is None or df.empty: return {"score":0.0,"label":"بدون داده","article_count":0,"coverage":0.0,"event_summary":"خبر کافی پیدا نشد"}
-    df=deduplicate_news(df); now=_decay_reference_time(as_of); vals=[]; total=0; events=[]
-    for _,row in df.iterrows():
-        text=f"{row.get('title','')} {row.get('description','')}"; weight=SOURCE_WEIGHTS.get(str(row.get('source','')),0.55); ts=pd.to_datetime(row.get('published_at'),utc=True,errors="coerce")
-        available_ts = pd.to_datetime(row.get("available_at"), utc=True, errors="coerce") if row.get("available_at") is not None else pd.NaT
-        if pd.notna(available_ts) and available_ts > now:
+    empty_result = {
+        "score": 0.0, "label": "بدون داده", "article_count": 0,
+        "input_article_count": 0, "deduplicated_article_count": 0,
+        "future_filtered": 0, "unknown_timestamp_filtered": 0,
+        "stale_filtered": 0, "timestamp_fallback_count": 0,
+        "coverage": 0.0, "event_summary": "خبر کافی پیدا نشد", "articles": [],
+    }
+    if df is None or df.empty:
+        return empty_result
+
+    input_article_count = int(len(df))
+    df = deduplicate_news(df)
+    deduplicated_article_count = int(len(df))
+    now = _decay_reference_time(as_of)
+    vals = []
+    total = 0.0
+    events = []
+    scored_articles = []
+    future_filtered = 0
+    unknown_timestamp_filtered = 0
+    stale_filtered = 0
+    timestamp_fallback_count = 0
+
+    for _, row in df.iterrows():
+        text = f"{row.get('title','')} {row.get('description','')}"
+        freshness_weight, freshness_basis, age_hours = _news_timestamp_weight(row, now)
+        if freshness_basis.startswith("future_"):
+            future_filtered += 1
             continue
-        if pd.notna(ts):
-            if ts > now:
-                continue
-            weight*=0.5**((now-ts).total_seconds()/3600/36)
-        sentiment=score_text_sentiment(text); ev="generic"; evscore=0
-        low=text.lower()
-        for name,(dirs,needles) in EVENT_RULES.items():
-            if any(n.lower() in low for n in needles): ev=name; evscore=dirs[0] if sentiment>=0 else dirs[1]; break
-        vals.append((.6*sentiment+.4*np.tanh(evscore/2))*weight); total+=weight; events.append(ev)
-    final=float(sum(vals)/total) if total else 0; label="مثبت" if final>.15 else "منفی" if final<-.15 else "خنثی"
-    from collections import Counter; summary=", ".join(f"{k}:{v}" for k,v in Counter(events).most_common(3))
-    return {"score":round(float(np.clip(final,-1,1)),3),"label":label,"article_count":len(df),"coverage":min(1.0,len(df)/20),"event_summary":summary,"articles":df.head(100).to_dict("records")}
+        if freshness_basis == "unknown_timestamp":
+            unknown_timestamp_filtered += 1
+            continue
+        if freshness_basis == "stale":
+            stale_filtered += 1
+            continue
+        if freshness_basis != "published_at":
+            timestamp_fallback_count += 1
+
+        weight = SOURCE_WEIGHTS.get(str(row.get("source","")), 0.55) * freshness_weight
+        if weight <= 0:
+            continue
+        sentiment = score_text_sentiment(text)
+        event = "generic"
+        event_score = 0
+        low = text.lower()
+        for name, (directions, needles) in EVENT_RULES.items():
+            if any(needle.lower() in low for needle in needles):
+                event = name
+                event_score = directions[0] if sentiment >= 0 else directions[1]
+                break
+
+        vals.append((0.6 * sentiment + 0.4 * np.tanh(event_score / 2)) * weight)
+        total += weight
+        events.append(event)
+        enriched = row.to_dict()
+        enriched["freshness_basis"] = freshness_basis
+        enriched["freshness_weight"] = round(float(freshness_weight), 6)
+        enriched["age_hours"] = None if age_hours is None else round(float(age_hours), 3)
+        scored_articles.append(enriched)
+
+    final = float(sum(vals) / total) if total else 0.0
+    label = ("بدون دادهٔ زمان‌دار" if not scored_articles else
+             "مثبت" if final > 0.15 else "منفی" if final < -0.15 else "خنثی")
+    from collections import Counter
+    summary = ", ".join(f"{key}:{value}" for key, value in Counter(events).most_common(3)) if events else "هیچ خبر زمان‌دار و قابل استفاده‌ای پیدا نشد"
+    return {
+        "score": round(float(np.clip(final, -1, 1)), 3),
+        "label": label,
+        "article_count": len(scored_articles),
+        "input_article_count": input_article_count,
+        "deduplicated_article_count": deduplicated_article_count,
+        "future_filtered": future_filtered,
+        "unknown_timestamp_filtered": unknown_timestamp_filtered,
+        "stale_filtered": stale_filtered,
+        "timestamp_fallback_count": timestamp_fallback_count,
+        "coverage": min(1.0, len(scored_articles) / 20),
+        "event_summary": summary,
+        "articles": scored_articles[:100],
+        "freshness_policy": "published_at preferred; provider/ingestion time fallback is penalized; unknown, future and >14-day news excluded",
+    }
+
 
 def apply_news_filter(signal: int, sentiment_score: float, bearish_threshold: float = -0.3) -> int:
     """

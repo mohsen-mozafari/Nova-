@@ -1481,6 +1481,7 @@ private fun AssetResearchCard(asset: JSONObject) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            DecisionReportCard(decision, gate)
             // Show the evidence-based market direction independently of trade eligibility.
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
@@ -1495,7 +1496,6 @@ private fun AssetResearchCard(asset: JSONObject) {
             } else {
                 InfoCard("جهت پژوهشی در این نوبت ساخته نشد؛ وضعیت داده و خطاهای منبع را بررسی کن.")
             }
-            DecisionReportCard(decision, gate)
 
             TextButton(
                 onClick = { detailsExpanded = !detailsExpanded },

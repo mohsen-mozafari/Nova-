@@ -263,7 +263,6 @@ def fetch_free_crypto_news(currencies=None, limit=40, *, cache_seconds=300.0, as
     cached=_FREE_CRYPTO_NEWS_CACHE.get(key)
     if cache_seconds>0 and cached and now-cached[0] < float(cache_seconds):
         return cached[1].copy()
-    rows = []
     ingested_at = pd.Timestamp.now(tz="UTC").isoformat()
 
     def fetch_one_feed(spec):

@@ -681,7 +681,7 @@ private fun NovaBottomBar(
             shadowElevation = 0.dp
         ) {
             NavigationBar(
-                modifier = Modifier.height(66.dp),
+                modifier = Modifier.height(72.dp),
                 containerColor = Color.Transparent,
                 tonalElevation = 0.dp
             ) {
@@ -763,10 +763,15 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
             } else {
                 selected.forEachIndexed { index, quote ->
                     val price = quote.optDouble("price", Double.NaN)
-                    val value = if (price.isFinite()) String.format(java.util.Locale.US, "%,.2f", price) else "—"
                     val symbol = quote.optString("symbol")
+                    val unit = quote.optString("unit")
+                    val value = if (price.isFinite()) {
+                        if (unit == "تومان" || unit == "ریال") String.format(java.util.Locale.US, "%,.0f", price)
+                        else String.format(java.util.Locale.US, "%,.4f", price)
+                    } else "—"
                     val stamp = quote.optString("last_trade_at", quote.optString("as_of"))
                     val localFund = quote.optString("provider_id") == "tsetmc"
+                    val providerName = quote.optString("provider", "منبع عمومی")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -777,13 +782,14 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
                                 (if (isStale) "مظنهٔ قدیمی / نیازمند بررسی"
                                  else if (localFund) "آخرین معاملهٔ تأییدشده"
                                  else "آخرین نرخ دریافت‌شده") +
+                                    " · " + providerName +
                                     if (stamp.isNotBlank()) " · $stamp" else "",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isStale) MaterialTheme.colorScheme.error
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text("$value ${quote.optString("unit")}", style = MaterialTheme.typography.titleSmall,
+                        Text("$value $unit", style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary)
                     }
                     if (index < selected.lastIndex) Divider(color = Color.White.copy(alpha = 0.07f))

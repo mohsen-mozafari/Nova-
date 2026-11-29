@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "Release tag, e.g. v15.9.0"
         required: true
-        default: "v15.9.0"
+        default: "v15.13.1"
 
 permissions:
   contents: write
@@ -76,6 +76,11 @@ jobs:
         with:
           gradle-version: "8.13"
 
+      - name: Verify Gradle version
+        run: |
+          gradle --version | tee "$RUNNER_TEMP/gradle-version.txt"
+          grep -F "Gradle 8.13" "$RUNNER_TEMP/gradle-version.txt"
+
       - name: Restore protected signing key
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
@@ -99,12 +104,24 @@ jobs:
 
       - name: Verify signed APK package and certificate
         working-directory: android
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
+          KEYSTORE_PATH: ${{ env.NOVA_RELEASE_STORE_FILE }}
         run: |
+          set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
           EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
           EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' app/build.gradle.kts)"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.mohsen.nova' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
+          KEYSTORE_CERT="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          APK_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          test -n "$KEYSTORE_CERT"
+          test -n "$APK_CERT"
+          test "$KEYSTORE_CERT" = "$APK_CERT" || { echo "::error::APK certificate does not match the permanent NOVA keystore."; exit 1; }
+          echo "Release APK signature matches the permanent keystore."
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4

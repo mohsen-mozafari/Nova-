@@ -34,6 +34,19 @@ jobs:
         with:
           persist-credentials: true
 
+      - name: Require permanent Release signing secrets
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_BASE64 Actions secret. Add the four NOVA_ANDROID_* secrets before running this workflow."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_PASSWORD Actions secret."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::Missing NOVA_ANDROID_KEY_ALIAS Actions secret."; exit 1; }
+          test -n "$KEY_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEY_PASSWORD Actions secret."; exit 1; }
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -204,7 +217,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Restore permanent Android signing key when configured
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Restore permanent Android signing key
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
@@ -212,85 +230,54 @@ jobs:
           KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.NOVA_ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
-            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
-            test -s "$KEYSTORE_PATH"
-            {
-              echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
-              echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
-              echo "NOVA_RELEASE_KEY_ALIAS=$KEY_ALIAS"
-              echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            echo "Stable NOVA signing key restored for this build."
-          else
-            echo "::warning::Stable signing secrets are not configured; this bootstrap APK will use the temporary Android debug certificate. Add the four NOVA_ANDROID_* secrets before installing the first stable-signed APK."
-          fi
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          {
+            echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "NOVA_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          echo "Permanent NOVA signing key restored."
 
-      - name: Build debug APK for on-device execution
-        working-directory: android
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
-
-      # Recovery artifact: upload immediately after APK assembly, before verification steps.
-      # This ensures a valid APK remains downloadable even if a later metadata/signing check fails.
-      - name: Upload recovery APK immediately after build
-        uses: actions/upload-artifact@v4
-        with:
-          name: NOVA-Android-recovery-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Download the previously installed NOVA debug APK
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: NOVA-Android-debug-APK
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          repository: ${{ github.repository }}
-          run-id: 46086266319
-          path: previous-installed-debug
-
-      - name: Compare installed APK package and signing certificate
-        shell: bash
+      - name: Verify Gradle version
         run: |
-          NEW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          OLD_APK="$(find previous-installed-debug -name '*.apk' -print -quit 2>/dev/null || true)"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$NEW_APK"
-          EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
-          EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
-          EXPECTED_VERSION_SUFFIX="$(awk -F= '/^[[:space:]]*versionNameSuffix[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' android/app/build.gradle.kts)"
-          EXPECTED_VERSION_NAME="$EXPECTED_VERSION_NAME$EXPECTED_VERSION_SUFFIX"
-          if [ -z "$EXPECTED_VERSION_CODE" ] || [ -z "$EXPECTED_VERSION_NAME" ]; then
-            echo "::error::Could not derive the expected Android version from android/app/build.gradle.kts"
-            exit 1
-          fi
-          echo "Expected package: com.mohsen.nova.debug"
-          echo "Expected version: code=$EXPECTED_VERSION_CODE name=$EXPECTED_VERSION_NAME"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | grep -F "package: name='com.mohsen.nova.debug' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
-          if [ -n "$OLD_APK" ]; then
-            OLD_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$OLD_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
-            NEW_PACKAGE="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$NEW_APK" | sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p")"
-            OLD_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$OLD_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
-            NEW_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$NEW_APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)"
-            echo "Previously installed package: $OLD_PACKAGE"
-            echo "New package: $NEW_PACKAGE"
-            echo "Previously installed signer: $OLD_CERT"
-            echo "New signer: $NEW_CERT"
-            if [ "$OLD_PACKAGE" = "$NEW_PACKAGE" ] && [ -n "$OLD_CERT" ] && [ "$OLD_CERT" = "$NEW_CERT" ]; then
-              echo "UPDATE_COMPATIBLE=true"
-            else
-              echo "::warning::The new Debug APK cannot update the previously installed Debug APK in place; uninstall/reinstall or use a stable signed Release."
-              echo "UPDATE_COMPATIBLE=false"
-            fi
-          else
-            echo "::warning::Previous APK artifact unavailable; signature continuity could not be compared."
-          fi
+          gradle --version | tee "$RUNNER_TEMP/gradle-version.txt"
+          grep -F "Gradle 8.13" "$RUNNER_TEMP/gradle-version.txt"
 
-      - name: Upload APK artifact
+      - name: Build signed Release APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Verify Release APK package, version and signature
+        working-directory: android
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.NOVA_ANDROID_KEY_ALIAS }}
+          KEYSTORE_PATH: ${{ env.NOVA_RELEASE_STORE_FILE }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.mohsen.nova' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
+          KEYSTORE_CERT="$(keytool -list -v -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          APK_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          test -n "$KEYSTORE_CERT"
+          test -n "$APK_CERT"
+          test "$KEYSTORE_CERT" = "$APK_CERT" || { echo "::error::APK certificate does not match the permanent NOVA keystore."; exit 1; }
+          echo "Release APK signature matches the permanent keystore."
+
+      - name: Upload signed Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-Android-debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: NOVA-Android-signed-release
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30

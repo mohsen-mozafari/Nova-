@@ -455,6 +455,7 @@ private fun NovaApp() {
                         when (activePage) {
                         NovaPage.HOME -> HomePage(
                             statusJson, analysisJson, busy, aiConfigured, marketSourcesJson,
+                            onOpenBackgroundSettings = { showBackgroundConsent = true },
                             onRefreshPrices = {
                                 task({ PythonBridge.call("market_sources_json") }) { marketSourcesJson = it }
                             },
@@ -591,6 +592,7 @@ private fun NovaApp() {
                                         .putBoolean("background_setup_decided", true)
                                         .putBoolean(NovaBackgroundScheduler.ENABLED_KEY, false)
                                         .apply()
+                                    NovaBackgroundScheduler.disable(context)
                                     showBackgroundConsent = false
                                 }) { Text("فعلاً نه") }
                             }
@@ -865,7 +867,8 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
 @Composable
 private fun HomePage(
     statusJson: String, analysisJson: String, busy: Boolean, aiConfigured: Boolean,
-    marketSourcesJson: String, onRefreshPrices: () -> Unit,
+    marketSourcesJson: String, onOpenBackgroundSettings: () -> Unit,
+    onRefreshPrices: () -> Unit,
     refresh: () -> Unit, onAnalyze: () -> Unit, onOpenTools: () -> Unit
 ) {
     val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
@@ -916,6 +919,14 @@ private fun HomePage(
         AnalysisResults(analysisJson)
     } else {
         InfoCard("خروجی تحلیل پس از زدن دکمهٔ بالا، دقیقاً در همین صفحه و زیر دکمه نمایش داده می‌شود. تحلیل پایه روی گوشی اجرا می‌شود؛ واردکردن کلید هوش مصنوعی یا Firecrawl برای تولید گزارش اولیه لازم نیست.")
+    }
+
+    OutlinedButton(
+        onClick = onOpenBackgroundSettings,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Text("تنظیم اعلان‌ها و پردازش پس‌زمینه")
     }
 
     OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(48.dp),

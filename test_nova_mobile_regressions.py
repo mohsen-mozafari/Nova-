@@ -2010,3 +2010,188 @@ def test_android_package_and_python_runtime_versions_stay_synchronized():
     assert '__version__ = "15.15.6"' in android_version
     assert "NOVA 15.15.6" in desktop_version
     assert "NOVA 15.15.6" in android_version
+
+
+def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):
+    import types
+
+    mobile = _load_android_module(
+        "_nova_release_updater_semver_test", "mobile_research.py"
+    )
+    version_module = types.ModuleType("VERSION")
+    version_module.__version__ = "15.15.6"
+    monkeypatch.setitem(sys.modules, "VERSION", version_module)
+    releases = [
+        {
+            "tag_name": "v15.15.7", "name": "NOVA 15.15.7",
+            "draft": False, "prerelease": False,
+            "published_at": "2026-11-30T10:00:00Z",
+            "html_url": "https://github.com/mohsen-mozafari/Nova-/releases/tag/v15.15.7",
+            "assets": [{
+                "name": "NOVA-15.15.7-release.apk",
+                "browser_download_url": "https://github.com/mohsen-mozafari/Nova-/releases/download/v15.15.7/NOVA.apk",
+            }],
+        },
+        {
+            "tag_name": "v99.0.0", "draft": True, "prerelease": False,
+            "assets": [{"name": "draft.apk", "browser_download_url": "https://example.test/draft.apk"}],
+        },
+        {
+            "tag_name": "v16.0.0-rc1", "draft": False, "prerelease": True,
+            "assets": [{"name": "rc.apk", "browser_download_url": "https://example.test/rc.apk"}],
+        },
+    ]
+
+    class FakeResponse:
+        status_code = 200
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return releases
+
+    calls = []
+    monkeypatch.setattr(mobile.requests, "get", lambda *args, **kwargs: (calls.append((args, kwargs)) or FakeResponse()))
+    result = mobile.latest_app_release()
+
+    assert calls and "/releases?per_page=20" in calls[0][0][0]
+    assert result["available"] is True
+    assert result["update_available"] is True
+    assert result["current_version"] == "15.15.6"
+    assert result["latest_version"] == "15.15.7"
+    assert result["apk_url"].endswith("NOVA.apk")
+
+    version_module.__version__ = "15.15.7"
+    current = mobile.latest_app_release()
+    assert current["available"] is True
+    assert current["update_available"] is False
+    assert "نصب است" in current["message"]
+
+
+def test_latest_app_release_reports_no_published_stable_release(monkeypatch):
+    import types
+
+    mobile = _load_android_module(
+        "_nova_release_updater_empty_test", "mobile_research.py"
+    )
+    version_module = types.ModuleType("VERSION")
+    version_module.__version__ = "15.15.7"
+    monkeypatch.setitem(sys.modules, "VERSION", version_module)
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return []
+
+    monkeypatch.setattr(mobile.requests, "get", lambda *args, **kwargs: FakeResponse())
+    result = mobile.latest_app_release()
+
+    assert result["available"] is False
+    assert result["update_available"] is False
+    assert result["current_version"] == "15.15.7"
+    assert result["latest_version"] is None
+    assert "هیچ GitHub Release پایدار" in result["message"]
+
+
+def test_learning_archive_backfill_uses_only_complete_raw_live_observations(tmp_path, monkeypatch):
+    import copy
+
+    archive = _load_android_module(
+        "_nova_learning_archive_backfill_history_test", "analysis_history.py"
+    )
+    journal = _load_android_module(
+        "_nova_learning_archive_backfill_journal_test", "trade_journal.py"
+    )
+    monkeypatch.setattr(journal, "JOURNAL_PATH", str(tmp_path / "trade_journal.json"))
+
+    stamp = "2026-11-01T10:00:00+00:00"
+    def asset(symbol, include_raw=True):
+        factors = []
+        for index, value in enumerate((0.2, -0.1, 0.35, 0.4)):
+            row = {
+                "name": f"factor_{index}",
+                "score": value,
+                "weight": 0.7,
+                "quality": 0.85,
+                "active": True,
+            }
+            if include_raw:
+                row["raw_score"] = value
+                row["raw_weight"] = 0.7
+            factors.append(row)
+        return {
+            "symbol": symbol,
+            "price": 100.0,
+            "price_updated_at": stamp,
+            "observation_as_of": stamp,
+            "as_of": stamp,
+            "horizon_days": 7,
+            "data_quality": 0.88,
+            "regime": "trend",
+            "journal_id": None,
+            "internal_research_signal": {
+                "recommendation": "WAIT",
+                "score": 0.08,
+                "chart_score": 0.10,
+                "limitations": [],
+            },
+            "source_quality_summary": {
+                "mean_source_quality": 0.82,
+                "source_count": 3,
+                "fresh_source_count": 3,
+            },
+            "factors": factors,
+        }
+
+    live_run = {
+        "generated_at": stamp,
+        "data_mode": "LIVE_PROVIDER_DATA",
+        "is_synthetic": False,
+        "asset_count": 4,
+        "required_asset_count": 4,
+        "complete_watchlist": True,
+        "assets": [asset(symbol, include_raw=True) for symbol in ("عیار", "سیلور", "BTC/Nobitex", "ETH/Nobitex")],
+    }
+    legacy_run = copy.deepcopy(live_run)
+    legacy_run["generated_at"] = "2026-11-02T10:00:00+00:00"
+    legacy_run["assets"] = [asset(symbol, include_raw=False) for symbol in ("عیار", "سیلور", "BTC/Nobitex", "ETH/Nobitex")]
+    archive.append_analysis_record(live_run, tmp_path)
+    archive.append_analysis_record(legacy_run, tmp_path)
+
+    result = journal.backfill_from_analysis_history(tmp_path)
+    rows = journal._load_journal()
+
+    assert result["imported"] == 4
+    assert result["skipped"]["missing_raw_features"] == 4
+    assert len(rows) == 4
+    assert all(row["outcome_return_pct"] is None for row in rows)
+    assert all(row["feature_source"] == "raw_analysis_archive" for row in rows)
+    assert all(row["prediction_kind"] == "research_observation" for row in rows)
+    assert all(row["factors"]["factor_0"]["score"] == 0.2 for row in rows)
+
+    repeated = journal.backfill_from_analysis_history(tmp_path)
+    assert repeated["imported"] == 0
+    assert len(journal._load_journal()) == 4
+
+
+def test_report_wide_trade_gate_does_not_disable_valid_per_asset_learning_observations():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "python"
+        / "watchlist_analysis.py"
+    ).read_text(encoding="utf-8")
+    assert 'if record_to_journal and not use_synthetic:' in source
+    assert 'if record_to_journal and gate["ok"] and not use_synthetic:' not in source
+    assert 'record_to_journal = False' not in source
+    assert '"market_price_older_than_24_hours" not in limitations' in source
+    assert 'len(eligible_factors) >= 3' in source
+
+
+def test_release_ui_does_not_hardcode_debug_for_release_install():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert "این نصب فعلی Debug است" not in source
+    assert "isDebugInstall" in source
+    assert "نسخهٔ پایدار (Release امضاشده)" in source
+    assert "update_available" in source

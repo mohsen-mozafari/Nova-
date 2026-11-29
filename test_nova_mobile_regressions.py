@@ -1908,3 +1908,85 @@ def test_news_page_prioritizes_articles_and_hides_null_source_errors():
     assert news_page.index("for (i in 0 until articles.length())") < news_page.index("val sourceStatus")
     assert "showDiagnostics" in news_page
     assert 'item.safeText("title", "عنوان خبر در دسترس نیست")' in news_page
+
+
+def _android_learning_rows(count: int = 120):
+    from datetime import datetime, timedelta, timezone
+
+    start = datetime(2021, 1, 1, tzinfo=timezone.utc)
+    return [{
+        "id": str(index),
+        "date": (start + timedelta(days=index)).isoformat(),
+        "symbol": "BTC/Nobitex",
+        "horizon_days": 1,
+        "regime": "bull",
+        "factors": {
+            "f1": {"score": float(index % 7) / 7.0},
+            "f2": {"score": float(index % 5) / 5.0},
+        },
+        "outcome_return_pct": 1.0 if index % 2 == 0 else -1.0,
+        "future_market_return_pct": 1.0 if index % 2 == 0 else -1.0,
+    } for index in range(count)]
+
+
+def test_android_first_champion_must_beat_static_baseline(monkeypatch):
+    learner = _load_android_module(
+        "_nova_android_evolutionary_learner_first_champion_test",
+        "evolutionary_learner.py",
+    )
+    import numpy as np
+
+    monkeypatch.setattr(
+        learner, "_logistic_weights",
+        lambda X, y, sample_weight=None: np.ones(X.shape[1], dtype=float),
+    )
+    monkeypatch.setattr(
+        learner, "_mutate",
+        lambda base, rng, sigma=0.15, flips=False: base.copy(),
+    )
+    monkeypatch.setattr(
+        learner, "_evaluate",
+        lambda weights, X, y, returns, round_trip_cost_pct=0.0: (0.70, 0.60, 0.01),
+    )
+
+    result = learner.evolve_context(_android_learning_rows(), None, min_samples=120)
+
+    assert result["status"] == "rejected_challenger"
+    assert result["promoted"] is False
+    assert result["promotion_comparator"] == "static_equal_weight_baseline"
+
+
+def test_android_rejected_first_challenger_is_not_persisted(tmp_path, monkeypatch):
+    import sys
+
+    learner = _load_android_module(
+        "_nova_android_evolutionary_learner_journal_test",
+        "evolutionary_learner.py",
+    )
+    journal = _load_android_module(
+        "_nova_android_trade_journal_journal_test",
+        "trade_journal.py",
+    )
+    monkeypatch.setitem(sys.modules, "evolutionary_learner", learner)
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(tmp_path / "weights.json"))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(tmp_path / "health.json"))
+    rows = _android_learning_rows()
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+    monkeypatch.setattr(
+        learner, "evolve_context",
+        lambda *args, **kwargs: {
+            "status": "rejected_challenger",
+            "weights": {"f1": {"weight": 2.0, "direction": -1}},
+            "trained_on_samples": 120,
+            "final_holdout_samples": 20,
+        },
+    )
+
+    result = journal.learn_from_journal(min_samples=120)
+
+    assert result["status"] == "insufficient_validation"
+    assert result["contexts_promoted"] == 0
+    assert result["contexts_rejected"] == 1
+    assert not (tmp_path / "weights.json").exists()
+    assert not (tmp_path / "health.json").exists()

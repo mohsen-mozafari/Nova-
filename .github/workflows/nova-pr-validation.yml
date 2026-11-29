@@ -1,0 +1,204 @@
+name: NOVA pull request validation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/**"
+      - "scripts/**"
+      - "test_*.py"
+      - "requirements.txt"
+      - "multi_factor.py"
+      - "decision_engine.py"
+      - "probability_scorer.py"
+      - "model_service.py"
+      - "model_registry.py"
+      - "trade_journal.py"
+      - "evolutionary_learner.py"
+      - "ai_router.py"
+      - "ai_second_opinion.py"
+      - "nova_services.py"
+      - "mobile_research.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python-quality:
+    name: Python compile and regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install project and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+
+      - name: Compile bundled Android Python
+        run: python -m compileall -q android/app/src/main/python
+
+      - name: Run full regression suite
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: pytest -q
+
+  android-debug-build:
+    name: Kotlin, Compose and Chaquopy debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Python 3.12 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Build debug APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Verify debug APK exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          sha256sum "$APK"
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Android-debug-${{ github.run_number }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  android-signed-release:
+    name: Signed installable Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Do not expose signing credentials to fork-originated pull requests.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+
+      - name: Install Android SDK platform and build tools
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+
+      - name: Set up Python 3.12 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Restore permanent NOVA signing key
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.NOVA_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
+          EXPECTED_KEYSTORE_SHA256="0071360b6377394c860e08a87332e169dc17bba3796faec2adbf052b6c9bf014"
+          KEY_ALIAS="nova-release"
+          KEY_PASSWORD="$STORE_PASSWORD"
+
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_BASE64."; exit 1; }
+          test -n "$STORE_PASSWORD" || { echo "::error::Missing NOVA_ANDROID_KEYSTORE_PASSWORD."; exit 1; }
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
+          ACTUAL_KEYSTORE_SHA256="$(sha256sum "$KEYSTORE_PATH" | awk '{print $1}')"
+          test "$ACTUAL_KEYSTORE_SHA256" = "$EXPECTED_KEYSTORE_SHA256" || {
+            echo "::error::The keystore does not match the permanent NOVA release certificate."
+            exit 1
+          }
+          keytool -list -storetype JKS -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          keytool -certreq -storetype JKS -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file "$RUNNER_TEMP/nova-key-check.csr" >/dev/null
+          rm -f "$RUNNER_TEMP/nova-key-check.csr"
+          {
+            echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
+            echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
+            echo "NOVA_RELEASE_KEY_ALIAS=$KEY_ALIAS"
+            echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed Release APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
+
+      - name: Verify package, version and permanent signature
+        working-directory: android
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.NOVA_ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_PATH: ${{ env.NOVA_RELEASE_STORE_FILE }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          EXPECTED_VERSION_CODE="$(awk -F= '/^[[:space:]]*versionCode[[:space:]]*=/ {gsub(/[^0-9]/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          EXPECTED_VERSION_NAME="$(awk -F= '/^[[:space:]]*versionName[[:space:]]*=/ {gsub(/[[:space:]]|"/, "", $2); print $2; exit}' app/build.gradle.kts)"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.mohsen.nova' versionCode='$EXPECTED_VERSION_CODE' versionName='$EXPECTED_VERSION_NAME'"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK"
+          KEYSTORE_CERT="$(keytool -list -v -storetype JKS -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias nova-release | awk '/SHA256:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          APK_CERT="$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$APK" | awk -F': ' '/certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2); exit}')"
+          test -n "$KEYSTORE_CERT" && test "$KEYSTORE_CERT" = "$APK_CERT"
+          sha256sum "$APK"
+
+      - name: Upload signed installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Android-signed-release-${{ github.run_number }}
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

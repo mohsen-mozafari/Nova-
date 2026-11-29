@@ -2,24 +2,20 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — Cycle 15 verified; Cycle 16 committed, validation pending
+## Current checkpoint — Cycle 16 verified; Cycle 17 committed, validation pending
 
 - Mission state: active; target remains 20 qualified engineering cycles. Work hours are not measured and are not claimed.
-- Branch: `main`; Cycle 15 verified at `c30a8132b76a0efcb27e38ba17a42b1f306bf764`; Cycle 16 base: this commit's parent.
-- Latest verified engineering checkpoint: **Cycle 15 of 20**, Bootstrap #214 run `46272105812` (run URL: https://github.com/mohsen-mozafari/Nova-/actions/runs/46272105812).
-- Qualified cycle count: **15 of 20**. Only distinct engineering changes with passing tests, signed Release APK, package/version/signature checks, downloadable Artifact and relevant live validation count.
-- Cycle 12: commit `f2539fbfe472a9942d055a3e533db126902a16a`; Bootstrap #208 `46254588817` passed; Android source-quality evidence UI was added; Artifact `15307581783`.
-- Cycle 13: commit `cac144dbc5b45a5b1e3ae403a4877697d6a1cb1a`; Bootstrap #209 `46264655479` and Live #43 `46264655477` passed; unified four-asset dashboard, asset news, diagnostics and market fallbacks were integrated; Artifact `15312215658`.
-- Cycle 14: commit `76c0e73c61382f3a451aa84765a73e9bfb31939f`; Bootstrap #213 `46269843426` passed; 463 tests, factor/bridge/live validation passed; Release 15.15.0/191; Artifact `15313966601`; APK SHA-256 `8ae4c4bb9d63c092bcdf46c039bfca2abb4c9afe9e30deb869ea90a0ac772742`.
-- Cycle 15: commit `c30a8132b76a0efcb27e38ba17a42b1f306bf764`; Bootstrap #214 `46272105812` passed. RSS 2.0 + namespaced Atom parsing was added to Desktop and Android; Atom alternate article links are preferred over enclosures; per-publisher availability time is captured after parse; one failed publisher cannot suppress others. Six parameterized tests were added.
-- Cycle 15 tests: **469 passed, 2 warnings in 245.64s**; Android factor-engine smoke, Android Bridge synthetic smoke and live four-asset validation all succeeded.
-- Cycle 15 Release: `15.15.1`, versionCode `192`, package `com.mohsen.nova`; permanent signing certificate SHA-256 `72f7ef9b23aebcfb896f13340d51485e44075a2dc8389f9f2ab0e66d3a397ea3` matched by CI `apksigner`; Artifact `15314084471`; archive SHA-256 `1eca16df5585366889bbb57a7035faacc5c71cb9d7dc4b7ebf1e1c9bc04a3464`; extracted APK size 96,144,237 bytes; APK SHA-256 `7a43b539ed95bc3992f7c32d5294572bccd0aa12baad99d63158cb041c69abcd`; Artifact expires 2026-12-29.
-- Cycle 15 live result: all four required assets present (BTC/Nobitex, ETH/Nobitex, عیار, سیلور); no missing/duplicate assets; market_errors and macro_errors empty; all four have live price quotes; source provenance, per-source quality and fund cutoff checks passed; USD and USDT both fresh in toman from NerkhAra; USDT cross-checked by Bitpin at 0.404% divergence. Silver provider probe returned 197 rows, latest date 2026-11-28. Metal mean source quality was 0.84; crypto mean source quality was 0.88. The live run's internal research stances were عیار BUY, سیلور WAIT, BTC WAIT, ETH WAIT; these are research outputs under their data and risk gates, not a promise of returns.
-- Cycle 15 limitation: external AI providers were deliberately disabled and AI keys were empty in the read-only live smoke; `ai_opinions_successful=0`. The report also states no calibrated probability model was available for any asset. This cycle validates local analysis/data pipeline, **not external AI-provider operation or calibrated success probabilities**.
-- Recent unsuccessful Bootstrap attempts: **9** total, comprising #130, #131, #132, #135, #136, #199, #200, #211 and #212. Cancelled attempts #202 attempt 1 and #210 are tracked separately and are not counted as successful cycles or code failures.
-- Cycle 16 change now committed for validation: explicit news timestamp quality contract in both Desktop and Android. Publication time remains authoritative; provider-availability/ingestion time is an explicitly penalized fallback; unknown timestamps, future-dated records and news older than 14 days are excluded from directional scoring. Diagnostics expose fallback, unknown, future and stale counts and each included article's freshness basis/weight. Targeted tests added. Planned Android Release: `15.15.2`, versionCode `193`. Cycle 16 is **not counted** until tests, signed APK verification, Artifact availability and live four-asset checks complete.
-- Latest verified Artifact: `15314084471`, `NOVA-Android-signed-release`, created 2026-11-29 14:20 UTC; expires 2026-12-29.
-- Work hours: not measured; the requested 20-hour target is not claimed as completed.
+- User requirements now form explicit acceptance criteria for cycles 17–20: explain research direction versus action permission; diagnose second-opinion providers; verify automatic news/Firecrawl/web evidence reaches each asset; persist prior analysis reports; audit data flow into learning and calibration.
+- User-requested baseline: Bootstrap #215, run 46273404212, commit 3e7140bbddfda036dd4940e6c37ade88efbf7e59. All later work is based on that exact source tree.
+- Qualified engineering cycles: 16 of 20. A cycle counts only after a distinct meaningful change, passing tests, signed Release APK, package/version/signature checks, downloadable Artifact and applicable live validation.
+- Cycle 14: commit 76c0e73c61382f3a451aa84765a73e9bfb31939f; Bootstrap #213 passed; Release 15.15.0/191; Artifact 15313966601.
+- Cycle 15: commit c30a8132b76a0efcb27e38ba17a42b1f306bf764; Bootstrap #214 passed; RSS 2/Atom support; 469 tests passed, 2 warnings; Release 15.15.1/192; Artifact 15314084471.
+- Cycle 16: commit 3e7140bbddfda036dd4940e6c37ade88efbf7e59; Bootstrap #215 passed; news freshness weighting; 481 tests passed, 2 warnings; factor/bridge/live four-asset checks passed; Release 15.15.2/193; Artifact 15314644336.
+- Cycle 16 live: all four required assets had live quotes; no market, macro or fallback errors; provenance, source quality and fund cutoff checks passed; fresh USD/USDT toman quotes. AI was intentionally not exercised because the smoke had no private phone keys. No calibrated probability models were available.
+- Cycle 17 change now committed for validation: a bounded, privacy-minimized local history archive stores complete and partial analysis results separately from the outcome-learning journal; activity report now reads archived analysis and earlier journal observations; new persistence/redaction tests added. Planned Release 15.15.3/versionCode 194. It is not counted until all Actions jobs and Artifact checks pass.
+- Cycles 18–20: user-triggered provider connectivity diagnostics and exact redacted AI errors; end-to-end Firecrawl/news/web evidence flow audits; learning/outcome/point-in-time training and calibration audit. No risk-gate weakening or invented probabilities.
+- Failed Bootstrap attempts tracked: 9 (#130, #131, #132, #135, #136, #199, #200, #211, #212). Cancelled attempts #202 attempt 1 and #210 remain separate.
+- Work hours: not measured; the 20-hour target is not claimed as completed.
 
 ## Cycle 8 — reject future timestamps in market and source-quality data
 

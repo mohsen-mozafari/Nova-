@@ -222,6 +222,32 @@ def activity_log_json(limit: int = 60) -> str:
             background_state = json.loads((root / "background_state.json").read_text(encoding="utf-8"))
         except Exception:
             background_state = {}
+        try:
+            from analysis_history import load_analysis_history
+            analysis_runs = load_analysis_history(root, limit=max(10, min(100, int(limit))))
+        except Exception:
+            analysis_runs = []
+        previous_observations = []
+        try:
+            journal_path = root / "trade_journal.json"
+            if journal_path.is_file():
+                journal_rows = json.loads(journal_path.read_text(encoding="utf-8"))
+                if isinstance(journal_rows, list):
+                    for row in journal_rows[-max(20, min(100, int(limit))):]:
+                        if not isinstance(row, dict):
+                            continue
+                        decision = row.get("decision") if isinstance(row.get("decision"), dict) else {}
+                        signal = row.get("research_signal") if isinstance(row.get("research_signal"), dict) else {}
+                        previous_observations.append({
+                            "id": row.get("id"), "date": row.get("date"), "symbol": row.get("symbol"),
+                            "prediction_kind": row.get("prediction_kind", "trade_candidate"),
+                            "price_at_analysis": row.get("price_at_analysis"),
+                            "recommendation": row.get("recommendation"), "research_signal": _clean(signal),
+                            "decision": _clean({k: decision.get(k) for k in ("label", "risk_gate", "action_type")}),
+                            "outcome_return_pct": row.get("outcome_return_pct"), "outcome_source": row.get("outcome_source"),
+                        })
+        except Exception:
+            previous_observations = []
         market_sessions = {}
         try:
             from market_calendar import session_state
@@ -234,6 +260,8 @@ def activity_log_json(limit: int = 60) -> str:
             market_sessions = {"status": "unavailable", "error": f"{type(exc).__name__}: {exc}"[:180]}
         return _dump({"ok": True, "result": {
             "events": events,
+            "analysis_runs": analysis_runs,
+            "previous_observations": previous_observations,
             "background_state": background_state,
             "market_sessions": market_sessions,
             "note": "ساعت‌های صندوق‌های ایرانی تقریبی و تابع تقویم بازار هستند؛ اجرای پس‌زمینه تابع محدودیت‌های Android WorkManager، شبکه و باتری است."
@@ -263,11 +291,22 @@ def analysis_json(synthetic: bool, use_news: bool, use_ai: bool,
         result = _services().run_watchlist_analysis(
             synthetic=bool(synthetic), use_news=bool(use_news), use_ai=bool(use_ai),
             use_orderbook=bool(use_orderbook), record_to_journal=bool(record_to_journal))
+        archive = {"saved": False, "error": ""}
+        try:
+            from runtime_config import STATE_DIR
+            from analysis_history import append_analysis_record
+            archive = append_analysis_record(result, STATE_DIR)
+        except Exception as archive_error:
+            archive = {"saved": False, "error": f"{type(archive_error).__name__}: {archive_error}"[:300]}
+            _record_activity("ذخیرهٔ تاریخچهٔ تحلیل", "failed", error=archive["error"])
+        result["history_archive"] = archive
         _record_activity(
-            "تحلیل چهار دارایی", "success",
+            "تحلیل چهار دارایی", "success" if archive.get("saved") else "partial",
             asset_count=result.get("asset_count", 0),
             complete_watchlist=result.get("complete_watchlist", False),
             generated_at=result.get("generated_at", ""),
+            history_saved=bool(archive.get("saved")),
+            history_run_id=archive.get("run_id", ""),
             mode="synthetic" if synthetic else "live_provider_data",
         )
         return _dump({"ok": True, "result": result})

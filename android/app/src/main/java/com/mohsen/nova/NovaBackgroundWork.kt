@@ -152,12 +152,66 @@ internal class NovaBackgroundWorker(
                 }
             }
 
+            val researchPrefs = context.getSharedPreferences("nova_background_research", Context.MODE_PRIVATE)
+            val lastFirecrawlAt = researchPrefs.getLong("last_firecrawl_at", 0L)
+            val firecrawlDue = firecrawl.isNotBlank() &&
+                now - lastFirecrawlAt >= TimeUnit.MINUTES.toMillis(15)
+            val newsRotation = listOf("gold", "silver", "crypto")
+            val rotationIndex = researchPrefs.getInt("firecrawl_rotation", 0).coerceAtLeast(0) % newsRotation.size
+            val firecrawlAsset = newsRotation[rotationIndex]
+            val newsRefresh = JSONArray()
+            writeState(stateFile, JSONObject()
+                .put("status", "running")
+                .put("stage", "refreshing_asset_news")
+                .put("started_at", cycleStartedAt)
+                .put("recovered_interrupted_cycle", wasInterrupted)
+                .put("attempt", runAttemptCount + 1)
+                .put("firecrawl_due", firecrawlDue)
+                .put("firecrawl_asset", if (firecrawlDue) firecrawlAsset else "")
+                .put("note", "RSS هر سه گروه دارایی تازه می‌شود؛ جست‌وجوی وب به‌صورت نوبتی انجام می‌شود."))
+
+            var firecrawlSucceeded = false
+            for (asset in newsRotation) {
+                val includeFirecrawl = firecrawlDue && asset == firecrawlAsset
+                try {
+                    val newsRaw = PythonBridge.call("news_json", asset, 40, includeFirecrawl)
+                    val newsRoot = JSONObject(newsRaw)
+                    if (!newsRoot.optBoolean("ok", false)) {
+                        throw IOException(newsRoot.optString("error", "News refresh failed"))
+                    }
+                    val newsResult = newsRoot.optJSONObject("result") ?: JSONObject()
+                    writeSnapshot(context, "news_$asset.json", newsRaw)
+                    if (includeFirecrawl && newsResult.optString("firecrawl_status") != "failed") {
+                        firecrawlSucceeded = true
+                    }
+                    newsRefresh.put(JSONObject()
+                        .put("asset", asset)
+                        .put("status", "success")
+                        .put("count", newsResult.optInt("count", 0))
+                        .put("firecrawl_count", newsResult.optInt("firecrawl_count", 0))
+                        .put("firecrawl_status", newsResult.optString("firecrawl_status", "deferred"))
+                        .put("generated_at", newsResult.optString("generated_at")))
+                } catch (newsError: Exception) {
+                    newsRefresh.put(JSONObject()
+                        .put("asset", asset)
+                        .put("status", "failed")
+                        .put("error", "${newsError.javaClass.simpleName}: ${newsError.message.orEmpty()}".take(300)))
+                }
+            }
+            if (firecrawlDue && firecrawlSucceeded) {
+                researchPrefs.edit()
+                    .putLong("last_firecrawl_at", System.currentTimeMillis())
+                    .putInt("firecrawl_rotation", (rotationIndex + 1) % newsRotation.size)
+                    .apply()
+            }
+
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "analyzing_fresh_market_snapshot")
                 .put("started_at", cycleStartedAt)
                 .put("recovered_interrupted_cycle", wasInterrupted)
-                .put("attempt", runAttemptCount + 1))
+                .put("attempt", runAttemptCount + 1)
+                .put("news_refresh", newsRefresh))
 
             // The existing watchlist analysis fetches current provider quotes itself.
             // Do not make a duplicate market_sources call before it.
@@ -197,8 +251,9 @@ internal class NovaBackgroundWorker(
                 .put("analysis_generated_at", payload.optString("generated_at"))
                 .put("asset_count", payload.optInt("asset_count", 0))
                 .put("notifications_sent", notificationCount)
+                .put("news_refresh", newsRefresh)
                 .put("recovered_interrupted_cycle", wasInterrupted)
-                .put("note", "تحلیل تازه ذخیره شد؛ فقط کار زمان‌بندی‌شدهٔ بعدی اجرا می‌شود."))
+                .put("note", "خبرهای سه بازار و تحلیل تازه ذخیره شدند؛ اجرای بعدی طبق زمان‌بندی اندروید انجام می‌شود."))
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -319,7 +374,7 @@ internal object NovaSignalNotifications {
                 "هشدارهای مهم پژوهشی NOVA",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "اعلان‌های جهت‌دار مهم از تحلیل فقط‌شبیه‌سازی NOVA"
+                description = "اعلان‌های پژوهشی بازار NOVA؛ برنامه هیچ سفارش خرید یا فروشی ثبت نمی‌کند."
                 enableVibration(true)
             }
             manager.createNotificationChannel(channel)
@@ -340,7 +395,7 @@ internal object NovaSignalNotifications {
         ) return
 
         val isBuy = direction == "BUY"
-        val actionText = if (isBuy) "تمایل صعودی · خرید آزمایشی" else "تمایل نزولی · فروش آزمایشی"
+        val actionText = if (isBuy) "گرایش پژوهشی صعودی" else "گرایش پژوهشی نزولی"
         val title = "NOVA · هشدار پژوهشی مهم"
         val body = "$symbol: $actionText"
         val details = "قدرت شواهد: ${evidenceStrength.toInt()}٪ · پوشش شواهد: ${(evidenceCoverage * 100).toInt()}٪. برای دیدن دلایل، محدودیت‌ها و منابع، گزارش را داخل برنامه باز کن. این اعلان سفارش یا توصیهٔ معاملهٔ واقعی نیست."

@@ -26,6 +26,7 @@ import pandas as pd
 import numpy as np
 import requests
 import time as _time
+from io import StringIO
 
 from http_utils import get_with_retry
 from data_integrity import annotate_candles, tolerance_for_timeframe, max_data_age_seconds, RawMarketDataRecorder
@@ -711,19 +712,119 @@ def fetch_tse(symbol: str) -> pd.DataFrame:
     return hist[required+extras].reset_index(drop=True)
 
 
+def _fetch_stooq_daily(symbol: str, provider_label: str) -> pd.DataFrame:
+    """Public Stooq daily history fallback. The returned source is always labelled."""
+    url = f"https://stooq.com/q/d/l/?s={symbol.lower()}&i=d"
+    response = requests.get(url, timeout=20, headers={"User-Agent": "NOVA-market-research/1.0"})
+    response.raise_for_status()
+    frame = pd.read_csv(StringIO(response.text))
+    frame.columns = [str(column).strip().lower() for column in frame.columns]
+    required = ["date", "open", "high", "low", "close"]
+    missing = [name for name in required if name not in frame.columns]
+    if missing:
+        raise ValueError(f"Stooq OHLC data incomplete for {symbol}: {missing}")
+    if "volume" not in frame.columns:
+        frame["volume"] = 0.0
+    frame["date"] = pd.to_datetime(frame["date"], utc=True, errors="coerce")
+    for name in ["open", "high", "low", "close", "volume"]:
+        frame[name] = pd.to_numeric(frame[name], errors="coerce")
+    frame = frame.dropna(subset=["date", "open", "high", "low", "close"]).sort_values("date")
+    frame = frame.loc[frame["close"] > 0].reset_index(drop=True)
+    if frame.empty:
+        raise ValueError(f"Stooq returned no valid candles for {symbol}")
+    frame.attrs.update({"provider": provider_label, "source": "stooq_public_daily", "fallback_used": True})
+    return frame[["date", "open", "high", "low", "close", "volume"]]
+
+
+def _fetch_fred_broad_dollar_index() -> pd.DataFrame:
+    """Use FRED's broad trade-weighted USD index when ICE DXY feeds are unavailable."""
+    url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DTWEXBGS"
+    response = requests.get(url, timeout=20, headers={"User-Agent": "NOVA-market-research/1.0"})
+    response.raise_for_status()
+    frame = pd.read_csv(StringIO(response.text))
+    if frame.empty or len(frame.columns) < 2:
+        raise ValueError("FRED broad dollar index returned an empty response")
+    date_col, value_col = frame.columns[0], frame.columns[1]
+    close = pd.to_numeric(frame[value_col], errors="coerce")
+    dates = pd.to_datetime(frame[date_col], utc=True, errors="coerce")
+    out = pd.DataFrame({
+        "date": dates, "open": close, "high": close, "low": close,
+        "close": close, "volume": 0.0,
+    })
+    out = out.dropna(subset=["date", "close"])
+    out = out.loc[out["close"] > 0].sort_values("date").reset_index(drop=True)
+    if out.empty:
+        raise ValueError("FRED broad dollar index contained no valid observations")
+    out.attrs.update({
+        "provider": "FRED · شاخص گسترده دلار آمریکا (جایگزین DXY)",
+        "source": "fred_dtwexbgs",
+        "fallback_used": True,
+        "benchmark_label": "Broad USD index; not ICE DXY",
+    })
+    return out
+
+
 def fetch_global_metal(symbol: str = "GC=F", period: str = "6mo", interval: str = "1d") -> pd.DataFrame:
-    """
-    قیمت جهانی فلزات گران‌بها (به دلار) از yfinance.
-    symbol: 'GC=F' (فیوچرز طلا کامکس), 'SI=F' (فیوچرز نقره کامکس)
-    گزینه جایگزین دقیق‌تر برای اسپات: 'XAUUSD=X' (طلا), 'XAGUSD=X' (نقره) - بسته
-    به در دسترس بودن روی yfinance ممکن است یکی از این دو بهتر کار کند.
-    """
-    return fetch_stock_or_forex(symbol, period=period, interval=interval)
+    """Fetch global gold/silver references with transparent Yahoo -> Stooq fallbacks."""
+    normalized = str(symbol or "GC=F").upper()
+    if normalized in {"GC=F", "XAUUSD=X", "GOLD"}:
+        candidates, stooq, label = ["GC=F", "XAUUSD=X"], "gc.f", "طلای جهانی"
+    elif normalized in {"SI=F", "XAGUSD=X", "SILVER"}:
+        candidates, stooq, label = ["SI=F", "XAGUSD=X"], "si.f", "نقرهٔ جهانی"
+    else:
+        candidates, stooq, label = [normalized], "", normalized
+    failures = []
+    for ticker in candidates:
+        try:
+            frame = fetch_stock_or_forex(ticker, period=period, interval=interval)
+            frame.attrs.update({
+                "provider": f"Yahoo Finance · {ticker}",
+                "source": f"yahoo:{ticker}",
+                "fallback_used": ticker != candidates[0],
+            })
+            return frame
+        except Exception as exc:
+            failures.append(f"{ticker}: {type(exc).__name__}: {exc}")
+    if stooq:
+        try:
+            frame = _fetch_stooq_daily(stooq, f"Stooq · {label}")
+            frame.attrs["fallback_reason"] = "Yahoo Finance symbols unavailable"
+            return frame
+        except Exception as exc:
+            failures.append(f"Stooq {stooq}: {type(exc).__name__}: {exc}")
+    raise RuntimeError(f"No reliable global {label} price source responded: " + " | ".join(failures)[:700])
 
 
 def fetch_usd_index(period: str = "6mo", interval: str = "1d") -> pd.DataFrame:
-    """شاخص دلار آمریکا (DXY) - برای فهمیدن اینکه حرکت طلا/نقره ناشی از خودشونه یا فقط ضعف/قوت دلار جهانیه"""
-    return fetch_stock_or_forex("DX-Y.NYB", period=period, interval=interval)
+    """Prefer ICE DXY; transparently fall back to a broad USD index then Stooq DX futures."""
+    failures = []
+    for ticker in ("DX-Y.NYB", "DX=F"):
+        try:
+            frame = fetch_stock_or_forex(ticker, period=period, interval=interval)
+            frame.attrs.update({
+                "provider": f"Yahoo Finance · {ticker} (DXY)",
+                "source": f"yahoo:{ticker}",
+                "benchmark_label": "ICE US Dollar Index",
+            })
+            return frame
+        except Exception as exc:
+            failures.append(f"Yahoo {ticker}: {type(exc).__name__}: {exc}")
+    try:
+        frame = _fetch_fred_broad_dollar_index()
+        frame.attrs["fallback_reason"] = "Yahoo Finance DXY symbols unavailable"
+        return frame
+    except Exception as exc:
+        failures.append(f"FRED DTWEXBGS: {type(exc).__name__}: {exc}")
+    try:
+        frame = _fetch_stooq_daily("dx.f", "Stooq · قرارداد آتی شاخص دلار")
+        frame.attrs.update({
+            "benchmark_label": "US Dollar Index futures",
+            "fallback_reason": "Yahoo and FRED unavailable",
+        })
+        return frame
+    except Exception as exc:
+        failures.append(f"Stooq DX.F: {type(exc).__name__}: {exc}")
+    raise RuntimeError("No reliable USD benchmark source responded: " + " | ".join(failures)[:700])
 
 
 def fetch_tse_latest_quote(symbol: str) -> dict:

@@ -67,7 +67,7 @@ class MainActivity : ComponentActivity() {
 private enum class NovaPage(val label: String) {
     HOME("خانه"), ANALYSIS("تحلیل"), NEWS("اخبار"), TOOLS("امکانات"), WEB("جست‌وجوی وب"),
     BACKTEST("بک‌تست"), PAPER("پیپر"), JOURNAL("دفتر"), MODELS("مدل‌ها"),
-    HEALTH("تنظیمات"), UPDATES("آپدیت"), GUIDE("راهنما")
+    HEALTH("تنظیمات"), UPDATES("آپدیت"), GUIDE("راهنما"), REPORT("گزارش برنامه")
 }
 
 internal object PythonBridge {
@@ -143,10 +143,7 @@ private fun NovaApp() {
     }
     var page by remember {
         mutableStateOf(
-            if (notificationSymbol.isNotBlank()) NovaPage.ANALYSIS
-            else runCatching {
-                NovaPage.valueOf(NovaLocalStorage.string(context, "page", "HOME"))
-            }.getOrDefault(NovaPage.HOME)
+            if (notificationSymbol.isNotBlank()) NovaPage.ANALYSIS else NovaPage.HOME
         )
     }
     var showBackgroundConsent by remember {
@@ -175,6 +172,7 @@ private fun NovaApp() {
     var marketSourcesJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "market_sources.json")) }
     var webJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "web.json")) }
     var updateJson by remember { mutableStateOf(NovaLocalStorage.readSnapshot(context, "updates.json")) }
+    var activityJson by remember { mutableStateOf("") }
 
     var geminiKey by remember { mutableStateOf(SecretVault.get(context, "gemini") ?: "") }
     var xaiKey by remember { mutableStateOf(SecretVault.get(context, "xai") ?: "") }
@@ -190,7 +188,7 @@ private fun NovaApp() {
     var newsAsset by remember { mutableStateOf(NovaLocalStorage.string(context, "news_asset", "all")) }
     var webQuery by remember { mutableStateOf(NovaLocalStorage.string(context, "web_query", "تحلیل بازار طلا نقره بیت کوین اتریوم")) }
 
-    var synthetic by remember { mutableStateOf(NovaLocalStorage.bool(context, "synthetic", false)) }
+    var synthetic by remember { mutableStateOf(false) }
     var useNews by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_news", true)) }
     var useAi by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_ai", false)) }
     var useOrderbook by remember { mutableStateOf(NovaLocalStorage.bool(context, "use_orderbook", true)) }
@@ -376,6 +374,15 @@ private fun NovaApp() {
         }
     }
 
+    LaunchedEffect(page, newsAsset, coreReady) {
+        if (coreReady && !busy && page == NovaPage.NEWS) {
+            task({ PythonBridge.call("news_json", newsAsset, 40) }) { newsJson = it }
+        }
+        if (coreReady && !busy && page == NovaPage.REPORT) {
+            task({ PythonBridge.call("activity_log_json", 60) }) { activityJson = it }
+        }
+    }
+
     val primaryPages = listOf(NovaPage.HOME, NovaPage.ANALYSIS, NovaPage.NEWS, NovaPage.TOOLS)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -459,13 +466,17 @@ private fun NovaApp() {
                             onOpenTools = { page = NovaPage.TOOLS }
                         )
                         NovaPage.TOOLS -> ToolsPage(onNavigate = { page = it })
+                        NovaPage.REPORT -> ProgramReportPage(
+                            activityJson, busy,
+                            onRefresh = { task({ PythonBridge.call("activity_log_json", 60) }) { activityJson = it } }
+                        )
                         NovaPage.ANALYSIS -> AnalysisPage(
                             synthetic, { synthetic = it }, useNews, { useNews = it }, useAi, { useAi = it },
                             useOrderbook, { useOrderbook = it }, record, { record = it },
                             aiConfigured, busy, analysisJson,
                             onRun = {
                                 task({
-                                    val report = PythonBridge.call("analysis_json", synthetic, useNews, useAi, useOrderbook, record)
+                                    val report = PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
                                     val prices = PythonBridge.call("market_sources_json")
                                     withContext(Dispatchers.Main) { marketSourcesJson = prices }
                                     report
@@ -556,7 +567,7 @@ private fun NovaApp() {
                             title = { Text("فعال‌سازی اعلان و پردازش پس‌زمینه") },
                             text = {
                                 Text(
-                                    "با تأیید، NOVA اجازه می‌گیرد تحلیل دوره‌ای و بررسی داده/خبرهای تازه را با WorkManager انجام دهد و در صورت عبور سیگنال پژوهشی از آستانه‌های کیفیت، اعلان بفرستد. اجرای پس‌زمینه زمان‌بندی‌شده است (حداقل فاصلهٔ دوره‌ای ۱۵ دقیقه و وابسته به محدودیت‌های باتری/شبکهٔ اندروید)؛ مجوز عمومی برای اجرای بی‌وقفه وجود ندارد. اگر برنامه را Force stop کنی، کارها پس از بازکردن دوبارهٔ برنامه از سر گرفته می‌شوند. همهٔ سیگنال‌ها فقط شبیه‌سازی و اطلاع‌رسانی‌اند."
+                                    "با تأیید، NOVA در پس‌زمینه و با زمان‌بندی استاندارد اندروید، قیمت‌ها، خبرهای طلا و نقره و رمزارزها را بررسی می‌کند، تحلیل چهار دارایی را به‌روز می‌کند و فقط در موقعیت‌های مهم و تأییدشده اعلان می‌فرستد. WorkManager زودتر از هر ۱۵ دقیقه اجرا نمی‌شود و زمان اجرای واقعی به اینترنت، باتری و محدودیت‌های اندروید بستگی دارد؛ اندروید مجوز جداگانه‌ای برای اجرای بی‌وقفه ارائه نمی‌کند. با توقف اجباری برنامه، اجرای کارها تا بازشدن دوباره متوقف می‌شود. NOVA هیچ سفارش خرید یا فروش ثبت نمی‌کند."
                                 )
                             },
                             confirmButton = {
@@ -585,6 +596,44 @@ private fun NovaApp() {
                             }
                         )
                     }
+                    }
+                }
+            }
+            if (showMorePages) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .clickable { showMorePages = false }
+                ) {
+                    Column(
+                        Modifier.align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .widthIn(max = 320.dp)
+                            .background(Color(0xFF090909), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                            .clickable { }
+                            .verticalScroll(rememberScrollState())
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("منوی NOVA", style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text("بخش موردنظرت را انتخاب کن", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Divider(color = MaterialTheme.colorScheme.outline)
+                        NovaPage.values().forEach { target ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    page = target
+                                    showMorePages = false
+                                },
+                                color = if (page == target) MaterialTheme.colorScheme.primaryContainer else Color(0xFF121212),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(target.label, Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                                    color = if (page == target) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
                     }
                 }
             }
@@ -618,29 +667,8 @@ private fun NovaTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box {
-                IconButton(onClick = onShowMore, modifier = Modifier.size(40.dp)) {
-                    Text("☰", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-                DropdownMenu(
-                    expanded = showMorePages,
-                    onDismissRequest = onDismissMore,
-                    modifier = Modifier.background(Color(0xFF101010))
-                        .heightIn(max = 500.dp)
-                ) {
-                    NovaPage.values().forEach { target ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    target.label,
-                                    color = if (target == page) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            onClick = { onNavigate(target); onDismissMore() }
-                        )
-                    }
-                }
+            IconButton(onClick = onShowMore, modifier = Modifier.size(40.dp)) {
+                Text("☰", fontSize = 22.sp, color = MaterialTheme.colorScheme.onSurface)
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -808,87 +836,106 @@ private fun HomePage(
     onRefreshPrices: () -> Unit,
     refresh: () -> Unit, onAnalyze: () -> Unit, onOpenTools: () -> Unit
 ) {
-    val s = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
-    val summary = s.optJSONObject("summary") ?: JSONObject()
+    val status = remember(statusJson) { try { JSONObject(statusJson) } catch (_: Exception) { JSONObject() } }
+    val summary = status.optJSONObject("summary") ?: JSONObject()
+    val analysisRoot = remember(analysisJson) { try { JSONObject(analysisJson) } catch (_: Exception) { JSONObject() } }
+    val payload = analysisRoot.optJSONObject("result")
+    val assets = payload?.optJSONArray("assets") ?: JSONArray()
+    val slots = listOf("عیار" to "عیار", "سیلور" to "سیلور", "بیت‌کوین" to "BTC", "اتریوم" to "ETH")
 
-    val heroShape = RoundedCornerShape(20.dp)
     Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = heroShape,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
-        Column(
-            Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text("NOVA  /  MARKET INTELLIGENCE", style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary, letterSpacing = 0.8.sp)
-            Text("رادار چهار دارایی", style = MaterialTheme.typography.headlineSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Text(
-                "دادهٔ بازار، خبرها و شواهد پژوهشی در یک گزارش قابل‌پیگیری",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlassTag("هستهٔ محلی", MaterialTheme.colorScheme.primary)
-                GlassTag("فقط‌خواندنی", MaterialTheme.colorScheme.secondary)
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("NOVA  ·  نمای کلی بازار", style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary)
+            Text("جمع‌بندی چهار دارایی", style = MaterialTheme.typography.titleMedium)
+            if (payload == null) {
+                Text("هنوز گزارشی برای نمایش وجود ندارد. تحلیل را به‌روز کن تا وضعیت عیار، سیلور، بیت‌کوین و اتریوم کنار هم بررسی شود.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Text(
+                    if (payload.optBoolean("complete_watchlist", false)) "هر چهار دارایی در آخرین بررسی دریافت شدند."
+                    else "گزارش آخرین نوبت کامل نیست؛ علت کمبود داده در تب تحلیل مشخص شده است.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                slots.forEach { (label, symbolKey) ->
+                    val asset = (0 until assets.length()).asSequence()
+                        .mapNotNull { assets.optJSONObject(it) }
+                        .firstOrNull {
+                            val symbol = it.optString("symbol").uppercase()
+                            when (symbolKey) {
+                                "عیار" -> symbol.contains("عیار")
+                                "سیلور" -> symbol.contains("سیلور") || symbol.contains("نقره")
+                                "BTC" -> symbol.contains("BTC")
+                                else -> symbol.contains("ETH")
+                            }
+                        }
+                    val decision = asset?.optJSONObject("final_decision") ?: JSONObject()
+                    val gate = asset?.optJSONObject("decision_gate") ?: JSONObject()
+                    val signal = asset?.optJSONObject("internal_research_signal") ?: JSONObject()
+                    val approved = gate.optString("status") == "READY" &&
+                        !decision.optString("risk_gate").startsWith("blocked", ignoreCase = true)
+                    val directionRaw = decision.optString("label", signal.optString("recommendation")).uppercase()
+                    val direction = if (!approved) "فعلاً پیشنهاد قطعی ندارد" else when {
+                        directionRaw.contains("BUY") -> "خرید"
+                        directionRaw.contains("SELL") -> "فروش"
+                        else -> "صبر"
+                    }
+                    val price = asset?.optDouble("price", Double.NaN) ?: Double.NaN
+                    val priceText = if (price.isFinite() && price > 0.0)
+                        String.format(java.util.Locale.US, "%,.2f", price) else ""
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                            if (priceText.isNotBlank()) Text("آخرین قیمت گزارش: $priceText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(direction, style = MaterialTheme.typography.labelLarge,
+                            color = when (direction) {
+                                "خرید" -> Color(0xFF70D6AC)
+                                "فروش" -> Color(0xFFFF858D)
+                                else -> MaterialTheme.colorScheme.secondary
+                            })
+                    }
+                    if (label != "اتریوم") Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                }
+                Text("قیمت ورود و هدف خروج فقط وقتی نمایش داده می‌شود که موتور آن‌ها را با دادهٔ معتبر محاسبه کرده باشد؛ NOVA عددی را حدس نمی‌زند.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Text("برای دلیل، سطح ریسک و جزئیات هر دارایی وارد تب تحلیل شو.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         }
     }
 
-    PriceSnapshotPanel(marketSourcesJson, busy, onRefreshPrices)
-
-    Button(
-        onClick = onAnalyze,
-        enabled = !busy,
-        modifier = Modifier.fillMaxWidth().height(48.dp),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Text(if (analysisJson.isBlank()) "اجرای تحلیل یکپارچه" else "به‌روزرسانی تحلیل چهار دارایی")
+    Button(onClick = onAnalyze, enabled = !busy, modifier = Modifier.fillMaxWidth().height(44.dp),
+        shape = RoundedCornerShape(12.dp)) {
+        Text(if (analysisJson.isBlank()) "اجرای تحلیل چهار دارایی" else "به‌روزرسانی تحلیل چهار دارایی")
     }
-
-    if (analysisJson.isNotBlank()) {
-        Text("گزارش آخرین تحلیل · خروجی در همین صفحه", style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary)
-        AnalysisResults(analysisJson)
-    } else {
-        InfoCard("خروجی تحلیل پس از زدن دکمهٔ بالا، دقیقاً در همین صفحه و زیر دکمه نمایش داده می‌شود. تحلیل پایه روی گوشی اجرا می‌شود؛ واردکردن کلید هوش مصنوعی یا Firecrawl برای تولید گزارش اولیه لازم نیست.")
-    }
-
-    OutlinedButton(
-        onClick = onOpenBackgroundSettings,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp)
-    ) {
-        Text("تنظیم اعلان‌ها و پردازش پس‌زمینه")
-    }
-
-    OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(48.dp),
-        shape = RoundedCornerShape(14.dp)) {
-        Text("مشاهدهٔ همهٔ امکانات و ابزارهای NOVA  →")
-    }
-
-    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-    Text("SYSTEM STATUS", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+    OutlinedButton(onClick = onOpenBackgroundSettings, modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp)) { Text("تنظیم اعلان‌ها و فعالیت پس‌زمینه") }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("ثبت‌ها", s.optString("journal_entries", "۰"), Modifier.weight(1f))
-        MetricCard("ارزیابی‌ها", s.optString("resolved_entries", "۰"), Modifier.weight(1f))
+        MetricCard("ثبت‌های دفتر", status.optString("journal_entries", "۰"), Modifier.weight(1f))
+        MetricCard("نتایج ارزیابی‌شده", status.optString("resolved_entries", "۰"), Modifier.weight(1f))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("مدل‌های محلی", s.optString("champion_manifests", "۰"), Modifier.weight(1f))
+        MetricCard("مدل‌های تأییدشده", status.optString("champion_manifests", "۰"), Modifier.weight(1f))
         MetricCard("هوش مصنوعی", if (aiConfigured) "متصل" else "تنظیم نشده", Modifier.weight(1f))
     }
-    Text(
-        "NOVA 15.14.0  ·  موتور محلی  ·  بدون سفارش‌گذاری",
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    if (summary.optString("note").isNotBlank()) InfoCard(summary.optString("note"))
+    OutlinedButton(onClick = onOpenTools, modifier = Modifier.fillMaxWidth().height(42.dp),
+        shape = RoundedCornerShape(12.dp)) { Text("همهٔ امکانات NOVA") }
     OutlinedButton(onClick = refresh, enabled = !busy, modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp)) { Text("به‌روزرسانی وضعیت برنامه") }
+        shape = RoundedCornerShape(12.dp)) { Text("به‌روزرسانی وضعیت برنامه") }
+    Text("NOVA · دادهٔ واقعی در صورت دسترس‌بودن منبع · بدون ثبت سفارش",
+        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (summary.optString("note").isNotBlank()) {
+        Text(summary.optString("note"), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 private data class FeatureEntry(
@@ -911,7 +958,8 @@ private fun ToolsPage(onNavigate: (NovaPage) -> Unit) {
         FeatureEntry(NovaPage.JOURNAL, "دفتر و یادگیری", "تصمیم‌ها، نتیجه‌ها، بازخورد و چرخهٔ یادگیری", "▧"),
         FeatureEntry(NovaPage.MODELS, "مدل‌ها", "وضعیت مدل‌های احتمالی و Champion registry", "⌘"),
         FeatureEntry(NovaPage.PAPER, "پیپر و شبیه‌سازی", "وضعیت محلی و داده‌های فقط‌خواندنی", "◫"),
-        FeatureEntry(NovaPage.HEALTH, "اتصال‌ها و تنظیمات", "کلیدهای امن، سلامت providerها و منابع", "⚙"),
+        FeatureEntry(NovaPage.HEALTH, "اتصال‌ها و تنظیمات", "کلیدهای امن، سلامت منابع و تنظیم پس‌زمینه", "⚙"),
+        FeatureEntry(NovaPage.REPORT, "گزارش برنامه", "جست‌وجوها، خبرهای خوانده‌شده، تحلیل‌ها و خطاها", "≡"),
         FeatureEntry(NovaPage.UPDATES, "به‌روزرسانی", "بررسی نسخه و دریافت Release", "↻"),
         FeatureEntry(NovaPage.GUIDE, "راهنما", "روش استفاده، محدودیت‌ها و معنی خروجی‌ها", "ⓘ")
     )
@@ -969,17 +1017,18 @@ private fun AnalysisPage(
     hasGemini: Boolean, busy: Boolean, result: String, onRun: () -> Unit,
     focusSymbol: String = ""
 ) {
-    Text("تحلیل Watchlist اصلی NOVA", style = MaterialTheme.typography.titleLarge)
-    InfoCard("دارایی‌ها: عیار، سیلور، BTC و ETH. تمام امتیازها و تصمیم‌ها از هستهٔ اصلی NOVA می‌آیند؛ رابط اندروید سیگنال مستقلی نمی‌سازد.")
-    ToggleRow("دموی مصنوعی (فقط آزمایش)", synthetic, setSynthetic)
-    ToggleRow("افزودن تحلیل خبر", useNews, setNews, enabled = !synthetic)
-    ToggleRow("افزودن Order Book نوبیتکس", useOrderbook, setOrderbook, enabled = !synthetic)
-    ToggleRow("نظر دوم مستقل هوش مصنوعی", useAi, setAi, enabled = !synthetic && hasGemini)
-    ToggleRow("ثبت تحلیل واقعی در دفتر", record, setRecord, enabled = !synthetic)
-    if (synthetic) InfoCard("دادهٔ دمو مصنوعی است؛ در دفتر واقعی ثبت نمی‌شود و نباید مبنای تصمیم مالی باشد.")
-    Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("اجرای تحلیل NOVA") }
+    Text("تحلیل چهار دارایی", style = MaterialTheme.typography.titleMedium)
+    Text("عیار، سیلور، بیت‌کوین و اتریوم؛ دادهٔ بازار، خبر و کنترل ریسک برای هر دارایی جداگانه بررسی می‌شوند.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    ToggleRow("بررسی خبرهای مرتبط", useNews, setNews)
+    ToggleRow("بررسی عمق سفارش نوبیتکس", useOrderbook, setOrderbook)
+    ToggleRow("نظر دوم مستقل هوش مصنوعی", useAi, setAi, enabled = hasGemini)
+    ToggleRow("ثبت تحلیل در دفتر یادگیری", record, setRecord)
+    Button(onClick = onRun, enabled = !busy, modifier = Modifier.fillMaxWidth().height(42.dp)) {
+        Text("اجرای تحلیل NOVA")
+    }
     if (result.isNotBlank()) {
-        Text("نتیجهٔ تحلیل · گزارش کامل در پایین همین صفحه", style = MaterialTheme.typography.titleMedium,
+        Text("گزارش کامل تحلیل", style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary)
         AnalysisResults(result, focusSymbol)
     }
@@ -1013,12 +1062,20 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                 style = MaterialTheme.typography.bodyMedium
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("کیفیت میانگین", percentText(summary.opt("average_data_quality_pct")), Modifier.weight(1f))
-                MetricCard("مدل کالیبره", summary.optString("calibrated_probability_models", "۰"), Modifier.weight(1f))
+                MetricCard("کیفیت میانگین داده", percentText(summary.opt("average_data_quality_pct")), Modifier.weight(1f))
+                MetricCard("مدل احتمال تأییدشده", summary.optString("calibrated_probability_models", "۰"), Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MetricCard("عوامل فعال", summary.optString("factors_active", "۰"), Modifier.weight(1f))
-                MetricCard("گیت‌های عبورکرده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
+                MetricCard("عامل‌های دارای داده", summary.optString("factors_active", "۰"), Modifier.weight(1f))
+                MetricCard("کنترل‌های ایمنی گذرانده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
+            }
+            if (summary.optInt("calibrated_probability_models", 0) == 0) {
+                Text("مدل احتمال تأییدشده: فعلاً صفر است؛ یعنی هنوز مدلی با آزمون کافی و کالیبراسیون قابل‌قبول تأیید نشده. این موضوع لزوماً به معنی نرسیدن قیمت یا خبر نیست.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (summary.optInt("decisions_passed_risk_gates", 0) == 0) {
+                Text("کنترل‌های ایمنی: هنوز هیچ دارایی همهٔ شرط‌های لازم برای صدور پیشنهاد مشخص را هم‌زمان نگذرانده است. دلیل هر مورد در کارت همان دارایی نوشته شده.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
                 "زمان تولید: " + payload.optString("generated_at", "نامشخص"),
@@ -1370,7 +1427,7 @@ private fun AssetResearchCard(asset: JSONObject) {
                         else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        if (blocked) "NO TRADE" else "RESEARCH",
+                        if (blocked) "پیشنهاد مشخصی نیست" else "گزارش پژوهشی",
                         Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (blocked) MaterialTheme.colorScheme.onErrorContainer
@@ -1561,8 +1618,14 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
     val riskGate = decision.optString("risk_gate", "نامشخص")
     val riskBlocked = riskGate.startsWith("blocked", ignoreCase = true) ||
         riskGate.equals("NO_TRADE", ignoreCase = true)
-    val gateBlocked = gate.optString("status") == "NO_TRADE" || riskBlocked
-    val label = if (gateBlocked) "فعلاً تصمیمی صادر نشد" else decision.optString("label", "نامشخص")
+    val gateBlocked = gate.optString("status") != "READY" || riskBlocked
+    val rawLabel = decision.optString("label", "نامشخص").uppercase()
+    val label = if (gateBlocked) "فعلاً پیشنهاد قابل اتکا صادر نشده" else when {
+        rawLabel.contains("BUY") -> "گرایش پژوهشی: خرید"
+        rawLabel.contains("SELL") -> "گرایش پژوهشی: فروش"
+        rawLabel.contains("WAIT") -> "فعلاً صبر"
+        else -> decision.optString("label", "نیازمند بررسی")
+    }
     Card(
         Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -1572,7 +1635,7 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
         )
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("تصمیم نهایی پس از کنترل ریسک · فقط شبیه‌سازی", style = MaterialTheme.typography.titleSmall)
+            Text("جمع‌بندی نهایی پژوهش NOVA", style = MaterialTheme.typography.titleSmall)
             Text(label, style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MetricCard("اطمینان شواهد", percentText(decision.opt("confidence_pct")), Modifier.weight(1f))
@@ -1582,14 +1645,43 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
                 MetricCard("کیفیت مدل", percentText(decision.opt("model_confidence_pct")), Modifier.weight(1f))
                 MetricCard("کیفیت تصمیم", percentText(decision.opt("trade_quality_score")), Modifier.weight(1f))
             }
-            Text("وضعیت گیت: " + riskGate, style = MaterialTheme.typography.labelMedium)
+            Text(
+                if (gateBlocked) "وضعیت بررسی: یک یا چند شرط داده، مدل یا ریسک هنوز تأیید نشده است."
+                else "وضعیت بررسی: شرط‌های لازم تأیید شده‌اند.",
+                style = MaterialTheme.typography.labelMedium
+            )
+            val levels = decision.optJSONObject("price_levels") ?: JSONObject()
+            val entryPrice = decision.optDouble(
+                "entry_price", levels.optDouble("entry_price", Double.NaN)
+            )
+            val targetPrice = decision.optDouble(
+                "take_profit_price",
+                decision.optDouble("target_price", levels.optDouble("take_profit", Double.NaN))
+            )
+            val stopPrice = decision.optDouble(
+                "stop_loss_price",
+                decision.optDouble("stop_loss", levels.optDouble("stop_loss", Double.NaN))
+            )
+            if (!gateBlocked && entryPrice.isFinite() && targetPrice.isFinite()) {
+                Text("قیمت ورود پژوهشی: " + String.format(java.util.Locale.US, "%,.2f", entryPrice),
+                    style = MaterialTheme.typography.bodySmall)
+                Text("هدف خروج: " + String.format(java.util.Locale.US, "%,.2f", targetPrice) +
+                    if (stopPrice.isFinite()) " · حد ابطال: " + String.format(java.util.Locale.US, "%,.2f", stopPrice) else "",
+                    style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("قیمت ورود و هدف خروج معتبر برای این نوبت محاسبه نشده است؛ NOVA عددی را حدس نمی‌زند.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (decision.optString("reasoning").isNotBlank()) {
                 Text(decision.optString("reasoning"), style = MaterialTheme.typography.bodySmall)
             }
             val reasons = gate.optJSONArray("reasons")
             if (reasons != null && reasons.length() > 0) {
                 Text(
-                    "شواهد لازم: " + (0 until reasons.length()).joinToString("، ") { reasons.optString(it) },
+                    "دلیل صادرنشدن پیشنهاد: " + (0 until reasons.length()).joinToString("، ") {
+                        readableDiagnosticError(reasons.optString(it))
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error
                 )
@@ -2150,6 +2242,100 @@ private fun JournalPage(
 }
 
 @Composable
+private fun ProgramReportPage(raw: String, busy: Boolean, onRefresh: () -> Unit) {
+    val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
+    val result = root.optJSONObject("result") ?: JSONObject()
+    val events = result.optJSONArray("events") ?: JSONArray()
+    val worker = result.optJSONObject("background_state") ?: JSONObject()
+    val sessions = result.optJSONObject("market_sessions") ?: JSONObject()
+    Text("گزارش فعالیت NOVA", style = MaterialTheme.typography.titleLarge)
+    Text("جست‌وجوها، خبرهای دریافت‌شده، قیمت‌ها، تحلیل‌ها و خطاهای برنامه در این بخش ثبت می‌شوند.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Button(onClick = onRefresh, enabled = !busy, modifier = Modifier.fillMaxWidth().height(42.dp)) {
+        Text("تازه‌سازی گزارش")
+    }
+    if (worker.length() > 0) FriendlyJsonPanel("وضعیت آخرین اجرای پس‌زمینه", worker.toString())
+    if (sessions.length() > 0) FriendlyJsonPanel("وضعیت ساعت بازارها", sessions.toString())
+    Text("رویدادهای ثبت‌شده · ${events.length()}", style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.primary)
+    if (events.length() == 0) {
+        InfoCard("هنوز رویدادی ثبت نشده است. با دریافت خبر، جست‌وجوی وب یا اجرای تحلیل، گزارش اینجا تکمیل می‌شود.")
+    } else {
+        for (index in events.length() - 1 downTo 0) {
+            val item = events.optJSONObject(index) ?: continue
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(13.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(item.optString("event", "فعالیت برنامه"), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            when (item.optString("status")) {
+                                "success" -> "موفق"
+                                "failed" -> "ناموفق"
+                                else -> "اطلاعات"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.optString("status") == "failed") MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(item.optString("at", ""), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val query = item.optString("query")
+                    if (query.isNotBlank()) Text("عبارت جست‌وجو: $query", style = MaterialTheme.typography.bodySmall)
+                    val detail = item.optString("detail", item.optString("summary", ""))
+                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall)
+                    val assetName = item.optString("asset")
+                    if (assetName.isNotBlank()) {
+                        Text("بازار بررسی‌شده: " + when (assetName) {
+                            "gold" -> "طلا"
+                            "silver" -> "نقره"
+                            "crypto" -> "رمزارزها"
+                            else -> assetName
+                        } + " · خبرهای دریافت‌شده: " + item.optInt("count", 0) +
+                            " · نتیجه Firecrawl: " + item.optInt("firecrawl_count", 0),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (item.has("asset_count")) {
+                        Text("دارایی‌های بررسی‌شده: " + item.optInt("asset_count", 0) +
+                            " · فهرست کامل: " + if (item.optBoolean("complete_watchlist", false)) "بله" else "خیر",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    val providers = item.optJSONArray("providers")
+                    if (providers != null && providers.length() > 0) {
+                        Text("منابع قیمت: " + (0 until providers.length()).joinToString("، ") {
+                            providers.optString(it)
+                        }, style = MaterialTheme.typography.bodySmall)
+                    }
+                    val sourceStatus = item.optJSONArray("source_status")
+                    if (sourceStatus != null && sourceStatus.length() > 0) {
+                        val sourceSummary = (0 until sourceStatus.length()).mapNotNull { index ->
+                            val source = sourceStatus.optJSONObject(index) ?: return@mapNotNull null
+                            source.optString("publisher") + ": " + when (source.optString("status")) {
+                                "connected" -> "دریافت شد"
+                                "empty" -> "خبر مرتبط نبود"
+                                "deferred" -> "در نوبت بعدی"
+                                "not_configured" -> "تنظیم نشده"
+                                else -> "خطا"
+                            } + " (" + source.optInt("count", 0) + ")"
+                        }
+                        if (sourceSummary.isNotEmpty()) Text("منابع خبری بررسی‌شده: " + sourceSummary.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                    val errorText = item.optString("error")
+                    if (errorText.isNotBlank()) Text(errorText, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun HealthPage(
     gemini: String, setGemini: (String) -> Unit,
     xai: String, setXai: (String) -> Unit,
@@ -2305,14 +2491,19 @@ private fun NewsPage(
         val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
         val articles = payload.optJSONArray("articles") ?: JSONArray()
         Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
+        val configuredIran = payload.optJSONArray("configured_iran_sources")?.length() ?: 3
+        val configuredGlobal = payload.optJSONArray("configured_global_sources")?.length() ?: 3
         Text(
-            "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/۳  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/۳",
+            "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/$configuredIran  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/$configuredGlobal",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
         )
         val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
-        val sourceLabels = listOf("IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News")
+        val sourceLabels = mutableListOf<String>()
+        val countKeys = sourceCounts.keys()
+        while (countKeys.hasNext()) sourceLabels.add(countKeys.next())
         Text(
-            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" },
+            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" } +
+                "  ·  Firecrawl: ${payload.optInt("firecrawl_count", 0)}",
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
@@ -2325,17 +2516,28 @@ private fun NewsPage(
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 for (index in 0 until sourceStatus.length()) {
                     val status = sourceStatus.optJSONObject(index) ?: continue
-                    val ok = status.optString("status") == "connected"
+                    val statusCode = status.optString("status")
+                    val ok = statusCode == "connected"
+                    val statusLabel = when (statusCode) {
+                        "connected" -> "دریافت شد"
+                        "empty" -> "خبر مرتبطی پیدا نشد"
+                        "not_configured" -> "کلید اختیاری تنظیم نشده"
+                        "deferred" -> "در نوبت بعدی جست‌وجو"
+                        else -> "خطا"
+                    }
                     Text(
-                        status.optString("publisher") + " · " +
-                            (if (ok) "دریافت شد" else if (status.optString("status") == "empty") "بدون خبر" else "خطا") +
+                        status.optString("publisher") + " · " + statusLabel +
                             " · " + status.optInt("count") + " خبر",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                     )
+                    if (status.optString("query").isNotBlank()) {
+                        Text("جست‌وجو: " + status.optString("query"), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (status.optString("error").isNotBlank()) {
                         Text(status.optString("error"), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error)
+                            color = if (statusCode == "not_configured") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -2512,6 +2714,19 @@ private val FRIENDLY_FIELDS = mapOf(
     "label" to "نتیجه", "reasoning" to "دلیل", "reasons" to "دلایل", "attempts" to "تلاش‌های سرویس جایگزین",
     "assets" to "دارایی‌ها", "asset_count" to "تعداد دارایی‌ها", "complete_watchlist" to "کامل بودن فهرست",
     "articles" to "خبرها", "count" to "تعداد", "title" to "عنوان", "description" to "خلاصه خبر",
+    "events" to "رویدادها", "event" to "نوع فعالیت", "query" to "عبارت جست‌وجو",
+    "background_state" to "وضعیت پس‌زمینه", "market_sessions" to "وضعیت بازارها",
+    "stage" to "مرحله", "completed_at" to "زمان پایان", "started_at" to "زمان شروع",
+    "notifications_sent" to "اعلان‌های ارسال‌شده", "firecrawl_count" to "خبرهای Firecrawl",
+    "crypto_btc_eth" to "بازار بیت‌کوین و اتریوم",
+    "iran_gold_fund" to "بازار صندوق عیار",
+    "iran_silver_fund" to "بازار صندوق سیلور",
+    "is_open" to "بازار اکنون باز است", "is_trading_day" to "روز معاملاتی",
+    "session" to "وضعیت نشست", "local_time" to "ساعت محلی بازار",
+    "local_weekday" to "روز هفته", "timezone" to "منطقه زمانی",
+    "hours_are_approximate" to "ساعت‌ها تقریبی هستند",
+    "intraday_hours_local" to "ساعت معامله در منطقه زمانی بازار",
+    "pre_open" to "پیش‌گشایش", "open" to "شروع", "close" to "پایان",
     "published_at" to "زمان انتشار", "url" to "پیوند منبع", "content_preview" to "بخشی از متن صفحه",
     "data_mode" to "نوع داده", "is_synthetic" to "داده آزمایشی", "recorded" to "در دفتر ثبت شده",
     "trades" to "معاملات شبیه‌سازی‌شده", "results" to "نتایج", "total_entries" to "تعداد رکوردها",

@@ -927,7 +927,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if fx is not None: sources["fx_usdt_irt"]=fx
             if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(r,market="عیار",**sources)
-            r.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
+            r.metadata["data_sources"]={"fund":"TSETMC","global_metal":(metal.attrs.get("provider", "Yahoo Finance · GC=F") if metal is not None else None),"usd_index":(usd.attrs.get("provider", "Yahoo Finance · DXY") if usd is not None else None),"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
             r.metadata["price_quote"] = price_quote
             r.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             r.metadata["_ai_price_history"]=fund.tail(168).copy()
@@ -968,7 +968,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             if fx is not None: sources["fx_usdt_irt"]=fx
             if usd_irr is not None: sources["usd_free_market_irt"]=usd_irr
             _attach_source_quality(report,market="iran_silver",**sources)
-            report.metadata["data_sources"]={"fund":"TSETMC","global_metal":"Yahoo Finance" if metal is not None else None,"usd_index":"Yahoo Finance · DXY" if usd is not None else None,"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
+            report.metadata["data_sources"]={"fund":"TSETMC","global_metal":(metal.attrs.get("provider", "Yahoo Finance · SI=F") if metal is not None else None),"usd_index":(usd.attrs.get("provider", "Yahoo Finance · DXY") if usd is not None else None),"usd_free_market_irt":(usd_irr.attrs.get("provider") if usd_irr is not None else None),"usdt_irt":(fx.attrs.get("provider") if fx is not None else None)}
             report.metadata["price_quote"] = price_quote
             report.metadata["evidence_snapshot"]={"fund_last":float(fund.close.iloc[-1]),"display_price":fund_price,"metal_last":float(metal.close.iloc[-1]) if metal is not None else None,"usd_free_market_irt_last":float(usd_irr.close.iloc[-1]) if usd_irr is not None and not usd_irr.empty else None,"usdt_irt_last":float(fx.close.iloc[-1]) if fx is not None and not fx.empty else None}
             report.metadata["_ai_price_history"]=fund.tail(168).copy()

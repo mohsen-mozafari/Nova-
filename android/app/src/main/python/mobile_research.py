@@ -131,6 +131,15 @@ def _canonical_publisher(row) -> str:
         ("CoinDesk", ("coindesk",)),
         ("Mining.com", ("mining.com", "mining")),
         ("Kitco News", ("kitco",)),
+        ("Firecrawl", ("firecrawl",)),
+        ("Reuters", ("reuters",)),
+        ("Investing.com", ("investing.com",)),
+        ("Cointelegraph", ("cointelegraph",)),
+        ("World Gold Council", ("gold.org", "world gold council")),
+        ("Silver Institute", ("silverinstitute", "silver institute")),
+        ("دنیای اقتصاد", ("donya-e-eqtesad", "donya-eqtesad")),
+        ("اقتصادآنلاین", ("eghtesadonline",)),
+        ("تجارت‌نیوز", ("tejaratnews",)),
     )
     for label, needles in aliases:
         if any(needle in haystack for needle in needles):
@@ -147,9 +156,11 @@ def _sort_news_frame(frame, pd):
     return out.sort_values("_nova_published", ascending=False, na_position="last", kind="stable")
 
 
-def _balanced_news_records(frames, limit: int, pd, news_analyzer):
-    """Keep a fair, deterministic mix across the six configured publishers."""
-    expected = ["IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News"]
+def _balanced_news_records(frames, limit: int, pd, news_analyzer, expected_publishers=None):
+    """Keep a fair, deterministic mix across publishers configured for this asset."""
+    expected = list(expected_publishers or [
+        "IRNA", "ISNA", "Tasnim", "CoinDesk", "Mining.com", "Kitco News"
+    ])
     if not frames:
         return [], {name: 0 for name in expected}
     combined = pd.concat(frames, ignore_index=True, sort=False)
@@ -238,7 +249,8 @@ def _enrich_missing_article_images(records, *, max_lookup: int = 12) -> None:
             item["image_url"] = image_url
 
 
-def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
+def news_snapshot(asset: str = "all", limit: int = 40, *, include_firecrawl: bool = False) -> dict:
+    """Fetch independent asset-filtered publisher feeds and optional Firecrawl research."""
     import pandas as pd
     import news_analyzer
 
@@ -249,29 +261,44 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
     asset_key = str(asset or "all").strip().lower()
     if asset_key not in {"all", "gold", "silver", "crypto", "btc", "eth"}:
         asset_key = "all"
+
+    asset_queries = {
+        "gold": "gold price bullion XAU ETF central bank purchases inflation Federal Reserve geopolitics",
+        "silver": "silver price XAG ETF industrial demand solar panels supply deficit precious metals",
+        "crypto": "Bitcoin Ethereum BTC ETH crypto market spot ETF regulation network",
+        "btc": "Bitcoin BTC spot ETF mining network price market regulation",
+        "eth": "Ethereum ETH staking ETF network price market regulation",
+        "all": "gold silver Bitcoin Ethereum precious metals crypto market inflation central bank",
+    }
+    query = asset_queries[asset_key]
+    iran_terms = {
+        "gold": ["طلا", "طلای جهانی", "صندوق طلا", "عیار", "تورم", "دلار", "بانک مرکزی"],
+        "silver": ["نقره", "سیلور", "صندوق نقره", "فلزات", "صنعت", "دلار"],
+        "crypto": ["بیت کوین", "اتریوم", "رمزارز", "ارز دیجیتال", "تتر", "صرافی"],
+        "btc": ["بیت کوین", "BTC", "ماینینگ", "صندوق ETF"],
+        "eth": ["اتریوم", "ETH", "استیکینگ", "ETF"],
+        "all": ["طلا", "نقره", "بیت کوین", "اتریوم", "اقتصاد", "تورم", "دلار"],
+    }[asset_key]
+
     calls = [
-        ("Iran market news", lambda: news_analyzer.fetch_iran_market_news(asset=asset_key, limit=limit)),
-        ("International market news", lambda: news_analyzer.fetch_metals_macro_news(
-            ["gold", "silver", "bitcoin", "ethereum", "Federal Reserve", "inflation",
-             "central bank", "dollar", "interest rates"], limit=limit
-        )),
+        ("Iran asset news", lambda: news_analyzer.fetch_iran_market_news(
+            asset=asset_key, limit=limit, extra_keywords=iran_terms)),
+        ("International asset news", lambda: news_analyzer.fetch_metals_macro_news(
+            query.split(), limit=limit, asset=asset_key)),
     ]
     if asset_key in {"all", "crypto", "btc", "eth"}:
-        calls.append(("Crypto market news", lambda: news_analyzer.fetch_free_crypto_news(
-            ["BTC", "ETH"] if asset_key in {"all", "crypto"} else [asset_key.upper()],
-            limit=limit
-        )))
+        currencies = ["BTC", "ETH"] if asset_key in {"all", "crypto"} else [asset_key.upper()]
+        calls.append(("Direct crypto RSS", lambda: news_analyzer.fetch_free_crypto_news(currencies, limit=limit)))
+
     for group, fn in calls:
         try:
             frame = fn()
             if frame is not None:
-                provider_status = list(getattr(frame, "attrs", {}).get("provider_status") or [])
-                source_status.extend(provider_status)
+                source_status.extend(list(getattr(frame, "attrs", {}).get("provider_status") or []))
                 if not frame.empty:
                     mask = frame.apply(
                         lambda row: news_analyzer.is_market_economic_news(
-                            row.get("title", ""), row.get("description", ""),
-                            target=asset_key
+                            row.get("title", ""), row.get("description", ""), target=asset_key
                         ),
                         axis=1,
                     )
@@ -281,21 +308,85 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
         except Exception as exc:
             errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
-    records, source_counts = _balanced_news_records(frames, limit, pd, news_analyzer)
-    _enrich_missing_article_images(records, max_lookup=min(12, limit))
-    expected_iran = ["IRNA", "ISNA", "Tasnim"]
-    expected_global = ["CoinDesk", "Mining.com", "Kitco News"]
+    firecrawl_count = 0
+    firecrawl_status = "not_configured"
+    if include_firecrawl and os.environ.get("FIRECRAWL_API_KEY", "").strip():
+        try:
+            web = firecrawl_search(query, limit=min(8, max(4, limit // 6)))
+            firecrawl_count = int(web.get("count", 0))
+            web_rows = []
+            for item in web.get("results") or []:
+                title = str(item.get("title") or "").strip()
+                description = str(item.get("description") or item.get("content_preview") or "").strip()
+                if not news_analyzer.is_market_economic_news(title, description, target=asset_key):
+                    continue
+                web_rows.append({
+                    "title": title,
+                    "description": description,
+                    "published_at": item.get("published_at"),
+                    "available_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "source": "Firecrawl",
+                    "publisher_group": "Firecrawl",
+                    "url": item.get("url"),
+                    "image_url": None,
+                })
+            if web_rows:
+                frames.append(pd.DataFrame(web_rows))
+            firecrawl_status = "connected" if web_rows else "empty"
+            source_status.append({
+                "publisher": "Firecrawl", "status": firecrawl_status,
+                "count": len(web_rows), "query": query,
+                "error": None if web_rows else "در این جست‌وجو خبر مرتبط و قابل‌فیلتر پیدا نشد.",
+            })
+        except Exception as exc:
+            firecrawl_status = "failed"
+            errors.append({"source_group": "Firecrawl", "error": f"{type(exc).__name__}: {exc}"[:300]})
+            source_status.append({
+                "publisher": "Firecrawl", "status": "failed", "count": 0,
+                "query": query, "error": f"{type(exc).__name__}: {exc}"[:220],
+            })
+    elif not include_firecrawl:
+        firecrawl_status = "deferred"
+        source_status.append({
+            "publisher": "Firecrawl", "status": "deferred", "count": 0,
+            "query": query,
+            "error": "جست‌وجوی وب در این چرخه نوبت بعدی دارد؛ خبرخوان RSS مستقل به‌روز شد.",
+        })
+    else:
+        source_status.append({
+            "publisher": "Firecrawl", "status": "not_configured", "count": 0,
+            "query": query,
+            "error": "کلید Firecrawl اختیاری است؛ RSS همچنان بدون آن کار می‌کند.",
+        })
+
+    expected_iran = ["IRNA", "ISNA", "Tasnim", "دنیای اقتصاد", "اقتصادآنلاین", "تجارت‌نیوز"]
+    expected_global = {
+        "gold": ["Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council"],
+        "silver": ["Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute"],
+        "crypto": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph"],
+        "btc": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph"],
+        "eth": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph"],
+        "all": ["CoinDesk", "Mining.com", "Kitco News", "Reuters", "Investing.com",
+                "Cointelegraph", "World Gold Council", "Silver Institute"],
+    }[asset_key]
+    expected_publishers = expected_iran + expected_global
+    if include_firecrawl and os.environ.get("FIRECRAWL_API_KEY", "").strip():
+        expected_publishers.append("Firecrawl")
+    records, source_counts = _balanced_news_records(
+        frames, limit, pd, news_analyzer, expected_publishers=expected_publishers
+    )
+    _enrich_missing_article_images(records, max_lookup=min(8, limit))
     iran_present = sum(1 for name in expected_iran if source_counts.get(name, 0) > 0)
     global_present = sum(1 for name in expected_global if source_counts.get(name, 0) > 0)
     missing = [name for name, count in source_counts.items() if count == 0]
-    message = ""
     if not records:
-        message = "از هیچ منبعی خبر دریافت نشد. خطاهای هر ناشر را در بخش وضعیت منابع بررسی کن."
+        message = "از هیچ منبعی خبر مرتبط دریافت نشد. وضعیت هر ناشر و خطاهای منابع را در گزارش بررسی کن."
     elif missing:
-        message = "خروجی خبر موجود است، اما یک یا چند ناشر پاسخ نداده‌اند؛ وضعیت هر ناشر در جزئیات زیر آمده است."
-
+        message = "خبر دریافت شده، اما تعدادی از ناشران برای این موضوع خبر مرتبط نداشتند یا پاسخ ندادند."
+    else:
+        message = ""
     return {
-        "asset": asset,
+        "asset": asset_key,
         "articles": records,
         "count": len(records),
         "configured_iran_sources": expected_iran,
@@ -303,6 +394,9 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
         "iranian_sources_present": iran_present,
         "international_sources_present": global_present,
         "source_counts": source_counts,
+        "firecrawl_count": firecrawl_count,
+        "firecrawl_status": firecrawl_status,
+        "firecrawl_query": query,
         "missing_publishers": missing,
         "source_status": source_status,
         "errors": errors,
@@ -312,7 +406,7 @@ def news_snapshot(asset: str = "all", limit: int = 40) -> dict:
             "economic_market_only": True,
             "sports_and_unrelated_news_excluded": True,
             "target_asset": asset_key,
-            "filter_method": "financial context + asset/macro relevance; applied before display",
+            "filter_method": "asset-specific keywords + financial context + independent publisher status",
         },
     }
 

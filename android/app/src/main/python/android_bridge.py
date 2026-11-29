@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -178,6 +179,69 @@ def _services():
     return nova_services
 
 
+
+
+def _record_activity(event: str, status: str = "success", **details: Any) -> None:
+    """Append a bounded, private, auditable activity event for the Android report screen."""
+    try:
+        from runtime_config import STATE_DIR
+        path = Path(STATE_DIR) / "activity_log.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        safe = _clean(details)
+        record = {
+            "at": datetime.now(timezone.utc).isoformat(),
+            "event": str(event),
+            "status": str(status),
+            **(safe if isinstance(safe, dict) else {"detail": str(safe)[:500]}),
+        }
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
+        if path.stat().st_size > 1_000_000:
+            lines = path.read_text(encoding="utf-8").splitlines()[-500:]
+            path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    except Exception:
+        # The diagnostic log must never break a provider request or analysis.
+        pass
+
+
+def activity_log_json(limit: int = 60) -> str:
+    try:
+        from runtime_config import STATE_DIR
+        root = Path(STATE_DIR)
+        log_path = root / "activity_log.jsonl"
+        events = []
+        if log_path.is_file():
+            for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-max(1, min(200, int(limit))):]:
+                try:
+                    item = json.loads(line)
+                    if isinstance(item, dict):
+                        events.append(item)
+                except Exception:
+                    continue
+        try:
+            background_state = json.loads((root / "background_state.json").read_text(encoding="utf-8"))
+        except Exception:
+            background_state = {}
+        market_sessions = {}
+        try:
+            from market_calendar import session_state
+            market_sessions = {
+                "crypto_btc_eth": session_state("nobitex"),
+                "iran_gold_fund": session_state("ayar"),
+                "iran_silver_fund": session_state("iran_commodity"),
+            }
+        except Exception as exc:
+            market_sessions = {"status": "unavailable", "error": f"{type(exc).__name__}: {exc}"[:180]}
+        return _dump({"ok": True, "result": {
+            "events": events,
+            "background_state": background_state,
+            "market_sessions": market_sessions,
+            "note": "ساعت‌های صندوق‌های ایرانی تقریبی و تابع تقویم بازار هستند؛ اجرای پس‌زمینه تابع محدودیت‌های Android WorkManager، شبکه و باتری است."
+        }})
+    except Exception as exc:
+        return _error(exc)
+
+
 def status_json() -> str:
     try:
         return _dump(_services().get_app_status())
@@ -199,8 +263,16 @@ def analysis_json(synthetic: bool, use_news: bool, use_ai: bool,
         result = _services().run_watchlist_analysis(
             synthetic=bool(synthetic), use_news=bool(use_news), use_ai=bool(use_ai),
             use_orderbook=bool(use_orderbook), record_to_journal=bool(record_to_journal))
+        _record_activity(
+            "تحلیل چهار دارایی", "success",
+            asset_count=result.get("asset_count", 0),
+            complete_watchlist=result.get("complete_watchlist", False),
+            generated_at=result.get("generated_at", ""),
+            mode="synthetic" if synthetic else "live_provider_data",
+        )
         return _dump({"ok": True, "result": result})
     except Exception as exc:
+        _record_activity("تحلیل چهار دارایی", "failed", error=f"{type(exc).__name__}: {exc}"[:400])
         return _error(exc)
 
 
@@ -269,8 +341,12 @@ def learning_json(update_outcomes: bool, min_samples: int) -> str:
     try:
         result = _services().run_learning_job(
             update_outcomes=bool(update_outcomes), min_samples=int(min_samples))
+        _record_activity("ارزیابی پیش‌بینی‌های قبلی", "success",
+                         min_samples=int(min_samples), update_outcomes=bool(update_outcomes))
         return _dump({"ok": True, "result": result})
     except Exception as exc:
+        _record_activity("ارزیابی پیش‌بینی‌های قبلی", "failed",
+                         error=f"{type(exc).__name__}: {exc}"[:400])
         return _error(exc)
 
 
@@ -309,19 +385,35 @@ def provider_status_json() -> str:
         return _error(exc)
 
 
-def news_json(asset: str = "all", limit: int = 40) -> str:
+def news_json(asset: str = "all", limit: int = 40, include_firecrawl: bool = True) -> str:
     try:
         from mobile_research import news_snapshot
-        return _dump({"ok": True, "result": news_snapshot(str(asset), int(limit))})
+        result = news_snapshot(str(asset), int(limit), include_firecrawl=bool(include_firecrawl))
+        _record_activity(
+            "دریافت خبرهای بازار", "success",
+            asset=str(asset), count=result.get("count", 0),
+            firecrawl_count=result.get("firecrawl_count", 0),
+            source_status=result.get("source_status", []),
+            query=result.get("firecrawl_query", ""),
+        )
+        return _dump({"ok": True, "result": result})
     except Exception as exc:
+        _record_activity("دریافت خبرهای بازار", "failed", asset=str(asset),
+                         error=f"{type(exc).__name__}: {exc}"[:400])
         return _error(exc)
 
 
 def web_search_json(query: str, limit: int = 6) -> str:
     try:
         from mobile_research import firecrawl_search
-        return _dump({"ok": True, "result": firecrawl_search(str(query), int(limit))})
+        result = firecrawl_search(str(query), int(limit))
+        _record_activity("جست‌وجوی وب با Firecrawl", "success",
+                         query=str(query), count=result.get("count", 0),
+                         provider=result.get("provider", "Firecrawl"))
+        return _dump({"ok": True, "result": result})
     except Exception as exc:
+        _record_activity("جست‌وجوی وب با Firecrawl", "failed", query=str(query),
+                         error=f"{type(exc).__name__}: {exc}"[:400])
         return _error(exc)
 
 
@@ -337,8 +429,15 @@ def market_sources_json() -> str:
     """Read-only live quotes from public Nobitex and TSETMC endpoints."""
     try:
         from mobile_research import market_sources_snapshot
-        return _dump({"ok": True, "result": market_sources_snapshot()})
+        result = market_sources_snapshot()
+        _record_activity("به‌روزرسانی قیمت‌ها", "success",
+                         quote_count=len(result.get("quotes", [])),
+                         providers=result.get("providers", []),
+                         generated_at=result.get("generated_at", ""))
+        return _dump({"ok": True, "result": result})
     except Exception as exc:
+        _record_activity("به‌روزرسانی قیمت‌ها", "failed",
+                         error=f"{type(exc).__name__}: {exc}"[:400])
         return _error(exc)
 
 

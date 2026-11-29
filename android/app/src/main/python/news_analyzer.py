@@ -92,6 +92,8 @@ CRYPTO_RSS_FEEDS = {
     "CoinDesk": "https://www.coindesk.com/arc/outboundfeeds/rss/",
     "Mining.com": "https://www.mining.com/feed/",
     "Kitco News": "https://www.kitco.com/news/rss/kitconewsfeedextended.xml",
+    "Cointelegraph": "https://cointelegraph.com/rss",
+    "The Block": "https://www.theblock.co/rss.xml",
 }
 IRAN_NEWS_PUBLISHERS = {
     # Direct, public publisher feeds. These are not Google News site-searches.
@@ -103,6 +105,16 @@ FOREIGN_NEWS_PUBLISHERS = {
     "CoinDesk": "coindesk.com",
     "Mining.com": "mining.com",
     "Kitco News": "kitco.com",
+    "Reuters": "reuters.com",
+    "Investing.com": "investing.com",
+    "Cointelegraph": "cointelegraph.com",
+    "World Gold Council": "gold.org",
+    "Silver Institute": "silverinstitute.org",
+}
+IRAN_MARKET_PUBLISHERS = {
+    "دنیای اقتصاد": "donya-e-eqtesad.com",
+    "اقتصادآنلاین": "eghtesadonline.com",
+    "تجارت‌نیوز": "tejaratnews.com",
 }
 
 # لیست خام کلمات - فقط fallback وقتی هیچ کتابخانه NLP نصب نیست
@@ -720,34 +732,66 @@ def fetch_iran_publisher_news(limit=40, *, as_of=None) -> pd.DataFrame:
     return result
 
 
-def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
-    """Market-relevant Iranian news from direct publisher feeds, no API keys."""
+def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None, extra_keywords=None):
+    """Filter direct Iranian publisher RSS plus asset-scoped economic publisher searches."""
     _assert_live_news_allowed(as_of=as_of, source_name="Iran direct publisher RSS")
     base = fetch_iran_publisher_news(limit=90, as_of=as_of)
-    statuses = list(base.attrs.get("provider_status") or [])
-    if base.empty:
-        return base
-    mask = base.apply(
+    frames = [base] if base is not None and not base.empty else []
+    statuses = list(getattr(base, "attrs", {}).get("provider_status") or []) if base is not None else []
+    keyword_map = {
+        "gold": ["طلا", "طلای جهانی", "صندوق طلا", "عیار", "دلار", "تورم", "اونس"],
+        "silver": ["نقره", "سیلور", "صندوق نقره", "فلزات", "عرضه", "تقاضا"],
+        "crypto": ["بیت کوین", "اتریوم", "رمزارز", "ارز دیجیتال", "تتر", "صرافی"],
+        "btc": ["بیت کوین", "BTC", "ماینینگ", "ETF"],
+        "eth": ["اتریوم", "ETH", "استیکینگ", "ETF"],
+        "all": ["طلا", "نقره", "بیت کوین", "اتریوم", "اقتصاد", "تورم", "دلار"],
+    }
+    key = str(asset or "all").lower()
+    terms = list(extra_keywords or keyword_map.get(key, keyword_map["all"]))
+    query = " OR ".join(str(item) for item in terms[:10])
+    for publisher, domain in IRAN_MARKET_PUBLISHERS.items():
+        frame = _google_news_rss(
+            f"({query}) site:{domain}", "fa", "IR",
+            max(6, min(14, int(limit) // 2)), as_of=as_of, publisher=publisher
+        )
+        statuses.extend(frame.attrs.get("provider_status") or [])
+        if not frame.empty:
+            frame["publisher_group"] = publisher
+            frames.append(frame)
+    if not frames:
+        return _empty_news_frame(statuses)
+    combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
+    mask = combined.apply(
         lambda row: is_market_economic_news(
             row.get("title", ""), row.get("description", ""), target=asset
         ),
         axis=1,
     )
-    relevant = base.loc[mask].copy()
+    relevant = combined.loc[mask].copy()
     if relevant.empty:
-        relevant = base.iloc[0:0].copy()
+        relevant = combined.iloc[0:0].copy()
     relevant = relevant.head(int(limit)).reset_index(drop=True)
-    relevant.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS)
+    relevant.attrs["configured_publishers"] = list(IRAN_NEWS_PUBLISHERS) + list(IRAN_MARKET_PUBLISHERS)
     relevant.attrs["provider_status"] = statuses
     return relevant
-def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
-    """News coverage across CoinDesk, Mining.com and Kitco News, no API key."""
+
+def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None, asset="all"):
+    """Search only publisher domains relevant to the selected asset."""
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
+    asset_key = str(asset or "all").lower()
+    selected = {
+        "gold": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council"},
+        "silver": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute"},
+        "crypto": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
+        "btc": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
+        "eth": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
+    }.get(asset_key, set(FOREIGN_NEWS_PUBLISHERS))
+    publishers = {name: domain for name, domain in FOREIGN_NEWS_PUBLISHERS.items() if name in selected}
     keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))
     frames = []
     statuses = []
-    per_source = max(8, int(limit) // max(1, len(FOREIGN_NEWS_PUBLISHERS)))
-    for name, domain in FOREIGN_NEWS_PUBLISHERS.items():
+    per_source = max(6, min(18, int(limit) // max(1, len(publishers)) + 4))
+    for name, domain in publishers.items():
         frame = _google_news_rss(
             f"({keywords}) site:{domain}", "en", "US", per_source, as_of=as_of, publisher=name
         )
@@ -760,14 +804,15 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
     combined = deduplicate_news(pd.concat(frames, ignore_index=True, sort=False))
     market_mask = combined.apply(
         lambda row: is_market_economic_news(
-            row.get("title", ""), row.get("description", ""), target="all"
+            row.get("title", ""), row.get("description", ""), target=asset_key
         ),
         axis=1,
     )
     combined = combined.loc[market_mask].head(int(limit)).reset_index(drop=True)
-    combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
+    combined.attrs["configured_publishers"] = list(publishers)
     combined.attrs["provider_status"] = statuses
     return combined
+
 def is_market_economic_news(title: str, description: str = "", target: str = "all") -> bool:
     """Strictly allow financial-market and asset-relevant headlines; reject sports/general news."""
     text = f"{title or ''} {description or ''}".casefold()

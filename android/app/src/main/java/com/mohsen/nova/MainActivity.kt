@@ -1452,7 +1452,7 @@ private fun AssetResearchCard(asset: JSONObject) {
                         else MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Text(
-                        if (blocked) "پیشنهاد مشخصی نیست" else "گزارش پژوهشی",
+                        if (blocked) "مجوز اقدام صادر نشد" else "کنترل‌های اقدام گذرانده شد",
                         Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (blocked) MaterialTheme.colorScheme.onErrorContainer
@@ -1481,21 +1481,21 @@ private fun AssetResearchCard(asset: JSONObject) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            DecisionReportCard(decision, gate)
-            // Show the evidence-based market direction independently of trade eligibility.
+            // Research stance is evidence-based; action permission is a separate model/risk check.
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
                 Text(
                     if (hasCryptoQuote)
-                        "جهت نمودار از کندل USDT محاسبه شده؛ قیمت تومانی فقط مظنهٔ محلی است. این خروجی پژوهشی و غیر اجرایی است."
+                        "گرایش از کندل USDT و شواهد این دارایی محاسبه شده؛ قیمت محلی تومان فقط مظنه است. گرایش به‌تنهایی مجوز اقدام نیست."
                     else
-                        "این گرایش پژوهشی مجوز انجام معامله نیست؛ قیمت ورود یا هدف خروج فقط در صورت محاسبهٔ معتبر نمایش داده می‌شود.",
+                        "گرایش پژوهشی نتیجهٔ شواهد است؛ مجوز اقدام فقط پس از گذر از کنترل‌های مستقل مدل و ریسک صادر می‌شود.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                InfoCard("جهت پژوهشی در این نوبت ساخته نشد؛ وضعیت داده و خطاهای منبع را بررسی کن.")
+                InfoCard("جهت پژوهشی در این نوبت ساخته نشد؛ وضعیت کیفیت داده و منابع را بررسی کن.")
             }
+            DecisionReportCard(decision, gate, ai)
 
             TextButton(
                 onClick = { detailsExpanded = !detailsExpanded },
@@ -1578,7 +1578,7 @@ private fun AssetResearchCard(asset: JSONObject) {
                 }
                 if (ai.length() > 0) {
                     Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    JsonPanel("نظر دوم مستقل هوش مصنوعی", ai.toString())
+                    AISecondOpinionCard(ai)
                 }
                 SourceQualitySummary(asset)
                 val evidenceComponents = research.optJSONArray("evidence_components") ?: JSONArray()
@@ -1636,7 +1636,78 @@ private fun AssetResearchCard(asset: JSONObject) {
 }
 
 @Composable
-private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
+private fun AISecondOpinionCard(ai: JSONObject) {
+    val status = ai.optString("status", "")
+    val provider = ai.optString("provider_label", ai.optString("provider", "ثبت نشده"))
+    val model = ai.optString("model", "")
+    val error = ai.optString("error").ifBlank {
+        val errors = ai.optJSONArray("errors")
+        if (errors != null && errors.length() > 0) errors.optJSONObject(0)?.optString("error").orEmpty() else ""
+    }
+    val attempts = ai.optJSONArray("attempts") ?: JSONArray()
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("نظر دوم مستقل هوش مصنوعی", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when (status) {
+                    "success" -> "پاسخ ساختاریافته دریافت شد"
+                    "unavailable" -> "درخواست اجرا شد اما هیچ ارائه‌دهنده‌ای پاسخ معتبر نداد"
+                    "failed" -> "درخواست ناموفق بود"
+                    else -> "درخواست AI برای این نوبت اجرا نشده است"
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status == "success") MaterialTheme.colorScheme.primary
+                    else if (status in setOf("failed", "unavailable")) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (provider.isNotBlank()) Text("ارائه‌دهنده: $provider", style = MaterialTheme.typography.labelSmall)
+            if (model.isNotBlank()) Text("مدل: $model", style = MaterialTheme.typography.labelSmall)
+            if (status == "success") {
+                Text("نظر: " + ai.optString("recommendation", "HOLD") +
+                    " · افق: " + ai.optString("horizon", "نامشخص") +
+                    " · اطمینان تحلیلگر: " + ai.optInt("confidence_pct", 0) + "%",
+                    style = MaterialTheme.typography.bodySmall)
+                if (ai.optString("summary").isNotBlank()) Text(ai.optString("summary"), style = MaterialTheme.typography.bodySmall)
+                Text("اطمینان تحلیلگر احتمال سود یا نرخ موفقیت کالیبره‌شده نیست.",
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (error.isNotBlank()) Text("علت فنی: " + safeAiDiagnostic(error),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            for (index in 0 until minOf(attempts.length(), 4)) {
+                val attempt = attempts.optJSONObject(index) ?: continue
+                val providerName = attempt.optString("provider", "ارائه‌دهنده")
+                val attemptState = when (attempt.optString("status")) {
+                    "success" -> "موفق"
+                    "failed" -> "ناموفق"
+                    "skipped" -> "رد شد"
+                    else -> attempt.optString("status", "نامشخص")
+                }
+                val reason = attempt.optString("error").ifBlank { attempt.optString("reason") }
+                Text(providerName + " · " + attemptState + if (reason.isNotBlank()) " · " + safeAiDiagnostic(reason) else "",
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            val evidence = ai.optJSONArray("key_evidence")
+            if (evidence != null) for (index in 0 until minOf(evidence.length(), 4)) {
+                Text("شاهد موافق: " + evidence.optString(index), style = MaterialTheme.typography.bodySmall)
+            }
+            val contradictions = ai.optJSONArray("contradicting_evidence")
+            if (contradictions != null) for (index in 0 until minOf(contradictions.length(), 4)) {
+                Text("شاهد مخالف: " + contradictions.optString(index), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+}
+
+private fun safeAiDiagnostic(raw: String): String {
+    return raw.replace(Regex("(?i)AIza[0-9A-Za-z_-]{20,}"), "[کلید مخفی]")
+        .replace(Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~-]{12,}")) { "Bearer [کلید مخفی]" }
+        .take(900)
+}
+
+@Composable
+private fun DecisionReportCard(decision: JSONObject, gate: JSONObject, ai: JSONObject) {
     val riskGate = decision.optString("risk_gate", "نامشخص")
     val riskBlocked = riskGate.startsWith("blocked", ignoreCase = true) ||
         riskGate.equals("NO_TRADE", ignoreCase = true)
@@ -1713,13 +1784,25 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
                 Text("بازده خالص برآوردی مدل: " + decision.optString("expected_net_return_pct") + "% · تضمین‌شده نیست",
                     style = MaterialTheme.typography.labelSmall)
             }
-            val aiStatusText = if (decision.optBoolean("ai_available", false)) "پاسخ موفق دریافت شد" else "پاسخ موفق دریافت نشد"
+            val aiState = ai.optString("status", if (decision.optBoolean("ai_available", false)) "success" else "")
+            val aiProvider = ai.optString("provider_label", ai.optString("provider", ""))
+            val aiStatusText = when (aiState) {
+                "success" -> "پاسخ معتبر" + if (aiProvider.isNotBlank()) " از $aiProvider" else ""
+                "failed" -> "خطای پاسخ" + if (aiProvider.isNotBlank()) " در $aiProvider" else ""
+                "unavailable" -> "هیچ Provider پاسخ موفق نداد"
+                else -> "در این نوبت اجرا نشده"
+            }
             Text(
                 "اجماع منابع: " + decision.optString("agreement", "نامشخص") +
-                    " · هوش مصنوعی: " + aiStatusText +
+                    " · نظر دوم AI: " + aiStatusText +
                     " · زمینهٔ نوسان: " + decision.optString("volatility_context", "نامشخص"),
                 style = MaterialTheme.typography.labelSmall
             )
+            val aiError = ai.optString("error")
+            if (aiState in setOf("failed", "unavailable") && aiError.isNotBlank()) {
+                Text("جزئیات فنی AI: " + safeAiDiagnostic(aiError),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
         }
     }
 }
@@ -2273,6 +2356,8 @@ private fun ProgramReportPage(raw: String, busy: Boolean, onRefresh: () -> Unit)
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
     val result = root.optJSONObject("result") ?: JSONObject()
     val events = result.optJSONArray("events") ?: JSONArray()
+    val analysisRuns = result.optJSONArray("analysis_runs") ?: JSONArray()
+    val previousObservations = result.optJSONArray("previous_observations") ?: JSONArray()
     val worker = result.optJSONObject("background_state") ?: JSONObject()
     val sessions = result.optJSONObject("market_sessions") ?: JSONObject()
     Text("گزارش فعالیت NOVA", style = MaterialTheme.typography.titleLarge)
@@ -2283,6 +2368,83 @@ private fun ProgramReportPage(raw: String, busy: Boolean, onRefresh: () -> Unit)
     }
     if (worker.length() > 0) FriendlyJsonPanel("وضعیت آخرین اجرای پس‌زمینه", worker.toString())
     if (sessions.length() > 0) FriendlyJsonPanel("وضعیت ساعت بازارها", sessions.toString())
+    if (analysisRuns.length() > 0) {
+        Text("تاریخچهٔ تحلیل‌های قبلی · ${analysisRuns.length()} نوبت",
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        for (index in analysisRuns.length() - 1 downTo 0) {
+            val run = analysisRuns.optJSONObject(index) ?: continue
+            val assets = run.optJSONArray("assets") ?: JSONArray()
+            val complete = run.optBoolean("complete_watchlist", false)
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(run.optString("generated_at", "زمان نامشخص"), style = MaterialTheme.typography.titleSmall)
+                    Text("دریافت‌شده: ${run.optInt("asset_count", assets.length())} از ۴ · " +
+                        if (run.optBoolean("is_synthetic", false)) "آزمایشی"
+                        else if (complete) "چهار دارایی کامل" else "تحلیل ناقص",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    for (assetIndex in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(assetIndex) ?: continue
+                        val signal = asset.optJSONObject("internal_research_signal") ?: JSONObject()
+                        val gate = asset.optJSONObject("decision_gate") ?: JSONObject()
+                        val ai = asset.optJSONObject("ai_second_opinion") ?: JSONObject()
+                        val direction = when (signal.optString("recommendation").uppercase()) {
+                            "BUY" -> "گرایش صعودی"
+                            "SELL" -> "گرایش نزولی"
+                            "WAIT" -> "خنثی / صبر"
+                            else -> "جهت پژوهشی ثبت نشده"
+                        }
+                        val gateLabel = if (gate.optString("status") == "READY") "گیت اقدام آماده" else "گیت اقدام متوقف"
+                        val aiLabel = when (ai.optString("status")) {
+                            "success" -> "AI موفق"
+                            "failed", "unavailable" -> "AI ناموفق"
+                            else -> "AI اجرا نشده"
+                        }
+                        Text(asset.optString("symbol", "دارایی") + " · " + direction + " · " + gateLabel + " · " + aiLabel,
+                            style = MaterialTheme.typography.bodySmall)
+                        if (ai.optString("error").isNotBlank()) Text("خطای AI: " + safeAiDiagnostic(ai.optString("error")),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    val diagnostics = run.optJSONObject("diagnostics") ?: JSONObject()
+                    Text("خطاهای بازار: ${diagnostics.optJSONArray("market_errors")?.length() ?: 0}" +
+                        " · خطاهای AI: ${diagnostics.optJSONArray("ai_errors")?.length() ?: 0}",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    } else {
+        InfoCard("آرشیو مستقل از این نسخه شروع می‌شود؛ مشاهدات قبلی دفتر یادگیری در صورت وجود در پایین دیده می‌شوند.")
+    }
+    if (previousObservations.length() > 0) {
+        Text("مشاهدات قبلی دفتر یادگیری · ${previousObservations.length()} مورد",
+            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        for (index in previousObservations.length() - 1 downTo 0) {
+            val item = previousObservations.optJSONObject(index) ?: continue
+            val signal = item.optJSONObject("research_signal") ?: JSONObject()
+            val direction = when (signal.optString("recommendation").uppercase()) {
+                "BUY" -> "گرایش صعودی"
+                "SELL" -> "گرایش نزولی"
+                "WAIT" -> "خنثی / صبر"
+                else -> item.optString("recommendation", "نامشخص")
+            }
+            val decision = item.optJSONObject("decision") ?: JSONObject()
+            val outcome = item.opt("outcome_return_pct")
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(item.optString("symbol", "دارایی") + " · " + direction, style = MaterialTheme.typography.titleSmall)
+                    Text(item.optString("date", "زمان نامشخص") + " · قیمت مبنا: " + item.optString("price_at_analysis", "نامشخص"),
+                        style = MaterialTheme.typography.labelSmall)
+                    Text("کنترل اقدام: " + decision.optString("risk_gate", "ثبت نشده") + " · نتیجه: " +
+                        if (outcome == null || outcome == JSONObject.NULL) "هنوز ثبت/تعیین نشده" else item.optString("outcome_return_pct") + "%",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+
     Text("رویدادهای ثبت‌شده · ${events.length()}", style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.primary)
     if (events.length() == 0) {

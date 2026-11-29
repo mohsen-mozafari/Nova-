@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 import json
 import os
+import re
 import time
 import threading
 from datetime import datetime, timezone
@@ -70,7 +71,7 @@ def provider_status() -> dict:
             "id": provider,
             "name": PROVIDER_LABELS[provider],
             "configured": _available(provider),
-            "state": "آماده" if _available(provider) else "کلید/شناسه وارد نشده",
+            "state": "کلید تنظیم شده؛ اتصال هنوز آزمایش نشده" if _available(provider) else "کلید/شناسه وارد نشده",
         })
     ready = [row["id"] for row in rows if row["configured"]]
     return {
@@ -249,7 +250,7 @@ def _call_provider(provider, symbol, evidence, system, user):
             "key_evidence": raw.get("key_evidence", []),
             "contradicting_evidence": raw.get("contradicting_evidence", []),
             "sources": raw.get("sources", []),
-        }, raw.get("model", os.environ.get("GEMINI_MODEL", "gemini-3.7-flash"))
+        }, raw.get("model", os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"))
     if provider == "xai":
         return _call_xai(system, user)
     if provider == "cloudflare":
@@ -259,23 +260,86 @@ def _call_provider(provider, symbol, evidence, system, user):
     raise RuntimeError(f"Unknown AI provider: {provider}")
 
 
+def _redact_provider_error(value):
+    """Keep provider diagnostics useful without echoing credentials."""
+    message = str(value or "")
+    patterns = (
+        r"(?i)AIza[0-9A-Za-z_-]{20,}",
+        r"(?i)Bearer\s+[A-Za-z0-9._~-]{12,}",
+        r"(?i)x-goog-api-key[\s\"':=]+[^\s,\"']+",
+        r"(?i)api[_-]?key[\s\"':=]+[^\s,\"']+",
+    )
+    for pattern in patterns:
+        message = re.sub(pattern, "[REDACTED]", message)
+    return message[:700]
+
+
+def _unavailable_response(symbol, attempts, errors, *, error="", reason="provider_unavailable"):
+    clean_errors = [
+        {"provider": str(item.get("provider") or "AI")[:100],
+         "error": _redact_provider_error(item.get("error") or item.get("reason"))}
+        for item in errors if isinstance(item, dict)
+    ]
+    clean_attempts = []
+    for item in attempts:
+        if not isinstance(item, dict):
+            continue
+        row = {key: item[key] for key in ("provider", "status", "reason") if key in item}
+        if item.get("error"):
+            row["error"] = _redact_provider_error(item["error"])
+        clean_attempts.append(row)
+    message = _redact_provider_error(error) if error else (
+        "; ".join(f"{item['provider']}: {item['error']}" for item in clean_errors)
+        or "هیچ ارائه‌دهندهٔ پیکربندی‌شده‌ای برای پاسخ‌گویی در دسترس نیست."
+    )
+    return {
+        "symbol": str(symbol),
+        "recommendation": "HOLD",
+        "confidence_pct": 0,
+        "horizon": "UNKNOWN",
+        "status": "unavailable",
+        "reason": str(reason),
+        "error": message,
+        "summary": "نظر دوم مستقل در این نوبت پاسخ معتبر نداد؛ تحلیل محلی و کنترل‌های ایمنی مستقل ادامه دارند.",
+        "attempts": clean_attempts,
+        "errors": clean_errors,
+        "action_type": "NO_ACTION",
+        "confidence_semantics": "not_a_profit_probability",
+        "fallback": "fail_open_hold" if AI_FAIL_OPEN else "fail_closed_hold",
+    }
+
+
 def get_opinion(symbol, evidence=None):
-    guard_external_call()
-    clean_evidence = _sanitize_independent_evidence(evidence or {})
-    system, user = _build_prompt(symbol, clean_evidence)
     requested = [x.strip().lower() for x in os.environ.get(
         "NOVA_AI_PROVIDER_ORDER", ",".join(DEFAULT_ORDER)
     ).split(",") if x.strip()]
     providers = [x for x in requested if x in PROVIDER_LABELS]
     attempts = []
     errors = []
+    configured = [provider for provider in providers if _available(provider)]
     for provider in providers:
         if not _available(provider):
             attempts.append({"provider": provider, "status": "skipped", "reason": "not_configured"})
+    if not configured:
+        return _unavailable_response(
+            symbol, attempts, [],
+            error="هیچ کلید یا شناسهٔ لازم برای ارائه‌دهندگان هوش مصنوعی تنظیم نشده است.",
+            reason="no_provider_configured",
+        )
+    try:
+        guard_external_call()
+    except Exception as exc:
+        error = _redact_provider_error(f"{type(exc).__name__}: {exc}")
+        return _unavailable_response(
+            symbol, attempts, [{"provider": "policy", "error": error}],
+            error=error, reason="request_blocked_by_policy",
+        )
+    clean_evidence = _sanitize_independent_evidence(evidence or {})
+    system, user = _build_prompt(symbol, clean_evidence)
+    for provider in providers:
+        if not _available(provider):
             continue
         try:
-            # All provider paths, including Gemini's direct evidence serializer,
-            # receive the same independently sanitized packet.
             result, model = _call_provider(provider, symbol, clean_evidence, system, user)
             result.update({
                 "symbol": symbol,
@@ -290,14 +354,10 @@ def get_opinion(symbol, evidence=None):
             })
             return result
         except Exception as exc:
-            message = f"{type(exc).__name__}: {exc}"[:360]
+            message = _redact_provider_error(f"{type(exc).__name__}: {exc}")
             errors.append({"provider": provider, "error": message})
             attempts.append({"provider": provider, "status": "failed", "error": message})
-    if AI_FAIL_OPEN:
-        return {
-            "symbol": symbol, "recommendation": "HOLD", "confidence_pct": 0,
-            "horizon": "UNKNOWN", "status": "unavailable", "fallback": "fail_open_hold",
-            "attempts": attempts, "errors": errors,
-            "summary": "تمام سرویس‌های هوش مصنوعی پیکربندی‌شده در دسترس نبودند؛ خروجی خنثی شد.",
-        }
-    raise RuntimeError("No configured AI provider succeeded: " + json.dumps(errors or attempts, ensure_ascii=False))
+    return _unavailable_response(
+        symbol, attempts, errors,
+        reason="all_configured_providers_failed",
+    )

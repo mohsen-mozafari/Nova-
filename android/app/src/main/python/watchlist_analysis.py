@@ -1220,7 +1220,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 if not isinstance(opinion, dict):
                     raise TypeError("AI provider returned a non-object response")
                 if str(opinion.get("status", "")).lower() != "success":
-                    error = str(opinion.get("summary") or opinion.get("errors") or "هیچ سرویس هوش مصنوعی پاسخ معتبر نداد")[:320]
+                    error = str(opinion.get("error") or opinion.get("summary") or opinion.get("errors") or "هیچ سرویس هوش مصنوعی پاسخ معتبر نداد")[:320]
                     record_research_activity(
                         "نظر دوم هوش مصنوعی", "failed",
                         asset=str(report.symbol), provider=opinion.get("provider", ""),

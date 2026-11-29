@@ -192,35 +192,54 @@ def probe_macro_calendar(timeout=8.0):
     return ProbeResult("macro_calendar", "PASS" if ok else "FAIL", ms, f"http={data.status_code}; bytes={len(data.content)}; content_type={content_type}", url)
 
 
+def _redact_provider_detail(value):
+    """Keep health reports useful without echoing credentials."""
+    import re
+    message = str(value or "")
+    message = re.sub(r"(?i)AIza[0-9A-Za-z_-]{20,}", "[REDACTED_API_KEY]", message)
+    message = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~-]{12,}", r"\1[REDACTED]", message)
+    return message[:700]
+
+
 def probe_gemini(timeout_seconds=20.0):
-    key = os.environ.get("GEMINI_API_KEY")
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not key:
         return ProbeResult("gemini", "SKIP", None, "GEMINI_API_KEY not configured", "https://ai.google.dev/gemini-api")
+    transport = os.environ.get("NOVA_GEMINI_TRANSPORT", "").strip().lower()
     try:
-        from google import genai
-        from google.genai import types
+        if transport == "rest":
+            from gemini_rest_adapter import genai, types
+        else:
+            from google import genai
+            from google.genai import types
     except Exception as exc:
-        return ProbeResult("gemini", "FAIL", None, f"google-genai import failed: {exc}", "https://ai.google.dev/gemini-api")
-    model = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
+        return ProbeResult("gemini", "FAIL", None, f"Gemini transport import failed: {_redact_provider_detail(exc)}", "https://ai.google.dev/gemini-api")
+    model = os.environ.get("GEMINI_MODEL") or os.environ.get("TRADINGBOT_GEMINI_MODEL") or "gemini-3.8-flash"
     start = time.perf_counter()
+    client = None
     try:
-        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=int(timeout_seconds * 1000)))
+        timeout_ms = max(250, int(float(timeout_seconds) * 1000))
+        client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=timeout_ms))
         response = client.models.generate_content(
             model=model,
-            contents="Reply with exactly JSON containing {'ok': true} and nothing else.",
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_json_schema={"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}),
+            contents='Reply with JSON containing the boolean field "ok" set to true.',
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_json_schema={"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]},
+            ),
         )
-        text = getattr(response, "text", "") or ""
-        parsed = json.loads(text)
+        parsed = json.loads(getattr(response, "text", "") or "")
         ok = parsed.get("ok") is True
-        return ProbeResult("gemini", "PASS" if ok else "FAIL", (time.perf_counter()-start)*1000, f"model={model}; structured_json={ok}", "https://ai.google.dev/gemini-api")
-    except Exception as exc:  # pragma: no cover - live only
-        return ProbeResult("gemini", "FAIL", (time.perf_counter()-start)*1000, str(exc), "https://ai.google.dev/gemini-api")
+        detail = f"model={model}; transport={'android-rest' if transport == 'rest' else 'google-genai-sdk'}; structured_json={ok}"
+        return ProbeResult("gemini", "PASS" if ok else "FAIL", (time.perf_counter()-start)*1000, detail, "https://ai.google.dev/gemini-api")
+    except Exception as exc:
+        return ProbeResult("gemini", "FAIL", (time.perf_counter()-start)*1000, _redact_provider_detail(f"{type(exc).__name__}: {exc}"), "https://ai.google.dev/gemini-api")
     finally:
-        try:
-            client.close()
-        except Exception:
-            pass
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
 
 
 def run_live_smoke(*, include_gemini=True, timeout=8.0) -> dict[str, Any]:

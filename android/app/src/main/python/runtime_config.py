@@ -107,7 +107,7 @@ AI_PROVIDER = os.environ.get("TRADINGBOT_AI_PROVIDER", "gemini").strip().lower()
 # for reproducible research; deployments may explicitly select a newer GA model.
 # Gemini 3.7 Flash remains a stable GA pin while Gemini 3.8 Flash is evaluated
 # separately before any production switch.
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip()
 AI_MAX_REQUESTS_PER_DAY = int(os.environ.get("TRADINGBOT_AI_MAX_REQUESTS_PER_DAY", "100"))
 AI_MIN_INTERVAL_SECONDS = float(os.environ.get("TRADINGBOT_AI_MIN_INTERVAL_SECONDS", "10"))
 MODEL_TRAINING_DIR = STATE_DIR / "training_runs"

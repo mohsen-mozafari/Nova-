@@ -140,7 +140,9 @@ def initialize(state_dir: str, gemini_api_key: str = "", newsapi_key: str = "", 
         os.environ["NOVA_GEMINI_TRANSPORT"] = "rest"
     else:
         os.environ.pop("NOVA_GEMINI_TRANSPORT", None)
-    os.environ["TRADINGBOT_GEMINI_MODEL"] = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
+    selected_gemini_model = (os.environ.get("GEMINI_MODEL") or os.environ.get("TRADINGBOT_GEMINI_MODEL") or "gemini-3.8-flash").strip()
+    os.environ["GEMINI_MODEL"] = selected_gemini_model
+    os.environ["TRADINGBOT_GEMINI_MODEL"] = selected_gemini_model
     os.environ["GEMINI_API_KEY"] = (gemini_api_key or "").strip()
     # Legacy NewsAPI setting is retained for compatibility; built-in RSS needs no key.
     os.environ["NEWSAPI_KEY"] = (newsapi_key or "").strip()

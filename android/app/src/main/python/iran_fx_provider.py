@@ -49,7 +49,12 @@ def _timestamp(value: Any) -> pd.Timestamp | None:
     if value is None or value == "":
         return None
     try:
-        ts = pd.to_datetime(value, utc=True, errors="coerce")
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().replace(".", "", 1).isdigit()):
+            numeric = float(value)
+            unit = "ms" if numeric >= 100_000_000_000 else "s"
+            ts = pd.to_datetime(numeric, unit=unit, utc=True, errors="coerce")
+        else:
+            ts = pd.to_datetime(value, utc=True, errors="coerce")
         return None if pd.isna(ts) else ts
     except Exception:
         return None
@@ -303,9 +308,19 @@ def fetch_iran_fx_history(rate_id: str, days_back: int = 180) -> pd.DataFrame:
     """Daily reference history, upgraded with a fresh exchange snapshot where safe."""
     if rate_id not in {"usd", "usdt"}:
         raise ValueError("rate_id must be 'usd' or 'usdt'")
-    frame = _nerkhara_history(rate_id, days_back)
+    history_error = None
+    try:
+        frame = _nerkhara_history(rate_id, days_back)
+    except Exception as exc:
+        history_error = exc
+        frame = pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume"])
     fx = latest_iran_fx_quotes()
     quote = fx["quotes"].get(rate_id)
+    if frame.empty and (not quote or quote.get("stale")):
+        raise RuntimeError(
+            f"No usable {rate_id.upper()}/IRT data from NerkhAra or its live fallback; "
+            f"history_error={type(history_error).__name__}: {history_error}"
+        )
     if quote and not quote.get("stale"):
         if rate_id == "usd" and quote.get("provider") not in {"NerkhAra", "Tabloo / TGJU snapshot"}:
             quote = None

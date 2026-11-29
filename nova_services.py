@@ -255,9 +255,14 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
         source_trust = trade_journal.learn_source_trust()
     except Exception as exc:
         source_trust = {"error": f"{type(exc).__name__}: {exc}"}
+    # Report actual historical forecast performance after resolving matured
+    # horizons; this is measured from the journal, never inferred from the
+    # learner's training score.
+    performance = trade_journal.journal_summary()
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "outcomes_updated": updated,
+        "performance": _safe_json(performance),
         "learning": _safe_json(learning),
         "source_trust": _safe_json(source_trust),
     }

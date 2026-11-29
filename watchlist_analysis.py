@@ -176,27 +176,81 @@ def _fetch_silver(symbol):
     return fetch_silver(symbol)
 
 
+def _required_asset_key(symbol):
+    """Map a report symbol to one exact required watchlist identity."""
+    value = str(symbol or "").strip()
+    upper = value.upper()
+    if upper == "BTC" or upper.startswith("BTC/"):
+        return "BTC"
+    if upper == "ETH" or upper.startswith("ETH/"):
+        return "ETH"
+    if value == "عیار" or value.startswith("عیار "):
+        return "عیار"
+    if value == "سیلور" or value.startswith("سیلور "):
+        return "سیلور"
+    return None
+
+
 def validate_required_assets(reports, *, required_symbols=("عیار", "سیلور", "BTC", "ETH")):
-    """Fail-closed validation for the mandatory four-asset watchlist."""
-    symbols={str(getattr(r,"symbol","")).strip().upper() for r,_ in reports}
-    missing=[]
-    joined=" ".join(symbols)
-    for required in required_symbols:
-        if str(required).upper() not in joined:
-            missing.append(str(required))
-    return {"ok": not missing and len(reports)==4, "missing": missing, "count": len(reports), "symbols": sorted(symbols)}
+    """Fail closed unless each required instrument appears exactly once."""
+    pairs = list(reports or [])
+    symbols = []
+    counts = {}
+    unknown_symbols = []
+    valid_reports = True
+
+    for item in pairs:
+        report = item[0] if isinstance(item, (tuple, list)) and item else None
+        if report is None:
+            valid_reports = False
+            symbols.append("")
+            unknown_symbols.append("")
+            continue
+        symbol = str(getattr(report, "symbol", "") or "").strip()
+        symbols.append(symbol.upper())
+        key = _required_asset_key(symbol)
+        if key is None:
+            unknown_symbols.append(symbol)
+            continue
+        counts[key] = counts.get(key, 0) + 1
+
+    required = [
+        (str(name), _required_asset_key(name) or str(name).strip().upper())
+        for name in required_symbols
+    ]
+    missing = [name for name, key in required if counts.get(key, 0) == 0]
+    duplicates = {
+        key: count for key, count in sorted(counts.items()) if count > 1
+    }
+    ok = (
+        len(pairs) == len(required)
+        and valid_reports
+        and not missing
+        and not duplicates
+        and not unknown_symbols
+    )
+    return {
+        "ok": bool(ok),
+        "missing": missing,
+        "count": len(pairs),
+        "symbols": sorted(symbols),
+        "duplicate_assets": duplicates,
+        "unknown_symbols": unknown_symbols,
+        "matched_assets": {key: count for key, count in sorted(counts.items())},
+    }
 
 
 def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbook, reports, fx, usd):
     """Fail closed for decision mode when mandatory evidence is missing.
 
     Research/synthetic runs remain intentionally permissive; paper/shadow/production
-    decision paths require market, macro, news, and order-book evidence plus AI when
-    external AI is explicitly enabled.
+    decision paths require complete, unique asset identities plus market, macro,
+    news, and order-book evidence and AI when external AI is explicitly enabled.
     """
     from runtime_config import DECISION_MODE, REQUIRE_FULL_DECISION_EVIDENCE, ALLOW_EXTERNAL_AI
+    asset_validation = validate_required_assets(reports or [])
     if use_synthetic or DECISION_MODE == "research" or not REQUIRE_FULL_DECISION_EVIDENCE:
-        return {"ok": True, "reasons": []}
+        return {"ok": True, "reasons": [], "asset_validation": asset_validation}
     reasons=[]
     if fx is None: reasons.append("macro_fx_missing")
     if usd is None: reasons.append("global_market_context_missing")
@@ -204,9 +258,16 @@ def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbo
     if not use_orderbook: reasons.append("orderbook_not_requested")
     if ALLOW_EXTERNAL_AI and not use_ai: reasons.append("ai_not_requested")
     if not reports: reasons.append("no_asset_reports")
-    for r in reports:
-        if r is None: reasons.append("null_asset_report")
-    return {"ok": not reasons, "reasons": reasons}
+    if not asset_validation.get("ok"):
+        reasons.append("four_asset_reports_incomplete")
+    for item in reports or []:
+        report = item[0] if isinstance(item, (tuple, list)) and item else item
+        if report is None: reasons.append("null_asset_report")
+    return {
+        "ok": not reasons,
+        "reasons": reasons,
+        "asset_validation": asset_validation,
+    }
 
 def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fund_symbol="سیلور",record_to_journal=True,horizon_days=None,notify_telegram=False,use_orderbook=False,strict_required_assets=True):
     from runtime_config import DECISION_MODE

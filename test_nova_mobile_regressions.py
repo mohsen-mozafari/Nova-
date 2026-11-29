@@ -1567,3 +1567,83 @@ def test_android_evidence_gate_rejects_duplicate_fourth_asset():
     assert result["reasons"] == ["four_asset_reports_incomplete"]
     assert result["asset_validation"]["duplicate_assets"] == {"BTC": 2}
 
+
+def _load_root_watchlist_module(module_name: str):
+    """Load the Desktop/root watchlist module without Android sys.path shadowing."""
+    root_dir = Path(__file__).parent.resolve()
+    android_dir = str(PYTHON_DIR.resolve())
+    original_path = list(sys.path)
+    try:
+        sys.path[:] = [str(root_dir)] + [p for p in sys.path if Path(p or ".").resolve() != root_dir and p != android_dir]
+        target = root_dir / "watchlist_analysis.py"
+        spec = importlib.util.spec_from_file_location(module_name, target)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Unable to load root watchlist module: {target}")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[module_name] = module
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path[:] = original_path
+
+
+def test_root_watchlist_validation_requires_exact_unique_asset_identities():
+    """Desktop validation must reject duplicate rows and substring lookalikes."""
+    from types import SimpleNamespace
+
+    watchlist = _load_root_watchlist_module("_nova_root_exact_watchlist_identity_test")
+
+    def rows(symbols):
+        return [(SimpleNamespace(symbol=symbol), 1.0) for symbol in symbols]
+
+    valid = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "ETH/Nobitex",
+    ]))
+    assert valid["ok"] is True
+    assert valid["matched_assets"] == {
+        "BTC": 1, "ETH": 1, "سیلور": 1, "عیار": 1,
+    }
+
+    duplicate = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "BTC/Binance",
+    ]))
+    assert duplicate["ok"] is False
+    assert duplicate["missing"] == ["ETH"]
+    assert duplicate["duplicate_assets"] == {"BTC": 2}
+
+    lookalike = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "XBTC/USDT", "ETH/Nobitex",
+    ]))
+    assert lookalike["ok"] is False
+    assert lookalike["missing"] == ["BTC"]
+    assert lookalike["unknown_symbols"] == ["XBTC/USDT"]
+
+
+def test_root_decision_evidence_gate_rejects_duplicate_fourth_asset(monkeypatch):
+    """The Desktop paper gate must block a four-row list with a duplicated symbol."""
+    from types import SimpleNamespace
+
+    watchlist = _load_root_watchlist_module("_nova_root_exact_watchlist_gate_test")
+    import runtime_config
+
+    monkeypatch.setattr(runtime_config, "DECISION_MODE", "paper")
+    monkeypatch.setattr(runtime_config, "REQUIRE_FULL_DECISION_EVIDENCE", True)
+    monkeypatch.setattr(runtime_config, "ALLOW_EXTERNAL_AI", False)
+
+    reports = [
+        (SimpleNamespace(symbol=symbol), 1.0)
+        for symbol in ("عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "BTC/Binance")
+    ]
+    result = watchlist._full_decision_evidence_gate(
+        use_synthetic=False,
+        use_news=True,
+        use_ai=False,
+        use_orderbook=True,
+        reports=reports,
+        fx=object(),
+        usd=object(),
+    )
+    assert result["ok"] is False
+    assert result["reasons"] == ["four_asset_reports_incomplete"]
+    assert result["asset_validation"]["duplicate_assets"] == {"BTC": 2}
+

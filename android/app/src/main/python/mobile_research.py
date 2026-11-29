@@ -60,6 +60,27 @@ def _response_error(response):
     return f"Firecrawl HTTP {response.status_code}: {error or 'درخواست ناموفق بود'}"
 
 
+def _firecrawl_search_post(payload: dict, headers: dict):
+    """Retry only connection-establishment timeouts, never read timeouts.
+
+    A connect timeout means the request did not reach the API endpoint, so one
+    bounded retry is reasonable. Retrying read timeouts could duplicate a
+    successful/billable search whose response was merely lost.
+    """
+    for attempt in range(2):
+        try:
+            return requests.post(
+                FIRECRAWL_SEARCH_URL,
+                headers=headers,
+                json=payload,
+                timeout=(5, 25),
+            )
+        except requests.exceptions.ConnectTimeout:
+            if attempt:
+                raise
+            time.sleep(0.75)
+
+
 def firecrawl_search(query: str, limit: int = 6) -> dict:
     query = str(query or "").strip()
     if len(query) < 2:
@@ -72,19 +93,19 @@ def firecrawl_search(query: str, limit: int = 6) -> dict:
         result = dict(cached[1])
         result["cached"] = True
         return result
-    response = requests.post(
-        FIRECRAWL_SEARCH_URL,
-        headers={"Authorization": f"Bearer {_firecrawl_key()}", "Content-Type": "application/json"},
-        json={
-            "query": query,
-            "limit": limit,
-            "sources": ["web", "news"],
-            "scrapeOptions": {"formats": ["markdown"]},
-            "timeout": 25000,
-            "highlights": True,
-        },
-        timeout=(5, 25),
-    )
+    headers = {
+        "Authorization": f"Bearer {_firecrawl_key()}",
+        "Content-Type": "application/json",
+    }
+    search_payload = {
+        "query": query,
+        "limit": limit,
+        "sources": ["web", "news"],
+        "scrapeOptions": {"formats": ["markdown"]},
+        "timeout": 25000,
+        "highlights": True,
+    }
+    response = _firecrawl_search_post(search_payload, headers)
     if response.status_code >= 400:
         raise RuntimeError(_response_error(response))
     payload = response.json()

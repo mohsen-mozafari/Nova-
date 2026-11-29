@@ -1827,3 +1827,67 @@ def test_live_watchlist_uses_parallel_market_prefetch_and_reports_timing():
     for key in ("gold_fund", "silver_fund", "crypto_btc", "crypto_eth", "crypto_fx_intraday"):
         assert f'"{key}"' in source
     assert "market_prefetch_seconds" in source and "analysis_elapsed_seconds" in source
+
+
+def test_firecrawl_retries_one_connection_timeout_without_hiding_rss(monkeypatch):
+    import requests
+
+    mobile_research = _load_android_module(
+        "_nova_mobile_research_connect_retry_test", "mobile_research.py"
+    )
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-firecrawl-key")
+    mobile_research._WEB_SEARCH_CACHE.clear()
+    monkeypatch.setattr(mobile_research.time, "sleep", lambda _seconds: None)
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "success": True,
+                "data": {
+                    "news": [{
+                        "title": "Bitcoin spot ETF market update",
+                        "description": "Bitcoin price and ETF flows",
+                        "url": "https://example.org/bitcoin-news",
+                    }]
+                },
+                "creditsUsed": 1,
+            }
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        if len(calls) == 1:
+            raise requests.exceptions.ConnectTimeout("temporary connect timeout")
+        return FakeResponse()
+
+    monkeypatch.setattr(mobile_research.requests, "post", fake_post)
+
+    result = mobile_research.firecrawl_search("Bitcoin spot ETF market update", limit=2)
+
+    assert len(calls) == 2
+    assert result["count"] == 1
+    assert result["results"][0]["url"] == "https://example.org/bitcoin-news"
+
+
+def test_firecrawl_does_not_retry_read_timeout_to_avoid_duplicate_search(monkeypatch):
+    import requests
+
+    mobile_research = _load_android_module(
+        "_nova_mobile_research_read_timeout_test", "mobile_research.py"
+    )
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "test-firecrawl-key")
+    mobile_research._WEB_SEARCH_CACHE.clear()
+    calls = []
+
+    def fake_post(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise requests.exceptions.ReadTimeout("response timed out")
+
+    monkeypatch.setattr(mobile_research.requests, "post", fake_post)
+
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        mobile_research.firecrawl_search("Bitcoin market research", limit=2)
+
+    assert len(calls) == 1

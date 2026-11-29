@@ -1454,11 +1454,15 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             research_signal = r.metadata.get("internal_research_signal") or {}
             source_summary = r.metadata.get("source_quality_summary") or {}
             limitations = set(str(value) for value in (research_signal.get("limitations") or []))
-            eligible_factors = [
-                factor for factor in list(getattr(r, "factors", []) or [])
-                if float(getattr(factor, "weight", 0.0) or 0.0) > 0.0
-                and float((getattr(factor, "metadata", {}) or {}).get("quality", 0.75) or 0.0) >= 0.45
-            ]
+            eligible_factors = []
+            for factor in list(getattr(r, "factors", []) or []):
+                try:
+                    factor_weight = float(getattr(factor, "weight", 0.0) or 0.0)
+                    factor_quality = float((getattr(factor, "metadata", {}) or {}).get("quality", 0.75) or 0.0)
+                    if math.isfinite(factor_weight) and math.isfinite(factor_quality) and factor_weight > 0.0 and factor_quality >= 0.45:
+                        eligible_factors.append(factor)
+                except (TypeError, ValueError, OverflowError):
+                    continue
             observation_ready = bool(
                 research_signal
                 and research_signal.get("chart_score") is not None

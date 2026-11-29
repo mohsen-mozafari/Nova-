@@ -28,7 +28,7 @@ for name in (
 state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
 os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 
-from android_bridge import initialize, analysis_json, market_sources_json, journal_json  # noqa: E402
+from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json  # noqa: E402
 
 
 def main() -> int:
@@ -107,6 +107,14 @@ def main() -> int:
     except Exception:
         journal_payload = {"ok": False, "error": "journal_json_decode_failed"}
         journal_entries = []
+
+    learning_raw = learning_json(False, 120)
+    try:
+        learning_payload = json.loads(learning_raw)
+        learning_result = learning_payload.get("result") or {}
+    except Exception:
+        learning_payload = {"ok": False, "error": "learning_json_decode_failed"}
+        learning_result = {}
     report = {
         "stage": "complete",
         "initialize": initialized,
@@ -151,6 +159,12 @@ def main() -> int:
             "entries": len(journal_entries),
             "symbols": sorted({str(row.get("symbol")) for row in journal_entries if isinstance(row, dict)}),
             "research_observations": sum(1 for row in journal_entries if isinstance(row, dict) and row.get("prediction_kind") == "research_observation"),
+        },
+        "learning_cycle": {
+            "ok": learning_payload.get("ok", False),
+            "journal_stats": learning_result.get("journal_stats"),
+            "archive_backfill": learning_result.get("archive_backfill"),
+            "learner_status": (learning_result.get("learning") or {}).get("status"),
         },
         "note": result.get("note"),
     }
@@ -228,6 +242,19 @@ def main() -> int:
         "recorded_observation_count": len(journal_entries),
         "missing_eligible_symbols": journal_missing,
         "note": "Eligible per-asset observations must be journaled even when the report-wide trade gate blocks BUY/SELL.",
+    }, ensure_ascii=False))
+    learning_stats = learning_result.get("journal_stats") or {}
+    learning_cycle_ok = bool(
+        learning_payload.get("ok") is True
+        and int(learning_stats.get("total_observations", -1)) == len(journal_entries)
+        and learning_result.get("learning") is not None
+    )
+    print(json.dumps({
+        "stage": "learning_cycle_validation",
+        "ok": learning_cycle_ok,
+        "stats": learning_stats,
+        "learner_status": (learning_result.get("learning") or {}).get("status"),
+        "note": "An insufficient_data learner status is valid before 120 resolved observations in that specific context; the learning endpoint itself must complete successfully.",
     }, ensure_ascii=False))
 
     signals_present = len(assets) == 4 and all(
@@ -314,6 +341,7 @@ def main() -> int:
         and not fund_cutoff_errors
         and fx_quotes_ok
         and not journal_missing
+        and learning_cycle_ok
     ) else 2
 
 

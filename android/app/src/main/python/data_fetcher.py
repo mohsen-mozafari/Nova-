@@ -739,14 +739,37 @@ def fetch_tse_fund(symbol: str) -> pd.DataFrame:
     return enrich_fund_nav(fetch_tse(symbol))
 
 def fetch_usdt_irr_proxy(days_back: int = 180) -> pd.DataFrame:
+    """Daily USDT/IRT reference history from NerkhAra, checked against Bitpin.
+
+    NerkhAra provides keyless, multi-source daily history. Its latest quote is
+    cross-checked against Bitpin's public exchange ticker when both are fresh.
+    Nobitex is retained only as a final fallback if both independent sources fail.
     """
-    جایگزین نرخ دلار آزاد: قیمت تتر به تومان (USDT/IRT) از نوبیتکس.
-    همون‌طور که خودت گفتی، تو ایران قیمت تتر و دلار آزاد عملاً یکی‌ان یا خیلی
-    جزئی فرق دارن - پس به‌جای اسکرپ کردن سایت‌های غیررسمی، مستقیم از داده
-    معتبر و رسمی صرافی نوبیتکس استفاده می‌کنیم. رشد این عدد یعنی ریال داره
-    ضعیف‌تر می‌شه.
-    """
-    return fetch_nobitex("USDTIRT", resolution="D", days_back=days_back, to_toman=True)
+    try:
+        from iran_fx_provider import fetch_usdt_irr_history
+        return fetch_usdt_irr_history(days_back=days_back)
+    except Exception as primary_error:
+        try:
+            frame = fetch_nobitex("USDTIRT", resolution="D", days_back=days_back, to_toman=True)
+            frame.attrs.update({
+                "provider": "Nobitex fallback",
+                "quote_unit": "toman",
+                "fallback_reason": f"{type(primary_error).__name__}: {primary_error}"[:300],
+                "source_resolution": "daily_exchange_candles",
+            })
+            return frame
+        except Exception as fallback_error:
+            raise RuntimeError(
+                "USDT/IRT providers unavailable: "
+                f"NerkhAra/Bitpin={type(primary_error).__name__}: {primary_error}; "
+                f"Nobitex={type(fallback_error).__name__}: {fallback_error}"
+            ) from fallback_error
+
+
+def fetch_usd_irr_market_history(days_back: int = 180) -> pd.DataFrame:
+    """Iranian free-market USD/IRT (toman) history; not the global DXY index."""
+    from iran_fx_provider import fetch_usd_irr_history
+    return fetch_usd_irr_history(days_back=days_back)
 
 
 def generate_synthetic_data(n=500, start_price=100.0, seed=42, drift=0.0004, vol=0.015) -> pd.DataFrame:

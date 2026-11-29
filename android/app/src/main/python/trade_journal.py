@@ -111,6 +111,25 @@ def record_analysis(report, current_price: float, horizon_days: int = 5, ai_scor
     learned_context = report_meta.get("learning_context") or {}
     hs = horizon_spec or HorizonSpec.from_days(int(horizon_days), int(timeframe_minutes))
     now = datetime.now(timezone.utc)
+    quote_meta = report_meta.get("price_quote") if isinstance(report_meta.get("price_quote"), dict) else {}
+    observation_as_of = str(
+        report_meta.get("observation_as_of")
+        or quote_meta.get("last_trade_at")
+        or report_meta.get("as_of")
+        or quote_meta.get("updated_at")
+        or now.isoformat()
+    )
+    feature_fingerprint = hashlib.sha256(
+        json.dumps(_json_safe(raw_factors), ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:20]
+    observation_identity = "|".join((
+        str(getattr(report, "symbol", "")), observation_as_of,
+        str(int(horizon_days)), str(prediction_kind or "trade_candidate"), feature_fingerprint,
+    ))
+    observation_key = hashlib.sha256(observation_identity.encode("utf-8")).hexdigest()
+    for previous in entries:
+        if isinstance(previous, dict) and previous.get("observation_key") == observation_key:
+            return str(previous.get("id") or "")
     decision_payload = getattr(decision, "__dict__", decision) if decision is not None else None
     audit_meta = {
         "probability_model": prob_meta,
@@ -147,7 +166,8 @@ def record_analysis(report, current_price: float, horizon_days: int = 5, ai_scor
         "decision_snapshot_hash": snapshot_hash,
         "decision_snapshot_path": str(snapshot_path),
         "provenance_root_hash": provenance.get("root_hash"),
-        "date": now.isoformat(), "symbol": report.symbol,
+        "date": now.isoformat(), "as_of": observation_as_of,
+        "observation_key": observation_key, "symbol": report.symbol,
         "prediction_kind": str(prediction_kind or "trade_candidate"),
         "research_signal": _json_safe(research_signal if research_signal is not None else report_meta.get("internal_research_signal", {})),
         "regime": str(getattr(report, "regime", "unknown") or report_meta.get("regime", {}).get("label", "unknown")),
@@ -195,6 +215,150 @@ def record_analysis(report, current_price: float, horizon_days: int = 5, ai_scor
     entries.append(entry)
     _save_journal(entries)
     return entry["id"]
+
+
+def backfill_from_analysis_history(state_dir=None, *, limit: int = 500) -> dict:
+    """Import only archived observations that retain raw, auditable factor values.
+
+    Older compact archives stored transformed factor scores and are deliberately
+    skipped: feeding those values back into the learner would create a feedback
+    loop. Outcomes are never fabricated; each imported row remains unresolved
+    until its exact horizon can be checked against market history or entered manually.
+    """
+    from runtime_config import STATE_DIR, MIN_DATA_QUALITY
+    from analysis_history import load_analysis_history
+
+    root = state_dir or STATE_DIR
+    runs = load_analysis_history(root, limit=limit)
+    entries = _load_journal()
+    known = {str(row.get("observation_key")) for row in entries if isinstance(row, dict) and row.get("observation_key")}
+    imported = 0
+    skipped = {"non_live_or_incomplete_run": 0, "already_journaled": 0,
+               "missing_raw_features": 0, "weak_or_stale_observation": 0}
+    for run in runs:
+        if (run.get("is_synthetic") or run.get("data_mode") != "LIVE_PROVIDER_DATA"
+                or not run.get("complete_watchlist") or int(run.get("asset_count", 0) or 0) < 4):
+            skipped["non_live_or_incomplete_run"] += 1
+            continue
+        run_id = str(run.get("run_id") or "")
+        for asset in run.get("assets") or []:
+            if not isinstance(asset, dict):
+                continue
+            symbol = str(asset.get("symbol") or "").strip()
+            if not symbol:
+                continue
+            if asset.get("journal_id"):
+                skipped["already_journaled"] += 1
+                continue
+            signal = asset.get("internal_research_signal") if isinstance(asset.get("internal_research_signal"), dict) else {}
+            limitations = set(str(x) for x in (signal.get("limitations") or []))
+            if ("quote_timestamp_unverified" in limitations
+                    or "market_price_older_than_24_hours" in limitations
+                    or signal.get("chart_score") is None):
+                skipped["weak_or_stale_observation"] += 1
+                continue
+            try:
+                quality = float(asset.get("data_quality") or 0.0)
+                source_quality = asset.get("source_quality_summary") or {}
+                mean_source_quality = float(source_quality.get("mean_source_quality") or 0.0)
+                price = float(asset.get("price") or 0.0)
+                horizon_days = int(asset.get("horizon_days") or 0)
+            except (TypeError, ValueError, OverflowError):
+                skipped["weak_or_stale_observation"] += 1
+                continue
+            if (not np.isfinite(quality) or quality < float(MIN_DATA_QUALITY)
+                    or not np.isfinite(mean_source_quality) or mean_source_quality < 0.50
+                    or not np.isfinite(price) or price <= 0 or horizon_days <= 0):
+                skipped["weak_or_stale_observation"] += 1
+                continue
+            factors = {}
+            for factor in asset.get("factors") or []:
+                if not isinstance(factor, dict):
+                    continue
+                name = str(factor.get("name") or "").strip()
+                try:
+                    score = float(factor.get("raw_score"))
+                    weight = float(factor.get("raw_weight"))
+                    factor_quality = float(factor.get("quality", 1.0))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if (name and np.isfinite(score) and np.isfinite(weight) and weight > 0
+                        and np.isfinite(factor_quality) and factor_quality >= 0.45):
+                    factors[name] = {"score": score, "weight": weight, "quality": factor_quality}
+            if len(factors) < 3:
+                skipped["missing_raw_features"] += 1
+                continue
+            raw_stamp = str(asset.get("observation_as_of") or asset.get("price_updated_at")
+                            or asset.get("as_of") or run.get("generated_at") or "")
+            try:
+                stamp = datetime.fromisoformat(raw_stamp.replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                stamp = stamp.astimezone(timezone.utc)
+            except (TypeError, ValueError):
+                skipped["weak_or_stale_observation"] += 1
+                continue
+            if stamp > datetime.now(timezone.utc) + timedelta(minutes=5):
+                skipped["weak_or_stale_observation"] += 1
+                continue
+            observation_key = f"archive:{run_id}:{symbol}:{horizon_days}"
+            if observation_key in known:
+                skipped["already_journaled"] += 1
+                continue
+            recommendation = str(signal.get("recommendation") or "WAIT").upper()
+            if recommendation not in {"BUY", "SELL", "WAIT"}:
+                recommendation = "WAIT"
+            try:
+                final_score = float(signal.get("score") or 0.0)
+                if not np.isfinite(final_score):
+                    final_score = 0.0
+            except (TypeError, ValueError, OverflowError):
+                final_score = 0.0
+            resolve_after = (stamp + timedelta(days=horizon_days)).isoformat()
+            row = {
+                "id": str(uuid.uuid4()),
+                "date": stamp.isoformat(),
+                "as_of": stamp.isoformat(),
+                "observation_key": observation_key,
+                "symbol": symbol,
+                "prediction_kind": "research_observation",
+                "research_signal": _json_safe(signal),
+                "regime": str(asset.get("regime") or "unknown"),
+                "factors": factors,
+                "final_score": final_score,
+                "ai_score": None,
+                "recommendation": recommendation,
+                "price_at_analysis": price,
+                "horizon_days": horizon_days,
+                "resolve_after": resolve_after,
+                "outcome_price": None,
+                "outcome_return_pct": None,
+                "outcome_net_return_pct": None,
+                "future_market_return_pct": None,
+                "counterfactual_target_source": None,
+                "outcome_source": None,
+                "counterfactual_outcomes": {"BUY": None, "SELL": None, "HOLD": 0.0},
+                "decision": {"label": recommendation, "action_type": "NO_ACTION",
+                             "risk_gate": "research_observation_only"},
+                "data_quality": quality,
+                "source_quality_summary": source_quality,
+                "snapshot_reference": run_id,
+                "feature_source": "raw_analysis_archive",
+                "backfilled_from_archive": True,
+                "schema_version": 6,
+            }
+            entries.append(row)
+            known.add(observation_key)
+            imported += 1
+    if imported:
+        _save_journal(entries)
+    return {
+        "imported": imported,
+        "archive_runs_scanned": len(runs),
+        "journal_entries": len(entries),
+        "skipped": skipped,
+        "note": "فقط مشاهده‌های زندهٔ کامل با عوامل خام، کیفیت و زمان معتبر وارد شدند؛ نتیجهٔ بازار تا سررسید واقعی خالی می‌ماند.",
+    }
 
 
 def record_manual_outcome(entry_id: str, outcome_price: float = None,

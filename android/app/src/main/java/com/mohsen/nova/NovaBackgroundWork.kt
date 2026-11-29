@@ -79,10 +79,11 @@ internal class NovaBackgroundWorker(
         val stateFile = File(context.filesDir, "nova_state/background_state.json")
         val oldState = readJson(stateFile)
         val wasInterrupted = oldState.optString("status") == "running"
+        val cycleStartedAt = System.currentTimeMillis()
         writeState(stateFile, JSONObject()
             .put("status", "running")
             .put("stage", "refreshing_current_market_data")
-            .put("started_at", System.currentTimeMillis())
+            .put("started_at", cycleStartedAt)
             .put("recovered_interrupted_cycle", wasInterrupted)
             .put("attempt", runAttemptCount + 1)
             .put("note", "هر اجرا با مظنه‌های تازه شروع می‌شود؛ گزارش‌های تکمیل‌شدهٔ قبلی بازپخش نمی‌شوند."))
@@ -106,7 +107,6 @@ internal class NovaBackgroundWorker(
                 throw IOException(init.optString("error", "NOVA initialization failed"))
             }
 
-            val cycleStartedAt = System.currentTimeMillis()
             writeState(stateFile, JSONObject()
                 .put("status", "running")
                 .put("stage", "analyzing_fresh_market_snapshot")
@@ -193,7 +193,9 @@ internal class NovaBackgroundWorker(
                 .put("attempt", runAttemptCount + 1)
                 .put("error", "${error.javaClass.simpleName}: ${error.message.orEmpty()}".take(500))
                 .put("note", "خروجی‌های ذخیره‌شده حفظ شدند؛ تلاش بعدی دوباره با مظنه‌های جدید شروع می‌شود."))
-            if (runAttemptCount < 4) Result.retry() else Result.failure()
+            // Preserve the periodic schedule after a bounded retry burst.
+            // Result.success lets WorkManager schedule the next regular period.
+            if (runAttemptCount < 4) Result.retry() else Result.success()
         }
     }
 

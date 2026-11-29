@@ -3221,11 +3221,19 @@ private fun MarketSourcesPanel(raw: String) {
     }
 }
 
+private fun JSONObject.safeText(key: String, fallback: String = ""): String {
+    val value = opt(key)
+    if (value == null || value == JSONObject.NULL) return fallback
+    val text = value.toString().trim()
+    return if (text.isEmpty() || text.equals("null", ignoreCase = true)) fallback else text
+}
+
 @Composable
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
+    var showDiagnostics by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
     InfoCard("فقط خبرهای مرتبط با بازار، دارایی‌ها و اقتصاد نمایش داده می‌شوند؛ خبرهای ورزشی و عمومی از فید حذف می‌شوند. منابع RSS بدون کلید API کار می‌کنند.")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3235,67 +3243,39 @@ private fun NewsPage(
         FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
     }
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }
-    if (raw.isBlank()) InfoCard("هنوز خبری بارگیری نشده است.") else {
-        val payload = remember(raw) { try { JSONObject(raw).optJSONObject("result") ?: JSONObject() } catch (_: Exception) { JSONObject() } }
+    if (raw.isBlank()) {
+        InfoCard("هنوز خبری بارگیری نشده است.")
+    } else {
+        val payload = remember(raw) {
+            try { JSONObject(raw).optJSONObject("result") ?: JSONObject() }
+            catch (_: Exception) { JSONObject() }
+        }
         val articles = payload.optJSONArray("articles") ?: JSONArray()
-        Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
         val configuredIran = payload.optJSONArray("configured_iran_sources")?.length() ?: 3
         val configuredGlobal = payload.optJSONArray("configured_global_sources")?.length() ?: 3
+        val message = payload.safeText("message")
+
+        Text("${payload.optInt("count", articles.length())} خبر", style = MaterialTheme.typography.titleMedium)
         Text(
             "پوشش ناشران · ایران: ${payload.optInt("iranian_sources_present", 0)}/$configuredIran  |  بین‌المللی: ${payload.optInt("international_sources_present", 0)}/$configuredGlobal",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary
         )
-        val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
-        val sourceLabels = mutableListOf<String>()
-        val countKeys = sourceCounts.keys()
-        while (countKeys.hasNext()) sourceLabels.add(countKeys.next())
-        Text(
-            sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" } +
-                "  ·  Firecrawl: ${payload.optInt("firecrawl_count", 0)}",
-            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
-        if (missingPublishers.length() > 0) {
-            InfoCard("ناشرانی که در این نوبت خبری برنگرداندند: " +
-                (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
-        }
-        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
-        if (sourceStatus.length() > 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                for (index in 0 until sourceStatus.length()) {
-                    val status = sourceStatus.optJSONObject(index) ?: continue
-                    val statusCode = status.optString("status")
-                    val ok = statusCode == "connected"
-                    val statusLabel = when (statusCode) {
-                        "connected" -> "دریافت شد"
-                        "empty" -> "خبر مرتبطی پیدا نشد"
-                        "not_configured" -> "کلید اختیاری تنظیم نشده"
-                        "deferred" -> "در نوبت بعدی جست‌وجو"
-                        else -> "خطا"
-                    }
-                    Text(
-                        status.optString("publisher") + " · " + statusLabel +
-                            " · " + status.optInt("count") + " خبر",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                    )
-                    if (status.optString("query").isNotBlank()) {
-                        Text("جست‌وجو: " + status.optString("query"), style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (status.optString("error").isNotBlank()) {
-                        Text(status.optString("error"), style = MaterialTheme.typography.labelSmall,
-                            color = if (statusCode == "not_configured") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-                    }
-                }
-            }
-        }
-        if (payload.optString("message").isNotBlank()) {
-            Text(payload.optString("message"), style = MaterialTheme.typography.bodySmall,
+        if (message.isNotBlank()) {
+            Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+
+        // Headlines are deliberately shown before provider diagnostics. A long
+        // Firecrawl timeout must never push successfully received RSS articles
+        // below a wall of technical status text.
         for (i in 0 until articles.length()) {
             val item = articles.optJSONObject(i) ?: continue
+            val imageUrl = item.safeText("image_url")
+            val title = item.safeText("title", "عنوان خبر در دسترس نیست")
+            val source = item.safeText("source", "منبع خبری")
+            val publishedAt = item.safeText("published_at", "زمان انتشار نامشخص")
+            val description = item.safeText("description")
+            val url = item.safeText("url")
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -3307,24 +3287,97 @@ private fun NewsPage(
                 )))
             ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val imageUrl = item.optString("image_url")
                     if (imageUrl.startsWith("https://") || imageUrl.startsWith("http://")) {
                         AsyncImage(
                             model = imageUrl,
-                            contentDescription = item.optString("title", "تصویر خبر"),
+                            contentDescription = title,
                             modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(12.dp)),
                             contentScale = ContentScale.Crop
                         )
                     }
-                    Text(item.optString("title", "بدون عنوان"), style = MaterialTheme.typography.titleSmall)
-                    Text("${item.optString("source", "منبع خبری")} · ${item.optString("published_at", "زمان نامشخص")}",
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text("$source · $publishedAt",
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                    if (item.optString("description").isNotBlank()) Text(item.optString("description"), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { onOpenUrl(item.optString("url")) }, enabled = item.optString("url").startsWith("http")) { Text("بازکردن منبع اصلی") }
+                    if (description.isNotBlank()) Text(description, style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { onOpenUrl(url) }, enabled = url.startsWith("http")) {
+                        Text("بازکردن منبع اصلی")
+                    }
                 }
             }
         }
-        if (articles.length() == 0) FriendlyJsonPanel("پیام خبرخوان", raw)
+
+        if (articles.length() == 0) {
+            InfoCard(message.ifBlank { "در این نوبت خبر مرتبط و قابل‌نمایشی دریافت نشد. جزئیات منابع را بررسی کن." })
+        }
+
+        val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()
+        if (sourceStatus.length() > 0) {
+            TextButton(
+                onClick = { showDiagnostics = !showDiagnostics },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (showDiagnostics) "بستن جزئیات اتصال منابع" else "نمایش جزئیات اتصال ${sourceStatus.length()} منبع")
+            }
+            if (showDiagnostics) {
+                val sourceCounts = payload.optJSONObject("source_counts") ?: JSONObject()
+                val sourceLabels = mutableListOf<String>()
+                val countKeys = sourceCounts.keys()
+                while (countKeys.hasNext()) sourceLabels.add(countKeys.next())
+                if (sourceLabels.isNotEmpty()) {
+                    Text(
+                        sourceLabels.joinToString("  ·  ") { "$it: ${sourceCounts.optInt(it, 0)}" } +
+                            "  ·  Firecrawl: ${payload.optInt("firecrawl_count", 0)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                val missingPublishers = payload.optJSONArray("missing_publishers") ?: JSONArray()
+                if (missingPublishers.length() > 0) {
+                    InfoCard("ناشرانی که در این نوبت خبر مرتبطی برنگرداندند: " +
+                        (0 until missingPublishers.length()).joinToString("، ") { missingPublishers.optString(it) })
+                }
+                Card(
+                    Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (index in 0 until sourceStatus.length()) {
+                            val status = sourceStatus.optJSONObject(index) ?: continue
+                            val statusCode = status.safeText("status", "failed")
+                            val statusLabel = when (statusCode) {
+                                "connected" -> "دریافت شد"
+                                "empty" -> "اتصال برقرار بود؛ خبر مرتبطی پیدا نشد"
+                                "not_configured" -> "کلید اختیاری تنظیم نشده"
+                                "deferred" -> "در نوبت بعدی جست‌وجو"
+                                else -> "خطا در دریافت"
+                            }
+                            val statusColor = when (statusCode) {
+                                "connected" -> MaterialTheme.colorScheme.primary
+                                "failed" -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(
+                                status.safeText("publisher", "منبع خبری") + " · $statusLabel" +
+                                    " · " + status.optInt("count") + " خبر",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = statusColor
+                            )
+                            val query = status.safeText("query")
+                            if (query.isNotBlank()) {
+                                Text("جست‌وجو: $query", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            val statusError = status.safeText("error")
+                            if (statusError.isNotBlank()) {
+                                Text(statusError, style = MaterialTheme.typography.labelSmall,
+                                    color = if (statusCode == "failed") MaterialTheme.colorScheme.error
+                                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

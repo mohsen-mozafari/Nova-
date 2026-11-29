@@ -10,3 +10,5 @@
 - Updated release metadata to versionCode 198 / versionName 15.15.7.
 
 Validation required before publication: full pytest suite, bundled Android compile, live read-only four-asset smoke, signed Release build, package/version check, permanent signing-certificate verification, APK artifact inspection, and GitHub Release publication.
+
+- Replaced the retired Cloudflare Llama 3.1 fallback model with the active Llama 3.3 70B fast model and added Android regression tests for default/override provider configuration.

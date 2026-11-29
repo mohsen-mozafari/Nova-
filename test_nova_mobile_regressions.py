@@ -2298,3 +2298,55 @@ def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
     ).read_text(encoding="utf-8")
     assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
     assert "خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند" in source
+
+
+@pytest.mark.parametrize(
+    "relative_path,module_name",
+    [
+        ("ai_router.py", "_nova_android_cloudflare_model_default_test"),
+    ],
+)
+def test_cloudflare_fallback_uses_a_current_workers_ai_model(monkeypatch, relative_path, module_name):
+    """The Android secondary-AI fallback must not call a retired Cloudflare model."""
+    router = _load_android_module(module_name, relative_path)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
+    monkeypatch.delenv("CLOUDFLARE_MODEL", raising=False)
+    captured = {}
+
+    def fake_post(url, key, body, **kwargs):
+        captured.update({"url": url, "key": key, "body": body})
+        return {"stub": True}
+
+    monkeypatch.setattr(router, "_post_json", fake_post)
+    monkeypatch.setattr(router, "_extract_openai_content", lambda payload: '{"recommendation":"HOLD"}')
+    monkeypatch.setattr(router, "_parse_json_text", lambda raw: {"recommendation": "HOLD"})
+
+    result, model = router._call_cloudflare("system", "user")
+
+    assert model == "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    assert captured["body"]["model"] == model
+    assert captured["url"].endswith("/accounts/test-account/ai/v1/chat/completions")
+    assert captured["key"] == "test-token"
+    assert result["recommendation"] == "HOLD"
+
+
+def test_cloudflare_provider_model_can_be_overridden_without_changing_default(monkeypatch):
+    router = _load_android_module(
+        "_nova_cloudflare_model_override_test", "ai_router.py"
+    )
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "test-token")
+    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "test-account")
+    monkeypatch.setenv("CLOUDFLARE_MODEL", "@cf/custom/model")
+
+    captured = {}
+    monkeypatch.setattr(
+        router, "_post_json",
+        lambda url, key, body, **kwargs: (captured.update(body) or {"stub": True}),
+    )
+    monkeypatch.setattr(router, "_extract_openai_content", lambda payload: '{"ok":true}')
+    monkeypatch.setattr(router, "_parse_json_text", lambda raw: {"ok": True})
+
+    router._call_cloudflare("system", "user")
+
+    assert captured["model"] == "@cf/custom/model"

@@ -206,7 +206,7 @@ def _call_xai(system, user):
 def _call_cloudflare(system, user):
     key = os.environ["CLOUDFLARE_API_TOKEN"].strip()
     account = os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
-    model = os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.1-8b-instruct").strip()
+    model = os.environ.get("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast").strip()
     url = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1/chat/completions"
     payload = _post_json(url, key, {
         "model": model,

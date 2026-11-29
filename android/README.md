@@ -6,6 +6,7 @@ NOVA embeds the Python research core inside the APK using Chaquopy. The UI is na
 ## 15.15.7 — learning memory and release reliability
 
 - Release/Debug status is detected from the installed Android package instead of hard-coded release-page text.
+- Cloudflare fallback now defaults to the active `@cf/meta/llama-3.3-70b-instruct-fp8-fast` Workers AI model; `CLOUDFLARE_MODEL` remains configurable.
 - The updater discovers stable GitHub Releases, compares semantic versions, and offers only a newer APK asset.
 - Valid per-asset research observations are journaled even when a separate report-wide trade gate blocks BUY/SELL; observation rows remain NO_ACTION.
 - The learning archive retains raw factor scores/weights, source quality, analysis timestamp and horizon. A guarded backfill imports only complete live four-asset archive rows with raw features; older archives that kept only transformed scores are excluded to avoid feedback leakage.

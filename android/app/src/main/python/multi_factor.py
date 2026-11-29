@@ -625,11 +625,16 @@ def analyze_gold_silver_fund(
     report.metadata["global_metal_context_available"] = bool(has_global_metal)
     return report.finalize()
 
-def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None, usd_free_market_df: pd.DataFrame = None) -> AnalysisReport:
+def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None, usd_free_market_df: pd.DataFrame = None, usdt_irt_reference_df: pd.DataFrame = None) -> AnalysisReport:
     report=AnalysisReport(symbol=symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(df)); report.add(trend_structure_factor(df)); report.add(volume_confirmation_factor(df)); report.add(volatility_context_factor(df)); report.add(momentum_factor(df,20,"مومنتوم قیمت خودِ نماد")); report.add(momentum_factor(df,5,"مومنتوم کوتاه‌مدت (۵ کندل)"))
     if use_news: report.add(news_factor_crypto([symbol.split("/")[0].split("-")[0]], as_of=as_of))
     if nobitex_symbol: report.add(order_book_factor(nobitex_symbol)); report.add(trade_flow_factor(nobitex_symbol))
-    if local_df is None and usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
+    if usdt_irt_reference_df is not None and not getattr(usdt_irt_reference_df, "empty", True):
+        report.add(rial_devaluation_factor(usdt_irt_reference_df))
+    elif local_df is None and usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
+        # Compatibility fallback: use this only when the caller has no separate
+        # daily reference series. A daily average must never be used for hourly
+        # cross-market quote alignment.
         report.add(rial_devaluation_factor(usdt_irt_df))
     if usd_free_market_df is not None and not getattr(usd_free_market_df, "empty", True):
         usd_signal = momentum_factor(usd_free_market_df, lookback=20, label="روند دلار آزاد بازار ایران")

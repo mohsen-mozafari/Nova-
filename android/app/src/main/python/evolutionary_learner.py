@@ -301,8 +301,18 @@ def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_sa
     old = base.copy()
     denom = np.maximum(np.abs(old), 0.25)
     relative_change = float(np.mean(np.abs(best - old) / denom))
+    promotion_reasons = []
+    if not challenger_wins:
+        promotion_reasons.append("challenger_did_not_beat_promotion_baseline")
+    # With no Champion, an unchanged equal-weight vector is not a learned model.
+    # This explicit check also prevents an accidentally optimistic evaluator from
+    # promoting the initial baseline simply because it has positive returns.
+    if not incumbent and relative_change <= 1e-9:
+        challenger_wins = False
+        promotion_reasons.append("no_learned_weight_change_from_static_baseline")
     if incumbent and relative_change > 0.75:
         challenger_wins = False
+        promotion_reasons.append("weight_change_exceeds_incumbent_safety_limit")
 
     # Promotion requires positive net return after the central round-trip cost,
     # in addition to beating the incumbent/baseline on the isolated promotion
@@ -340,6 +350,7 @@ def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_sa
         "incumbent_promotion_mean_net_return": round(inc_promo[2], 5),
         "promotion_comparator": "incumbent_champion" if incumbent else "static_equal_weight_baseline",
         "relative_weight_change": round(relative_change, 4),
+        "promotion_reasons": promotion_reasons,
         "promoted": promoted,
         "method": "nested_walk_forward_evolutionary_logistic",
         "final_holdout_locked": True,

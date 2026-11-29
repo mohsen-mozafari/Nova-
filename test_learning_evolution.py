@@ -118,6 +118,8 @@ def test_first_champion_must_beat_static_baseline_on_promotion_slice(monkeypatch
     assert result["promoted"] is False
     assert result["promotion_comparator"] == "static_equal_weight_baseline"
     assert result["promotion_mean_net_return"] == 0.01
+    assert result["relative_weight_change"] <= 1e-9
+    assert "no_learned_weight_change_from_static_baseline" in result["promotion_reasons"]
 
 
 def test_rejected_first_challenger_is_not_saved_as_a_learned_context(tmp_path, monkeypatch):

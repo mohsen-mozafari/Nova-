@@ -284,8 +284,11 @@ def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_sa
     val_score, val_acc, val_net = _evaluate(best, Xva, yva, rva, round_trip_cost_pct=cost_pct)
     promo_score, promo_acc, promo_net = _evaluate(best, Xpr, ypr, rpr, round_trip_cost_pct=cost_pct)
     final_score, final_acc, final_net = _evaluate(best, Xte, yte, rte, round_trip_cost_pct=cost_pct)
-    inc_promo = _evaluate(base, Xpr, ypr, rpr, round_trip_cost_pct=cost_pct) if incumbent else None
-    challenger_wins = inc_promo is None or promo_score > inc_promo[0] + 0.015
+    # A first champion must beat the same static equal-weight baseline used
+    # to initialize the search. Absence of an incumbent is not evidence that a
+    # challenger is good enough to promote.
+    inc_promo = _evaluate(base, Xpr, ypr, rpr, round_trip_cost_pct=cost_pct)
+    challenger_wins = promo_score > inc_promo[0] + 0.015
 
     old = base.copy()
     denom = np.maximum(np.abs(old), 0.25)
@@ -293,8 +296,11 @@ def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_sa
     if incumbent and relative_change > 0.75:
         challenger_wins = False
 
-    promoted = bool(challenger_wins and promo_acc >= 0.50 and promo_net > -0.05)
-    chosen = best if promoted or incumbent is None else old
+    # Promotion requires positive net return after the central round-trip cost,
+    # in addition to beating the incumbent/baseline on the isolated promotion
+    # slice. A small negative return is not an acceptable first champion.
+    promoted = bool(challenger_wins and promo_acc >= 0.50 and promo_net > 0.0)
+    chosen = best if promoted else old
     generation = int((incumbent or {}).get("generation", 0) or 0) + (1 if promoted else 0)
     payload = {
         "generation": generation,
@@ -322,8 +328,9 @@ def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_sa
         "promotion_mean_net_return": round(promo_net, 5),
         "final_holdout_accuracy": round(final_acc, 4),
         "final_holdout_mean_net_return": round(final_net, 5),
-        "incumbent_promotion_accuracy": round(inc_promo[1], 4) if inc_promo else None,
-        "incumbent_promotion_mean_net_return": round(inc_promo[2], 5) if inc_promo else None,
+        "incumbent_promotion_accuracy": round(inc_promo[1], 4),
+        "incumbent_promotion_mean_net_return": round(inc_promo[2], 5),
+        "promotion_comparator": "incumbent_champion" if incumbent else "static_equal_weight_baseline",
         "relative_weight_change": round(relative_change, 4),
         "promoted": promoted,
         "method": "nested_walk_forward_evolutionary_logistic",

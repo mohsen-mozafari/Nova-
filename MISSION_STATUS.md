@@ -2,20 +2,20 @@
 
 Updated: 2026-11-29 (Asia/Baku)
 
-## Current checkpoint — Cycle 16 verified; Cycle 17 committed, validation pending
+## Current checkpoint — Cycle 17 verified; Cycle 18 remediation committed, validation pending
 
 - Mission state: active; target remains 20 qualified engineering cycles. Work hours are not measured and are not claimed.
-- User requirements now form explicit acceptance criteria for cycles 17–20: explain research direction versus action permission; diagnose second-opinion providers; verify automatic news/Firecrawl/web evidence reaches each asset; persist prior analysis reports; audit data flow into learning and calibration.
-- User-requested baseline: Bootstrap #215, run 46273404212, commit 3e7140bbddfda036dd4940e6c37ade88efbf7e59. All later work is based on that exact source tree.
-- Qualified engineering cycles: 16 of 20. A cycle counts only after a distinct meaningful change, passing tests, signed Release APK, package/version/signature checks, downloadable Artifact and applicable live validation.
-- Cycle 14: commit 76c0e73c61382f3a451aa84765a73e9bfb31939f; Bootstrap #213 passed; Release 15.15.0/191; Artifact 15313966601.
-- Cycle 15: commit c30a8132b76a0efcb27e38ba17a42b1f306bf764; Bootstrap #214 passed; RSS 2/Atom support; 469 tests passed, 2 warnings; Release 15.15.1/192; Artifact 15314084471.
-- Cycle 16: commit 3e7140bbddfda036dd4940e6c37ade88efbf7e59; Bootstrap #215 passed; news freshness weighting; 481 tests passed, 2 warnings; factor/bridge/live four-asset checks passed; Release 15.15.2/193; Artifact 15314644336.
-- Cycle 16 live: all four required assets had live quotes; no market, macro or fallback errors; provenance, source quality and fund cutoff checks passed; fresh USD/USDT toman quotes. AI was intentionally not exercised because the smoke had no private phone keys. No calibrated probability models were available.
-- Cycle 17 change now committed for validation: a bounded, privacy-minimized local history archive stores complete and partial analysis results separately from the outcome-learning journal; activity report now reads archived analysis and earlier journal observations; new persistence/redaction tests added. Planned Release 15.15.3/versionCode 194. It is not counted until all Actions jobs and Artifact checks pass.
-- Cycles 18–20: user-triggered provider connectivity diagnostics and exact redacted AI errors; end-to-end Firecrawl/news/web evidence flow audits; learning/outcome/point-in-time training and calibration audit. No risk-gate weakening or invented probabilities.
-- Failed Bootstrap attempts tracked: 9 (#130, #131, #132, #135, #136, #199, #200, #211, #212). Cancelled attempts #202 attempt 1 and #210 remain separate.
-- Work hours: not measured; the 20-hour target is not claimed as completed.
+- User-requested baseline is Bootstrap #215, run 46273404212, commit 3e7140bbddfda036dd4940e6c37ade88efbf7e59; all later cycles are based on that source tree.
+- Qualified cycles: 17 of 20. Only distinct engineering work with passing regression, Android factor/bridge smoke, live four-asset validation, signed Release package/version/signature checks, and an Artifact counts.
+- Cycle 17: commit b89cb22a65d7b2fab82627410f233919ac2d2744; Bootstrap #216 passed. 484 tests passed, 2 warnings; factor, synthetic Bridge and live four-asset validation passed. Release 15.15.3/versionCode 194; Artifact 15316904021.
+- Cycle 18 attempt: commit f0ee3e949b52860c0d863f169acabaabf2716125; Bootstrap #217 run 46281272946. Python compilation and signed Release build/package/version/certificate checks passed; Release 15.15.4/versionCode 195 and Artifact 15317772868 were produced. Regression: 483 passed, 6 failed, 2 warnings in 273.42 s. Four new tests loaded Desktop/root modules instead of Android-bundled modules; the Gemini fake was not a real importable module; one UI test detected changed decision-card order/signature. This release is NOT a qualified cycle.
+- Cycle 18 remediation now committed for validation: tests load Android Python modules explicitly by file path/module alias; the Gemini fake is a real ModuleType; the existing UI invariant is preserved (DecisionReportCard(decision, gate) remains the primary action card before ResearchStanceCard); detailed AI provider/model/error/attempt data is displayed in a separate card; research direction remains labelled independently from action permission. Planned Release 15.15.5/versionCode 196. Not counted until the next run fully passes.
+- AI provider diagnostics stay fail-closed; credentials are redacted. Gemini health check now uses Android REST adapter, with model default gemini-3.8-flash. CI has no private phone credentials, so only the structural path can be tested there; actual keyed API connectivity still needs the on-device read-only health check.
+- Firecrawl is used per asset only when automatic news research is enabled and the key exists; filtered results are attached to `web_research`, influence the web evidence score and are added to that asset's independent AI packet. The end-to-end regression now explicitly imports the Android copy.
+- Cycle 19: correct the journal's directional metrics for `research_observation` (use stored `research_signal`, not `final_score`); expose per-asset/horizon/regime resolved/pending samples, raw feature coverage, training/validation/holdout status, champion promotion and calibration readiness in the app. Preserve exact horizon and time-ordered validation requirements.
+- Cycle 20: authenticated read-only provider checks from the device, final news/Firecrawl/cache/freshness provenance audit, model calibration and four-distinct-asset regression. The app remains paper-only/read-only, no order execution.
+- Failed Bootstrap attempts tracked: 9 (#130, #131, #132, #135, #136, #199, #200, #211, #212). Cancelled #202 attempt 1 and #210 tracked separately.
+- Work hours: not measured; the requested 20-hour target is not claimed as completed.
 
 ## Cycle 8 — reject future timestamps in market and source-quality data
 

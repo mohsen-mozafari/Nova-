@@ -1,11 +1,33 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 import types
+from pathlib import Path
 
-import ai_router
-import integration_health as ih
+ANDROID_PYTHON_DIR = Path(__file__).parent / "android" / "app" / "src" / "main" / "python"
+ANDROID_PYTHON_PATH = str(ANDROID_PYTHON_DIR)
+if ANDROID_PYTHON_PATH in sys.path:
+    sys.path.remove(ANDROID_PYTHON_PATH)
+sys.path.insert(0, ANDROID_PYTHON_PATH)
+
+
+def _load_android_module(module_name: str):
+    """Load the exact Android-bundled implementation without Desktop-name collisions."""
+    target = ANDROID_PYTHON_DIR / (module_name + ".py")
+    alias = "_nova_android_diagnostics_" + module_name
+    spec = importlib.util.spec_from_file_location(alias, target)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Unable to load Android module: {target}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[alias] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ai_router = _load_android_module("ai_router")
+ih = _load_android_module("integration_health")
 
 
 class FakeResponse:
@@ -86,9 +108,11 @@ def test_probe_gemini_uses_android_rest_adapter_when_mobile_transport_selected(m
         def close(self):
             calls["closed"] = True
 
-    fake_adapter = types.SimpleNamespace(
-        genai=types.SimpleNamespace(Client=FakeClient),
-        types=types.SimpleNamespace(HttpOptions=FakeHttpOptions, GenerateContentConfig=FakeConfig),
+    fake_adapter = types.ModuleType("gemini_rest_adapter")
+    fake_adapter.genai = types.SimpleNamespace(Client=FakeClient)
+    fake_adapter.types = types.SimpleNamespace(
+        HttpOptions=FakeHttpOptions,
+        GenerateContentConfig=FakeConfig,
     )
     monkeypatch.setitem(sys.modules, "gemini_rest_adapter", fake_adapter)
     monkeypatch.setenv("NOVA_GEMINI_TRANSPORT", "rest")
@@ -106,7 +130,7 @@ def test_probe_gemini_uses_android_rest_adapter_when_mobile_transport_selected(m
 
 def test_firecrawl_evidence_reaches_internal_direction_and_ai_packet():
     from types import SimpleNamespace
-    import watchlist_analysis
+    watchlist_analysis = _load_android_module("watchlist_analysis")
     report = SimpleNamespace(
         symbol="BTC/Nobitex",
         data_quality=0.84,

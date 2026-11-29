@@ -1481,21 +1481,24 @@ private fun AssetResearchCard(asset: JSONObject) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Research stance is evidence-based; action permission is a separate model/risk check.
+            // Keep the risk-gated decision as the primary card; show research and AI independently.
+            DecisionReportCard(decision, gate)
+            if (ai.length() > 0) {
+                AISecondOpinionCard(ai)
+            }
             if (research.length() > 0) {
                 ResearchStanceCard(research, showDetails = detailsExpanded)
                 Text(
                     if (hasCryptoQuote)
-                        "گرایش از کندل USDT و شواهد این دارایی محاسبه شده؛ قیمت محلی تومان فقط مظنه است. گرایش به‌تنهایی مجوز اقدام نیست."
+                        "گرایش از کندل USDT و شواهد این دارایی محاسبه شده؛ قیمت محلی تومان فقط مظنه است. این گرایش پژوهشی به‌تنهایی مجوز اقدام نیست."
                     else
-                        "گرایش پژوهشی نتیجهٔ شواهد است؛ مجوز اقدام فقط پس از گذر از کنترل‌های مستقل مدل و ریسک صادر می‌شود.",
+                        "این گرایش، جمع‌بندی پژوهشی شواهد است؛ مجوز اقدام را کنترل مستقل مدل و ریسک تعیین می‌کند.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 InfoCard("جهت پژوهشی در این نوبت ساخته نشد؛ وضعیت کیفیت داده و منابع را بررسی کن.")
             }
-            DecisionReportCard(decision, gate, ai)
 
             TextButton(
                 onClick = { detailsExpanded = !detailsExpanded },
@@ -1575,10 +1578,6 @@ private fun AssetResearchCard(asset: JSONObject) {
                 if (event.length() > 0) {
                     Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                     JsonPanel("ریسک رویداد و خبر", event.toString())
-                }
-                if (ai.length() > 0) {
-                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
-                    AISecondOpinionCard(ai)
                 }
                 SourceQualitySummary(asset)
                 val evidenceComponents = research.optJSONArray("evidence_components") ?: JSONArray()
@@ -1707,7 +1706,7 @@ private fun safeAiDiagnostic(raw: String): String {
 }
 
 @Composable
-private fun DecisionReportCard(decision: JSONObject, gate: JSONObject, ai: JSONObject) {
+private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
     val riskGate = decision.optString("risk_gate", "نامشخص")
     val riskBlocked = riskGate.startsWith("blocked", ignoreCase = true) ||
         riskGate.equals("NO_TRADE", ignoreCase = true)
@@ -1784,25 +1783,17 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject, ai: JSONO
                 Text("بازده خالص برآوردی مدل: " + decision.optString("expected_net_return_pct") + "% · تضمین‌شده نیست",
                     style = MaterialTheme.typography.labelSmall)
             }
-            val aiState = ai.optString("status", if (decision.optBoolean("ai_available", false)) "success" else "")
-            val aiProvider = ai.optString("provider_label", ai.optString("provider", ""))
-            val aiStatusText = when (aiState) {
-                "success" -> "پاسخ معتبر" + if (aiProvider.isNotBlank()) " از $aiProvider" else ""
-                "failed" -> "خطای پاسخ" + if (aiProvider.isNotBlank()) " در $aiProvider" else ""
-                "unavailable" -> "هیچ Provider پاسخ موفق نداد"
-                else -> "در این نوبت اجرا نشده"
+            val aiStatusText = if (decision.optBoolean("ai_available", false)) {
+                "پاسخ موفق"
+            } else {
+                "جزئیات ارائه‌دهنده در کارت نظر دوم"
             }
             Text(
                 "اجماع منابع: " + decision.optString("agreement", "نامشخص") +
-                    " · نظر دوم AI: " + aiStatusText +
+                    " · وضعیت هوش مصنوعی: " + aiStatusText +
                     " · زمینهٔ نوسان: " + decision.optString("volatility_context", "نامشخص"),
                 style = MaterialTheme.typography.labelSmall
             )
-            val aiError = ai.optString("error")
-            if (aiState in setOf("failed", "unavailable") && aiError.isNotBlank()) {
-                Text("جزئیات فنی AI: " + safeAiDiagnostic(aiError),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-            }
         }
     }
 }

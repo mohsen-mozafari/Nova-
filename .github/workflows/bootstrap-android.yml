@@ -232,16 +232,46 @@ jobs:
         run: |
           set -euo pipefail
           KEYSTORE_PATH="$RUNNER_TEMP/nova-release-key.jks"
-          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH"
-          test -s "$KEYSTORE_PATH"
-          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+          BASE64_ERROR="$RUNNER_TEMP/nova-base64-decode.log"
+          KEYTOOL_ERROR="$RUNNER_TEMP/nova-keytool-check.log"
+
+          if ! printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE_PATH" 2>"$BASE64_ERROR"; then
+            echo "::error::NOVA_ANDROID_KEYSTORE_BASE64 is not valid Base64. Replace it with the complete contents of KEYSTORE_BASE64.txt, without labels or extra text."
+            cat "$BASE64_ERROR"
+            exit 1
+          fi
+          if ! test -s "$KEYSTORE_PATH"; then
+            echo "::error::The Base64 secret decoded to an empty keystore file. Re-copy the complete KEYSTORE_BASE64.txt contents."
+            exit 1
+          fi
+
+          if ! keytool -list -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null 2>"$KEYTOOL_ERROR"; then
+            if grep -Eqi 'password was incorrect|keystore was tampered with|password.*incorrect' "$KEYTOOL_ERROR"; then
+              echo "::error::Keystore file decoded, but NOVA_ANDROID_KEYSTORE_PASSWORD is incorrect. Re-copy the complete store password value from GITHUB_SECRETS.txt."
+            elif grep -Eqi 'does not contain alias|alias .* does not exist|alias.*not found' "$KEYTOOL_ERROR"; then
+              echo "::error::Keystore opened, but NOVA_ANDROID_KEY_ALIAS does not match. It must be exactly nova-release."
+            else
+              echo "::error::Could not read the decoded keystore. Recheck the complete Base64 value, keystore password and alias."
+              cat "$KEYTOOL_ERROR"
+            fi
+            exit 1
+          fi
+
+          CSR_PATH="$RUNNER_TEMP/nova-signing-key-check.csr"
+          if ! keytool -certreq -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" -file "$CSR_PATH" >/dev/null 2>"$KEYTOOL_ERROR"; then
+            echo "::error::Keystore and alias are valid, but NOVA_ANDROID_KEY_PASSWORD does not unlock the private signing key. Re-copy the complete key password value from GITHUB_SECRETS.txt."
+            cat "$KEYTOOL_ERROR"
+            exit 1
+          fi
+          rm -f "$CSR_PATH"
+
           {
             echo "NOVA_RELEASE_STORE_FILE=$KEYSTORE_PATH"
             echo "NOVA_RELEASE_STORE_PASSWORD=$STORE_PASSWORD"
             echo "NOVA_RELEASE_KEY_ALIAS=$KEY_ALIAS"
             echo "NOVA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
-          echo "Permanent NOVA signing key restored."
+          echo "Permanent NOVA signing key restored and private-key password verified."
 
       - name: Verify Gradle version
         run: |

@@ -1,6 +1,9 @@
 package com.mohsen.nova
 
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
@@ -10,6 +13,8 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -64,7 +69,7 @@ private enum class NovaPage(val label: String) {
     HEALTH("تنظیمات"), UPDATES("آپدیت"), GUIDE("راهنما")
 }
 
-private object PythonBridge {
+internal object PythonBridge {
     private fun module() = Python.getInstance().getModule("android_bridge")
     fun initialize(
         stateDir: String,
@@ -132,10 +137,24 @@ private fun NovaApp() {
         onDispose { lifecycleOwner?.lifecycle?.removeObserver(observer) }
     }
     val uiPrefs = remember(context) { NovaLocalStorage.preferences(context) }
+    val notificationSymbol = remember(context) {
+        (context as? ComponentActivity)?.intent?.getStringExtra(NovaSignalNotifications.EXTRA_SIGNAL_SYMBOL).orEmpty()
+    }
     var page by remember {
-        mutableStateOf(runCatching {
-            NovaPage.valueOf(NovaLocalStorage.string(context, "page", "HOME"))
-        }.getOrDefault(NovaPage.HOME))
+        mutableStateOf(
+            if (notificationSymbol.isNotBlank()) NovaPage.ANALYSIS
+            else runCatching {
+                NovaPage.valueOf(NovaLocalStorage.string(context, "page", "HOME"))
+            }.getOrDefault(NovaPage.HOME)
+        )
+    }
+    var showBackgroundConsent by remember {
+        mutableStateOf(!uiPrefs.getBoolean("background_setup_decided", false))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        uiPrefs.edit().putBoolean("notification_permission_granted", granted).apply()
     }
     var showMorePages by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -328,6 +347,8 @@ private fun NovaApp() {
     }
 
     LaunchedEffect(Unit) {
+        NovaSignalNotifications.ensureChannel(context)
+        NovaBackgroundScheduler.ensureEnabled(context)
         task({
             initializeLocal()
             val s = PythonBridge.call("status_json")
@@ -457,7 +478,8 @@ private fun NovaApp() {
                                 }) {
                                     analysisJson = it
                                 }
-                            }
+                            },
+                            focusSymbol = notificationSymbol
                         )
                         NovaPage.BACKTEST -> BacktestPage(
                             btSymbol, { btSymbol = it }, btStrategy, { btStrategy = it }, strategies,
@@ -535,6 +557,41 @@ private fun NovaApp() {
                         }
                     }
                     Spacer(Modifier.height(20.dp))
+                    if (showBackgroundConsent) {
+                        AlertDialog(
+                            onDismissRequest = { },
+                            title = { Text("فعال‌سازی اعلان و پردازش پس‌زمینه") },
+                            text = {
+                                Text(
+                                    "با تأیید، NOVA اجازه می‌گیرد تحلیل دوره‌ای و بررسی داده/خبرهای تازه را با WorkManager انجام دهد و در صورت عبور سیگنال پژوهشی از آستانه‌های کیفیت، اعلان بفرستد. اجرای پس‌زمینه زمان‌بندی‌شده است (حداقل فاصلهٔ دوره‌ای ۱۵ دقیقه و وابسته به محدودیت‌های باتری/شبکهٔ اندروید)؛ مجوز عمومی برای اجرای بی‌وقفه وجود ندارد. اگر برنامه را Force stop کنی، کارها پس از بازکردن دوبارهٔ برنامه از سر گرفته می‌شوند. همهٔ سیگنال‌ها فقط شبیه‌سازی و اطلاع‌رسانی‌اند."
+                                )
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    uiPrefs.edit()
+                                        .putBoolean("background_setup_decided", true)
+                                        .putBoolean(NovaBackgroundScheduler.ENABLED_KEY, true)
+                                        .apply()
+                                    NovaBackgroundScheduler.enable(context)
+                                    if (Build.VERSION.SDK_INT >= 33 &&
+                                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    showBackgroundConsent = false
+                                }) { Text("اجازه می‌دهم") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = {
+                                    uiPrefs.edit()
+                                        .putBoolean("background_setup_decided", true)
+                                        .putBoolean(NovaBackgroundScheduler.ENABLED_KEY, false)
+                                        .apply()
+                                    showBackgroundConsent = false
+                                }) { Text("فعلاً نه") }
+                            }
+                        )
+                    }
                 }
             }
             }
@@ -957,7 +1014,8 @@ private fun AnalysisPage(
     useAi: Boolean, setAi: (Boolean) -> Unit,
     useOrderbook: Boolean, setOrderbook: (Boolean) -> Unit,
     record: Boolean, setRecord: (Boolean) -> Unit,
-    hasGemini: Boolean, busy: Boolean, result: String, onRun: () -> Unit
+    hasGemini: Boolean, busy: Boolean, result: String, onRun: () -> Unit,
+    focusSymbol: String = ""
 ) {
     Text("تحلیل Watchlist اصلی NOVA", style = MaterialTheme.typography.titleLarge)
     InfoCard("دارایی‌ها: عیار، سیلور، BTC و ETH. تمام امتیازها و تصمیم‌ها از هستهٔ اصلی NOVA می‌آیند؛ رابط اندروید سیگنال مستقلی نمی‌سازد.")
@@ -971,12 +1029,12 @@ private fun AnalysisPage(
     if (result.isNotBlank()) {
         Text("نتیجهٔ تحلیل · گزارش کامل در پایین همین صفحه", style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.primary)
-        AnalysisResults(result)
+        AnalysisResults(result, focusSymbol)
     }
 }
 
 @Composable
-private fun AnalysisResults(raw: String) {
+private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
     val payload = root.optJSONObject("result")
     if (payload == null) { JsonPanel("نتیجهٔ تحلیل", raw); return }
@@ -1037,10 +1095,15 @@ private fun AnalysisResults(raw: String) {
     }
     val diagnostics = payload.optJSONObject("diagnostics") ?: JSONObject()
     DiagnosticsSummaryPanel(diagnostics, complete, readiness)
-    for (index in 0 until assets.length()) {
-        val asset = assets.optJSONObject(index) ?: continue
-        AssetResearchCard(asset)
+    val orderedAssets = (0 until assets.length()).mapNotNull { index ->
+        assets.optJSONObject(index)
+    }.sortedBy { asset ->
+        if (focusSymbol.isNotBlank() && asset.optString("symbol").equals(focusSymbol, ignoreCase = true)) 0 else 1
     }
+    if (focusSymbol.isNotBlank()) {
+        InfoCard("از اعلان مربوط به «$focusSymbol» وارد شدی؛ کارت همان دارایی در ابتدای جزئیات قرار گرفته است.")
+    }
+    orderedAssets.forEach { asset -> AssetResearchCard(asset) }
     if (payload.optBoolean("recorded")) {
         InfoCard("تحلیل‌های مجاز در دفتر تصمیم ذخیره شدند.")
     }
@@ -2384,7 +2447,7 @@ private fun FriendlyJsonPanel(title: String, raw: String) {
 @Composable
 private fun JsonPanel(title: String, raw: String) = FriendlyJsonPanel(title, raw)
 
-private object SecretVault {
+internal object SecretVault {
     private const val PREFS = "nova_secure_settings"
     private const val ALIAS = "nova.android.settings.aesgcm.v1"
 

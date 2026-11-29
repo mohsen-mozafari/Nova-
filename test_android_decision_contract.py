@@ -63,6 +63,7 @@ def test_unfitted_model_does_not_get_a_duplicate_factor_vote(monkeypatch):
 def test_probability_attachment_rejects_uncalibrated_outputs(monkeypatch):
     watchlist = _android_module("watchlist_analysis")
     fake_model = types.ModuleType("model_service")
+    fake_model.train_all_horizons = lambda *args, **kwargs: {}
     fake_model.infer_all_horizons = lambda *args, **kwargs: {
         "selected_horizon": "MEDIUM",
         "horizon_models": {
@@ -90,7 +91,12 @@ def test_android_serializer_emits_only_risk_gated_decision_codes():
         probability_up=0.72,
         factors=[],
         metadata={
-            "probability_model": {"fitted": True, "calibrated": True},
+            "probability_model": {
+                "fitted": True, "calibrated": True, "probability_up": 0.72,
+                "oos_samples": 200, "selection_auc": 0.65,
+                "selection_brier_skill_score": 0.10, "selection_brier": 0.15,
+                "live_drift": {"status": "low"},
+            },
             "decision_gate": {"status": "READY", "reasons": []},
             "final_decision": {
                 "risk_gate": "passed",
@@ -116,6 +122,45 @@ def test_android_serializer_emits_only_risk_gated_decision_codes():
     assert fallback["decision_code"] == "WAIT"
     assert fallback["probability_up"] is None
     assert fallback["probability_status"] == "uncalibrated"
+
+
+def test_android_serializer_exposes_all_horizons_and_hides_invalid_probabilities():
+    services = _android_module("nova_services")
+    bad_horizon = {
+        "fitted": True,
+        "calibrated": True,
+        "oos_samples": 12,
+        "selection_auc": 0.70,
+        "selection_brier_skill_score": 0.10,
+        "selection_brier": 0.15,
+        "probability_up": 0.97,
+        "probability_long_profitable": 0.90,
+        "profit_model_oos": {
+            "long": {"oos_samples": 12, "calibrated": True, "oos_ece": 0.02}
+        },
+    }
+    report = SimpleNamespace(
+        symbol="ETH/Nobitex",
+        probability_up=None,
+        factors=[],
+        metadata={
+            "probability_model": {"fitted": False, "calibrated": False, "probability_status": "not_fitted"},
+            "probability_models_by_horizon": {"SHORT": bad_horizon},
+            "probability_horizon_errors": {"MEDIUM": "no champion model for ETH/MEDIUM"},
+            "final_decision": {"risk_gate": "blocked:model:not_fitted", "model_health": "not_fitted"},
+            "decision_gate": {"status": "READY", "reasons": []},
+        },
+    )
+    payload = services._serialize_report(report, 1.0, {})
+    model = payload["probability_model"]
+    short = model["horizon_models"]["SHORT"]
+
+    assert model["horizon_errors"]["MEDIUM"] == "no champion model for ETH/MEDIUM"
+    assert short["probability_eligible"] is False
+    assert short["probability_up"] is None
+    assert short["profit_long_eligible"] is False
+    assert short["probability_long_profitable"] is None
+    assert payload["probability_model"]["horizon_models"]["SHORT"]["model_health_status"] == "insufficient_oos"
 
 
 def test_approved_decision_preserves_action_type_through_android_serializer(monkeypatch):

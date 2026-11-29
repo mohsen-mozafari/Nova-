@@ -6,7 +6,9 @@ modules. It contains no independent signal generation or trading strategy.
 from __future__ import annotations
 
 import json
+import math
 import os
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -111,6 +113,69 @@ def get_app_status() -> dict[str, Any]:
     }
 
 
+def _finite_probability(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) and 0.0 <= number <= 1.0 else None
+
+
+def _finite_return(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _sanitize_probability_model(model: Any, decision_mode: str | None = None) -> dict[str, Any]:
+    """Never serialize a probability unless the same engine gates that use it pass."""
+    payload = dict(model) if isinstance(model, dict) else {}
+    try:
+        from decision_engine import _model_health_ok, _profit_health_ok
+        snapshot = SimpleNamespace(metadata={"probability_model": payload})
+        model_ok, health_status = _model_health_ok(snapshot, decision_mode=decision_mode)
+    except Exception as exc:
+        model_ok, health_status = False, f"health_check_unavailable:{type(exc).__name__}"
+
+    probability_up = _finite_probability(payload.get("probability_up"))
+    probability_eligible = bool(model_ok and probability_up is not None)
+    payload["model_health_status"] = str(health_status)
+    payload["probability_eligible"] = probability_eligible
+    payload["probability_status"] = (
+        "calibrated" if probability_eligible
+        else "not_fitted" if not payload.get("fitted")
+        else "uncalibrated" if not payload.get("calibrated")
+        else "not_eligible"
+    )
+    payload["probability_up"] = probability_up if probability_eligible else None
+    payload["probability_down"] = (1.0 - probability_up) if probability_eligible else None
+
+    for direction, probability_key, return_key, flag_key in (
+        ("up", "probability_long_profitable", "expected_long_net_return_pct", "profit_long_eligible"),
+        ("down", "probability_exit_profitable", "expected_exit_avoided_loss_pct", "profit_exit_eligible"),
+    ):
+        try:
+            profit_ok, _ = _profit_health_ok(payload, direction) if model_ok else (False, "model_not_eligible")
+        except Exception:
+            profit_ok = False
+        profit_probability = _finite_probability(payload.get(probability_key))
+        eligible = bool(profit_ok and profit_probability is not None)
+        payload[flag_key] = eligible
+        payload[probability_key] = profit_probability if eligible else None
+        payload[return_key] = _finite_return(payload.get(return_key)) if eligible else None
+
+    # A spot-asset EXIT model is not a short-open model. Do not expose a short
+    # probability or short return without its own separately calibrated OOS path.
+    payload["probability_short_profitable"] = None
+    payload["expected_short_net_return_pct"] = None
+    if not probability_eligible:
+        payload["probability_profitable"] = None
+        payload["expected_net_return_pct"] = None
+    return payload
+
+
 def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -> dict[str, Any]:
     metadata = getattr(report, "metadata", {}) or {}
     source_factors = list(getattr(report, "factors", []) or [])
@@ -152,6 +217,24 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     probability_model = metadata.get("probability_model", {}) or {}
     fitted_probability = bool(probability_model.get("fitted"))
     calibrated_probability = fitted_probability and bool(probability_model.get("calibrated"))
+    try:
+        from runtime_config import DECISION_MODE
+    except Exception:
+        DECISION_MODE = "paper"
+    decision_mode = str(metadata.get("decision_mode") or probability_model.get("decision_mode") or DECISION_MODE).lower()
+    raw_horizon_models = metadata.get("probability_models_by_horizon") or {}
+    horizon_models = {
+        str(code): _sanitize_probability_model(model, decision_mode)
+        for code, model in raw_horizon_models.items()
+        if isinstance(model, dict)
+    } if isinstance(raw_horizon_models, dict) else {}
+    raw_horizon_errors = metadata.get("probability_horizon_errors") or {}
+    probability_model_payload = _sanitize_probability_model(probability_model, decision_mode)
+    probability_model_payload["horizon_models"] = horizon_models
+    probability_model_payload["horizon_errors"] = _safe_json(raw_horizon_errors)
+    probability_model_payload["selected_horizon"] = str(
+        metadata.get("selected_horizon") or probability_model.get("horizon_code") or ""
+    )
     raw_decision = metadata.get("final_decision", {}) or {}
     decision_payload = dict(raw_decision) if isinstance(raw_decision, dict) else {}
     decision_gate = metadata.get("decision_gate", {}) or {}
@@ -167,8 +250,18 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         elif action_type == "LONG_EXIT" and decision_label in {"فروش", "SELL"}:
             decision_code = "SELL"
     decision_payload["decision_code"] = decision_code
-    probability_eligible = calibrated_probability and model_health == "ok"
-    probability_up = getattr(report, "probability_up", None) if probability_eligible else None
+    probability_candidate = _finite_probability(getattr(report, "probability_up", None))
+    probability_eligible = calibrated_probability and model_health == "ok" and probability_candidate is not None
+    probability_up = probability_candidate if probability_eligible else None
+    probability_model_payload["probability_eligible"] = bool(probability_eligible)
+    probability_model_payload["probability_up"] = probability_up
+    probability_model_payload["probability_down"] = (1.0 - probability_up) if probability_up is not None else None
+    probability_model_payload["probability_status"] = (
+        "calibrated" if probability_eligible
+        else "not_fitted" if not fitted_probability
+        else "uncalibrated" if not calibrated_probability
+        else "not_eligible"
+    )
     probability_status = (
         "calibrated" if probability_eligible
         else "uncalibrated" if fitted_probability and not calibrated_probability
@@ -201,8 +294,9 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "as_of_source": str(metadata.get("as_of_source", "historical_candle_fallback")),
         "decision_gate": _safe_json(decision_gate),
         "final_decision": _safe_json(decision_payload),
-        "probability_model": _safe_json(probability_model),
-        "horizon_models": _safe_json(probability_model.get("horizon_models", {})),
+        "probability_model": _safe_json(probability_model_payload),
+        "horizon_models": _safe_json(horizon_models),
+        "horizon_errors": _safe_json(raw_horizon_errors),
         "risk_context": _safe_json(metadata.get("risk_context", {})),
         "event_risk": _safe_json(metadata.get("event_risk", {})),
         "ai_second_opinion": _safe_json(metadata.get("ai_second_opinion", {})),

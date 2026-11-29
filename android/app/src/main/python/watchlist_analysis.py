@@ -63,6 +63,7 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
             except Exception as exc:
                 all_meta={"horizon_models":{},"horizon_errors":{"all":str(exc)}}
             report.metadata["training_mode"]="champion_inference"; report.metadata["probability_models_by_horizon"]=all_meta.get("horizon_models",{})
+        report.metadata["probability_horizon_errors"] = all_meta.get("horizon_errors", {}) or {}
         selected_code = all_meta.get("selected_horizon")
         canonical=(all_meta.get("horizon_models") or {}).get(selected_code) or (all_meta.get("selected_horizon_model") or {}) or (all_meta.get("horizon_models") or {}).get("MEDIUM") or next(iter((all_meta.get("horizon_models") or {}).values()),{})
         if selected_code:
@@ -92,6 +93,7 @@ def _attach_probability(report, price_df, horizon_days, extra_features=None, cos
         report.metadata["probability_model"]=canonical
     except Exception as exc:
         report.probability_up = None
+        report.metadata["probability_horizon_errors"] = {"all": f"{type(exc).__name__}: {exc}"[:300]}
         report.metadata["probability_model"]={"fitted":False,"calibrated":False,"probability_status":"unavailable","error":str(exc),"trained_in_live_path":False}
 
 def _crypto_analysis_series(usdt_history, irt_history):

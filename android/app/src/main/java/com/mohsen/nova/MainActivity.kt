@@ -895,8 +895,16 @@ private fun HomePage(
                         else -> "گرایش پژوهشی: در دسترس نیست"
                     }
                     val price = asset?.optDouble("price", Double.NaN) ?: Double.NaN
-                    val priceText = if (price.isFinite() && price > 0.0)
+                    val priceUnit = asset?.optString("price_unit", "") ?: ""
+                    val priceNumber = if (price.isFinite() && price > 0.0)
                         String.format(java.util.Locale.US, "%,.2f", price) else ""
+                    val priceText = when {
+                        priceNumber.isBlank() -> ""
+                        priceUnit == "ریال" -> "$priceNumber ریال · " +
+                            String.format(java.util.Locale.US, "%,.2f", price / 10.0) + " تومان"
+                        priceUnit.isNotBlank() -> "$priceNumber $priceUnit"
+                        else -> priceNumber
+                    }
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1469,10 +1477,10 @@ private fun AssetResearchCard(asset: JSONObject) {
     } else {
         asset.optString("price", "—") + " " + displayedUnit
     }
-    val calibratedProbability = if (model.optBoolean("calibrated")) {
+    val calibratedProbability = if (model.optBoolean("probability_eligible")) {
         percentText(asset.opt("probability_up"))
     } else {
-        "مدل کالیبره در دسترس نیست"
+        "احتمال معتبر برای تصمیم‌گیری در دسترس نیست"
     }
     var detailsExpanded by remember(symbol, asset.optString("as_of")) { mutableStateOf(false) }
 
@@ -1890,7 +1898,15 @@ private fun HorizonModelsPanel(model: JSONObject) {
     } else {
         codes.forEach { code ->
             val horizon = horizons.optJSONObject(code) ?: return@forEach
-            val calibrated = horizon.optBoolean("calibrated")
+            val calibrated = horizon.optBoolean("probability_eligible", false)
+            val fitted = horizon.optBoolean("fitted", false)
+            val modelCalibrated = horizon.optBoolean("calibrated", false)
+            val modelStateLabel = when {
+                calibrated -> "کالیبره و ارزیابی‌شده"
+                !fitted -> "مدل آموزش‌دیده نیست"
+                !modelCalibrated -> "غیرکالیبره"
+                else -> "از کنترل سلامت خارج‌ازنمونه عبور نکرد"
+            }
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -1907,14 +1923,14 @@ private fun HorizonModelsPanel(model: JSONObject) {
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            if (calibrated) "کالیبره‌شده" else "غیرکالیبره",
+                            modelStateLabel,
                             color = if (calibrated) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall
                         )
                     }
-                    val probability = if (horizon.has("probability_up") && horizon.opt("probability_up") != JSONObject.NULL)
-                        percentText(horizon.opt("probability_up")) else "در دسترس نیست"
-                    Text((if (calibrated) "احتمال صعود: " else "برآورد خام جهت: ") + probability,
+                    val probability = if (calibrated && horizon.has("probability_up") && horizon.opt("probability_up") != JSONObject.NULL)
+                        percentText(horizon.opt("probability_up")) else "برای تصمیم‌گیری معتبر نیست"
+                    Text((if (calibrated) "احتمال صعودِ ارزیابی‌شده: " else "احتمال قابل استفاده: ") + probability,
                         style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "نمونه‌های OOS: " + horizon.optInt("oos_samples", 0) +
@@ -1923,9 +1939,13 @@ private fun HorizonModelsPanel(model: JSONObject) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    val longProfit = if (horizon.optBoolean("profit_long_eligible"))
+                        percentText(horizon.opt("probability_long_profitable")) else "در دسترس نیست"
+                    val exitProfit = if (horizon.optBoolean("profit_exit_eligible"))
+                        percentText(horizon.opt("probability_exit_profitable")) else "در دسترس نیست"
                     Text(
-                        "مدل سودآوری خرید: " + percentText(horizon.opt("probability_long_profitable")) +
-                            " · سودآوری خروج: " + percentText(horizon.opt("probability_exit_profitable")),
+                        "مدل سودآوری خرید: " + longProfit +
+                            " · سودآوری خروج: " + exitProfit,
                         style = MaterialTheme.typography.bodySmall
                     )
                     if (horizon.optString("champion_version").isNotBlank()) {

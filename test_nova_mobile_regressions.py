@@ -2289,3 +2289,12 @@ def test_news_page_auto_load_marks_request_before_busy_recomposition():
     state_mark = source.index("lastNewsAutoKey = newsAsset")
     request = source.index('PythonBridge.call("news_json", newsAsset, 40)')
     assert state_mark < request
+
+
+def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
+    source = (
+        Path(__file__).parent / "android" / "app" / "src" / "main" / "java"
+        / "com" / "mohsen" / "nova" / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
+    assert "خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند" in source

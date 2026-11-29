@@ -393,7 +393,7 @@ private fun NovaApp() {
             lastNewsAutoKey = ""
         } else if (coreReady && !busy && lastNewsAutoKey != newsAsset) {
             lastNewsAutoKey = newsAsset
-            task({ PythonBridge.call("news_json", newsAsset, 40) }) { newsJson = it }
+            task({ PythonBridge.call("news_json", newsAsset, 40, false) }) { newsJson = it }
         }
 
         if (page != NovaPage.REPORT) {
@@ -519,7 +519,7 @@ private fun NovaApp() {
                         )
                         NovaPage.NEWS -> NewsPage(
                             newsAsset, { newsAsset = it }, newsJson, busy,
-                            onLoad = { task({ PythonBridge.call("news_json", newsAsset, 40) }) { newsJson = it } },
+                            onLoad = { task({ PythonBridge.call("news_json", newsAsset, 40, false) }) { newsJson = it } },
                             onOpenUrl = ::openExternal
                         )
                         NovaPage.WEB -> WebPage(
@@ -3345,7 +3345,7 @@ private fun NewsPage(
 ) {
     var showDiagnostics by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("فقط خبرهای مرتبط با بازار، دارایی‌ها و اقتصاد نمایش داده می‌شوند؛ خبرهای ورزشی و عمومی از فید حذف می‌شوند. منابع RSS بدون کلید API کار می‌کنند.")
+    InfoCard("این صفحه خبرهای بازار را مستقیماً از RSS ناشران می‌گیرد تا خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند. خبرهای ورزشی و عمومی فیلتر می‌شوند؛ RSS بدون کلید API کار می‌کند. جست‌وجوی Firecrawl در صفحهٔ وب در دسترس است.")
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         FilterChip(selected = asset == "all", onClick = { setAsset("all") }, label = { Text("همه") })
         FilterChip(selected = asset == "gold", onClick = { setAsset("gold") }, label = { Text("طلا") })

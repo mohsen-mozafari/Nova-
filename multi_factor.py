@@ -561,8 +561,9 @@ def analyze_gold_silver_fund(
     use_news: bool = False,
     as_of=None,
     horizon_days: int | None = None,
+    usd_free_market_df: pd.DataFrame | None = None,
 ) -> AnalysisReport:
-    """Analyze the Iranian fund from its own OHLCV; external macro context is optional."""
+    """Analyze the Iranian fund with independent global-DXY, free-USD and USDT references."""
     report = AnalysisReport(symbol=fund_symbol)
     report.metadata["horizon_days"] = horizon_days
     report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
@@ -593,6 +594,13 @@ def analyze_gold_silver_fund(
         report.add(inverse_momentum_factor(usd_index_df))
     if usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
         report.add(rial_devaluation_factor(usdt_irt_df))
+    if usd_free_market_df is not None and not getattr(usd_free_market_df, "empty", True):
+        usd_signal = momentum_factor(usd_free_market_df, lookback=20, label="روند دلار آزاد بازار ایران")
+        report.add(FactorResult(
+            usd_signal.name, usd_signal.score, min(float(usd_signal.weight), 0.8),
+            usd_signal.detail + " · منبع مستقل نرخ بازار آزاد",
+            {**(usd_signal.metadata or {}), "source_role": "iran_free_market_usd"},
+        ))
     if "nav_premium_pct" in fund_df.columns:
         report.add(nav_premium_factor(fund_df))
     if use_news:
@@ -612,10 +620,19 @@ def analyze_gold_silver_fund(
     report.metadata["global_metal_context_available"] = bool(has_global_metal)
     return report.finalize()
 
-def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None) -> AnalysisReport:
+def analyze_crypto(symbol: str, df: pd.DataFrame, use_news: bool = False, nobitex_symbol: str = None, local_df: pd.DataFrame = None, usdt_irt_df: pd.DataFrame = None, as_of=None, horizon_days: int | None = None, usd_free_market_df: pd.DataFrame = None) -> AnalysisReport:
     report=AnalysisReport(symbol=symbol); report.metadata["horizon_days"]=horizon_days; report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None; report.add(technical_factor(df)); report.add(trend_structure_factor(df)); report.add(volume_confirmation_factor(df)); report.add(volatility_context_factor(df)); report.add(momentum_factor(df,20,"مومنتوم قیمت خودِ نماد")); report.add(momentum_factor(df,5,"مومنتوم کوتاه‌مدت (۵ کندل)"))
     if use_news: report.add(news_factor_crypto([symbol.split("/")[0].split("-")[0]], as_of=as_of))
     if nobitex_symbol: report.add(order_book_factor(nobitex_symbol)); report.add(trade_flow_factor(nobitex_symbol))
+    if local_df is None and usdt_irt_df is not None and not getattr(usdt_irt_df, "empty", True):
+        report.add(rial_devaluation_factor(usdt_irt_df))
+    if usd_free_market_df is not None and not getattr(usd_free_market_df, "empty", True):
+        usd_signal = momentum_factor(usd_free_market_df, lookback=20, label="روند دلار آزاد بازار ایران")
+        report.add(FactorResult(
+            usd_signal.name, usd_signal.score, min(float(usd_signal.weight), 0.8),
+            usd_signal.detail + " · منبع مستقل نرخ بازار آزاد",
+            {**(usd_signal.metadata or {}), "source_role": "iran_free_market_usd"},
+        ))
     if local_df is not None and usdt_irt_df is not None:
         try:
             from data_fetcher import align_time_series

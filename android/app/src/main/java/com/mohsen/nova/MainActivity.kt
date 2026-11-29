@@ -652,7 +652,7 @@ private fun NovaTopBar(
                         letterSpacing = 2.sp
                     )
                     Text(
-                        "15.13.0  ·  ON-DEVICE INTELLIGENCE",
+                        "15.13.2  ·  ON-DEVICE INTELLIGENCE",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFB8C0CC),
                         letterSpacing = 0.4.sp

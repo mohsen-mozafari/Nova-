@@ -605,27 +605,93 @@ def _fetch_silver(symbol):
     return fetch_silver(symbol)
 
 
+def _required_asset_key(symbol):
+    """Map a report symbol to one exact required watchlist identity.
+
+    Crypto provider suffixes are allowed only after an exact BTC/ETH base token.
+    Fund labels may carry a descriptive suffix, but substring lookalikes are rejected.
+    """
+    value = str(symbol or "").strip()
+    upper = value.upper()
+    if upper == "BTC" or upper.startswith("BTC/"):
+        return "BTC"
+    if upper == "ETH" or upper.startswith("ETH/"):
+        return "ETH"
+    if value == "عیار" or value.startswith("عیار "):
+        return "عیار"
+    if value == "سیلور" or value.startswith("سیلور "):
+        return "سیلور"
+    return None
+
+
 def validate_required_assets(reports, *, required_symbols=("عیار", "سیلور", "BTC", "ETH")):
-    """Fail-closed validation for the mandatory four-asset watchlist."""
-    symbols={str(getattr(r,"symbol","")).strip().upper() for r,_ in reports}
-    missing=[]
-    joined=" ".join(symbols)
-    for required in required_symbols:
-        if str(required).upper() not in joined:
-            missing.append(str(required))
-    return {"ok": not missing and len(reports)==4, "missing": missing, "count": len(reports), "symbols": sorted(symbols)}
+    """Fail closed unless each required instrument appears exactly once."""
+    pairs = list(reports or [])
+    symbols = []
+    counts = {}
+    unknown_symbols = []
+    valid_reports = True
+
+    for item in pairs:
+        report = item[0] if isinstance(item, (tuple, list)) and item else None
+        if report is None:
+            valid_reports = False
+            symbols.append("")
+            unknown_symbols.append("")
+            continue
+        symbol = str(getattr(report, "symbol", "") or "").strip()
+        symbols.append(symbol.upper())
+        key = _required_asset_key(symbol)
+        if key is None:
+            unknown_symbols.append(symbol)
+            continue
+        counts[key] = counts.get(key, 0) + 1
+
+    required = [
+        (str(name), _required_asset_key(name) or str(name).strip().upper())
+        for name in required_symbols
+    ]
+    missing = [name for name, key in required if counts.get(key, 0) == 0]
+    duplicates = {
+        key: count for key, count in sorted(counts.items()) if count > 1
+    }
+    ok = (
+        len(pairs) == len(required)
+        and valid_reports
+        and not missing
+        and not duplicates
+        and not unknown_symbols
+    )
+    return {
+        "ok": bool(ok),
+        "missing": missing,
+        "count": len(pairs),
+        "symbols": sorted(symbols),
+        "duplicate_assets": duplicates,
+        "unknown_symbols": unknown_symbols,
+        "matched_assets": {key: count for key, count in sorted(counts.items())},
+    }
 
 
 def _full_decision_evidence_gate(*, use_synthetic, use_news, use_ai, use_orderbook, reports, fx, usd, ai_results=None):
     """Require the four core assets; optional research feeds never erase local analysis."""
-    required_ok=len(reports or [])==4 and all(report is not None for report,_ in reports)
+    asset_validation = validate_required_assets(reports or [])
+    required_ok = bool(asset_validation.get("ok")) and all(
+        report is not None for report, _price in (reports or [])
+    )
     optional_missing=[]
     if fx is None: optional_missing.append("macro_fx_missing")
     if usd is None: optional_missing.append("global_market_context_missing")
     if not use_news: optional_missing.append("news_not_requested")
     if not use_orderbook: optional_missing.append("orderbook_not_requested")
     if use_ai and (not ai_results or len(ai_results)<len(reports or [])): optional_missing.append("ai_second_opinion_unavailable")
-    return {"ok":bool(required_ok),"reasons":[] if required_ok else ["four_asset_reports_incomplete"],"optional_missing":optional_missing,"decision_policy":"research_signal_separate_from_trade_risk_gate"}
+    return {
+        "ok": bool(required_ok),
+        "reasons": [] if required_ok else ["four_asset_reports_incomplete"],
+        "optional_missing": optional_missing,
+        "asset_validation": asset_validation,
+        "decision_policy": "research_signal_separate_from_trade_risk_gate",
+    }
 
 
 def _analyze_fund_with_macro_context(

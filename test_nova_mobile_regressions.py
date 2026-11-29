@@ -1508,3 +1508,62 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "جهت پژوهشی پیش از کنترل ریسک · غیر اجرایی" in source
     assert "height(44.dp)" in source and "height(60.dp)" in source
     assert "آخرین کندل · USDT" in source
+
+def test_android_watchlist_validation_requires_exact_unique_asset_identities():
+    """Four rows must represent the four distinct instruments, not substring matches."""
+    from types import SimpleNamespace
+
+    watchlist = _load_android_module(
+        "_nova_exact_watchlist_identity_test", "watchlist_analysis.py"
+    )
+
+    def rows(symbols):
+        return [(SimpleNamespace(symbol=symbol), 1.0) for symbol in symbols]
+
+    valid = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "ETH/Nobitex",
+    ]))
+    assert valid["ok"] is True
+    assert valid["matched_assets"] == {
+        "BTC": 1, "ETH": 1, "سیلور": 1, "عیار": 1,
+    }
+
+    duplicate = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "BTC/Binance",
+    ]))
+    assert duplicate["ok"] is False
+    assert duplicate["missing"] == ["ETH"]
+    assert duplicate["duplicate_assets"] == {"BTC": 2}
+
+    substring_lookalike = watchlist.validate_required_assets(rows([
+        "عیار (طلا)", "سیلور (نقره)", "XBTC/USDT", "ETH/Nobitex",
+    ]))
+    assert substring_lookalike["ok"] is False
+    assert substring_lookalike["missing"] == ["BTC"]
+    assert substring_lookalike["unknown_symbols"] == ["XBTC/USDT"]
+
+
+def test_android_evidence_gate_rejects_duplicate_fourth_asset():
+    """A four-row input with a repeated instrument must not be decision-ready."""
+    from types import SimpleNamespace
+
+    watchlist = _load_android_module(
+        "_nova_exact_watchlist_gate_test", "watchlist_analysis.py"
+    )
+    reports = [
+        (SimpleNamespace(symbol=symbol), 1.0)
+        for symbol in ("عیار (طلا)", "سیلور (نقره)", "BTC/Nobitex", "BTC/Binance")
+    ]
+    result = watchlist._full_decision_evidence_gate(
+        use_synthetic=False,
+        use_news=False,
+        use_ai=False,
+        use_orderbook=False,
+        reports=reports,
+        fx=object(),
+        usd=object(),
+    )
+    assert result["ok"] is False
+    assert result["reasons"] == ["four_asset_reports_incomplete"]
+    assert result["asset_validation"]["duplicate_assets"] == {"BTC": 2}
+

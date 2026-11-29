@@ -1,11 +1,32 @@
 # NOVA — Engineering Mission Status
 
-Last updated: 2026-11-29
+Last updated: 2026-11-30
 Repository: https://github.com/mohsen-mozafari/Nova-
 Branch: main
-Last fully verified source checkpoint: 296c0440f3aced1508ed1203e7db6e40e91b86b2 (Workflow #231; all code, regression, live smoke and signed APK gates passed)
+Last fully verified source checkpoint: 96e1adb2e6a0ac33eba67cc23c22038bb833aa9e (NOVA Android v15.15.7; validation run 46317107516 and signed public release run 46318034948 passed)
+Latest public Android release: v15.15.7 · versionCode 198 · versionName 15.15.7
 Product scope: read-only research and BUY / SELL / WAIT proposals for four instruments: عیار (gold fund), سیلور (silver fund), BTC/Nobitex, ETH/Nobitex.
 Safety boundary: PAPER_ONLY. NOVA does not place orders.
+
+
+## Final verified Android release 15.15.7 — 2026-11-30
+
+- Pull request #12 was merged into main at `96e1adb2e6a0ac33eba67cc23c22038bb833aa9e`.
+- Validation workflow #34 / run `46317107516` completed successfully on source commit `6c66e93939b1d38cd447883e77b37492c3b7fc03`: **526 passed, 2 warnings, 0 failed**; bundled Android Python compile, read-only four-asset smoke, learning journal validation and RSS news validation all passed.
+- Signed release workflow run `46318034948` completed successfully on the merged commit. It restored the protected permanent NOVA keystore, built the Release APK, verified package/version metadata, verified the APK certificate against the permanent keystore, uploaded the artifact, and published the public GitHub Release:
+  - Release: https://github.com/mohsen-mozafari/Nova-/releases/tag/v15.15.7
+  - Asset: `app-release.apk`, 96,226,253 bytes
+  - SHA-256: `d736bab990b7188adaea08315d4cee8e0a582aa194604cfcd4ee970396b145da`
+  - Android package: `com.mohsen.nova`; versionCode 198; versionName 15.15.7.
+- The release artifact was downloaded, its ZIP integrity checked, and its extracted APK SHA-256 matched the public GitHub Release asset digest exactly.
+- The updater now reads the stable GitHub Releases list, compares semantic versions, and offers only a newer APK. The real public `v15.15.7` Release is present, so the endpoint it checks is no longer an unpublished-artifact/404 path.
+- News page auto-load now retries after the app-wide busy state clears, avoids duplicate requests for the same asset, and requests RSS without waiting for optional Firecrawl. The final live smoke returned 40 RSS articles from 5 Iranian and 8 international publishers. Tehran Business News was reachable but had no related result in that sample; this is reported as `empty`, not a connection failure. Firecrawl was explicitly deferred for the RSS-only cycle.
+- Learning now records eligible raw per-asset observations even when the report-wide trade gate blocks BUY/SELL, deduplicates repeated market snapshots, and safely backfills only archived live observations that still contain raw features. The smoke recorded 4 of 4 eligible assets. There were 4 observations, 0 resolved outcomes and 4 unresolved outcomes; the learner correctly returned `insufficient_data` because each exact symbol/horizon/regime context still needs 120 resolved outcomes plus independent validation. No target or outcome was fabricated, and no Champion was promoted.
+- The live decision matrix returned WAIT for all four instruments in that run. Each used `blocked:directional_evidence_insufficient` with `not_fitted`; factor scores were close to neutral and directional support was 0%. This is a conservative, evidence-backed WAIT—not a random shared decision. The model probability path remains unavailable until a real Champion passes calibration/OOS checks; thresholds were not lowered to manufacture BUY/SELL.
+- External AI provider testing now exercises the actual Gemini → xAI → Cloudflare → OpenRouter failover chain. The default Cloudflare model was changed from the retired Llama 3.1 model to the active `@cf/meta/llama-3.3-70b-instruct-fp8-fast`; custom `CLOUDFLARE_MODEL` remains supported. Actual user API keys and provider quotas still need to be tested on the installed Release using the in-app connection check.
+- Debug and Release detect their actual package build type. Their Android app IDs and encrypted secret stores remain separate; users switching from Debug to Release must re-enter the provider keys in Release.
+
+**Qualifying complete cycles: 5 / 20.** The 15.15.7 cycle includes completed CI, 526 passing tests, live four-asset/news/learning smoke, signed Release build, permanent-certificate verification, public release publication, and a downloaded APK whose SHA-256 matches the published asset.
 
 ## Verified GitHub Actions history
 

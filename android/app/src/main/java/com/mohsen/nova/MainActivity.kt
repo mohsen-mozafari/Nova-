@@ -3061,11 +3061,15 @@ private fun JournalPage(
     val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
     val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 100)
     val pooledReady = stats.optInt("pooled_contexts_ready_for_training", 0)
-    val pooledCounts = stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject()
-    val contextCounts = stats.optJSONObject("resolved_context_counts") ?: JSONObject()
+    val pooledCounts = stats.optJSONObject("eligible_symbol_horizon_counts")
+        ?: (stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject())
+    val contextCounts = stats.optJSONObject("eligible_context_counts")
+        ?: (stats.optJSONObject("resolved_context_counts") ?: JSONObject())
     val learnerStatus = learner.optString("status", "")
     val targetSamples = (minSamples.toIntOrNull() ?: 100).coerceAtLeast(100)
-    val progress = (resolved.toFloat() / targetSamples.toFloat()).coerceIn(0f, 1f)
+    val readinessRows = pooledCounts.keys().asSequence().map { key ->
+        key to pooledCounts.optInt(key, 0)
+    }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).toList()
 
     val unresolved = remember(journal) {
         (0 until entries.length()).mapNotNull { index ->
@@ -3118,12 +3122,16 @@ private fun JournalPage(
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("وضعیت یادگیری", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("نتیجه‌های حل‌شده", style = MaterialTheme.typography.labelMedium,
+                    Text("نتیجه‌های واقعی resolve‌شده", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("$resolved / $targetSamples", style = MaterialTheme.typography.labelMedium,
+                    Text(resolved.toString(), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary)
                 }
-                LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "حد نصاب $targetSamples نتیجهٔ دارای حداقل سه عامل خام برای هر نماد و افق جداگانه سنجیده می‌شود؛ جمع کل دارایی‌ها جای کمبود یک گروه را پر نمی‌کند.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("گروه‌های دقیق آماده", stats.optInt("contexts_ready_for_training", 0).toString(),
                         Modifier.weight(1f))
@@ -3135,24 +3143,42 @@ private fun JournalPage(
                     Text("خطای دفتر: ${journalRoot.optString("error")}",
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                if (contextCounts.length() > 0) {
-                    Text("نمونه‌ها بر اساس رژیم بازار", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                    contextCounts.keys().asSequence().take(6).forEach { key ->
-                        Text("$key  ·  ${contextCounts.optInt(key)}/$needed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("آمادگی مستقل هر نماد و افق", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                if (readinessRows.isEmpty()) {
+                    Text("هنوز دادهٔ resolve‌شده با حداقل سه عامل خام برای هیچ گروهی ثبت نشده است.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    readinessRows.take(8).forEach { (key, count) ->
+                        val symbolPart = key.substringBefore("|h")
+                        val horizonPart = key.substringAfter("|h", "").substringBefore("|")
+                        val displaySymbol = when {
+                            symbolPart.contains("BTC", ignoreCase = true) -> "بیت‌کوین"
+                            symbolPart.contains("ETH", ignoreCase = true) -> "اتریوم"
+                            symbolPart.contains("سیلور") || symbolPart.contains("نقره") -> "سیلور"
+                            symbolPart.contains("عیار") || symbolPart.contains("طلا") -> "عیار"
+                            else -> symbolPart
+                        }
+                        val bar = (count.toFloat() / needed.toFloat()).coerceIn(0f, 1f)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("$displaySymbol · افق $horizonPart روز",
+                                style = MaterialTheme.typography.labelMedium)
+                            Text("$count / $needed",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (count >= needed) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        LinearProgressIndicator(progress = bar, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (pooledCounts.length() > 0) {
-                    Text("تجمیع امن در سطح نماد و افق", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                    pooledCounts.keys().asSequence().take(4).forEach { key ->
-                        Text("$key  ·  ${pooledCounts.optInt(key)}/$needed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                val regimesReady = stats.optInt("contexts_ready_for_training", 0)
+                Text("گروه‌های رژیمی آماده: $regimesReady",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("گروه‌های نماد/افق آمادهٔ ورود به اعتبارسنجی: $pooledReady",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
                 val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
                 if (archiveScanned > 0) {

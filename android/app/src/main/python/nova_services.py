@@ -959,7 +959,7 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             "contexts_ready_for_training": contexts_ready,
             "pooled_contexts_ready_for_training": pooled_contexts_ready,
             "contexts_below_minimum": {
-                key: count for key, count in resolved_context_counts.items()
+                key: count for key, count in eligible_context_counts.items()
                 if count < minimum_per_context
             },
             "eligible_for_outcome_learning": sum(eligible_symbol_horizon_counts.values()),

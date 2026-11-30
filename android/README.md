@@ -1,7 +1,15 @@
-# NOVA Android 15.16.0 — shared market news and adaptive learning
+# NOVA Android 15.17.0 — ranked research opportunities and conditional setups
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+## 15.17.0 — ranked opportunities and conditional setup plans
+
+- Added a four-asset research opportunity board, ranked by chart evidence, source quality, factor agreement and data freshness—not by a claimed win probability.
+- Each candidate exposes its conditional breakout trigger, ATR(14)-based invalidation level and two scenario targets. The trigger must occur after the last completed candle.
+- Bearish spot-market evidence is labelled as a reason to avoid a fresh long; NOVA does not turn it into an unsupported short.
+- Missing/stale data, extreme volatility, event risk, weak trend or insufficient factor agreement remain visible blockers. Existing BUY/SELL risk gates and read-only execution are unchanged.
+- Android package metadata: versionCode 200 / versionName 15.17.0.
 
 ## 15.16.0 — shared market news, adaptive learning and journal redesign
 

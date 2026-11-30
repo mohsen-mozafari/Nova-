@@ -1030,6 +1030,7 @@ private fun HomePage(
     val slots = listOf("عیار" to "عیار", "سیلور" to "سیلور", "بیت‌کوین" to "BTC", "اتریوم" to "ETH")
 
     MarketSessionStrip(marketSourcesJson)
+    if (payload != null) OpportunityBoard(payload)
 
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
@@ -1326,6 +1327,143 @@ private fun AnalysisPage(
     }
 }
 
+
+@Composable
+private fun OpportunityBoard(payload: JSONObject) {
+    val board = payload.optJSONObject("opportunity_board") ?: return
+    val rows = board.optJSONArray("ranked_assets") ?: JSONArray()
+    if (rows.length() == 0) return
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101713)),
+        border = BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.26f))
+    ) {
+        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("فرص قابل‌پیگیری بازار", style = MaterialTheme.typography.titleMedium)
+            Text(
+                board.optString("message"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "رتبه بر اساس قدرت شواهد و کیفیت داده است؛ درصد احتمال سود نیست.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val candidates = (0 until rows.length()).mapNotNull { index ->
+                rows.optJSONObject(index)
+            }.filter { it.optBoolean("eligible", false) }
+            if (candidates.isNotEmpty()) {
+                val best = candidates.first()
+                val unit = best.optString("price_unit").ifBlank { "" }
+                Text(
+                    "اولویت اول · " + best.optString("symbol") + " · " +
+                        opportunityStatusLabel(best.optString("status")),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(best.optString("reason"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "محرک ورود مشروط: " + opportunityNumber(best, "entry_trigger") + " " + unit,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard(
+                        "حد ابطال سناریو",
+                        opportunityNumber(best, "stop_loss") + " " + unit,
+                        Modifier.weight(1f)
+                    )
+                    MetricCard(
+                        "هدف اول",
+                        opportunityNumber(best, "target_1") + " " + unit,
+                        Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    "هدف دوم: " + opportunityNumber(best, "target_2") + " " + unit +
+                        " · RSI14: " + opportunityNumber(best, "rsi_14") +
+                        " · اولویت: " + opportunityNumber(best, "priority_score") + "/100",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    best.optString("trigger_rule") + "؛ " + best.optString("risk_rule"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!best.optBoolean("trade_approved")) {
+                    InfoCard(
+                        "این فقط سناریوی قابل‌پیگیری است؛ گیت نهایی خرید هنوز عبور نکرده و NOVA هیچ سفارشی ثبت نمی‌کند."
+                    )
+                } else {
+                    InfoCard(
+                        "کنترل پژوهشی عبور کرده است؛ همچنان فقط برای بررسی و پیپر است و سفارش واقعی ثبت نمی‌شود."
+                    )
+                }
+            } else {
+                InfoCard("اکنون هیچ ستاپ خریدی تمام شروط روند، مومنتوم، کیفیت و اجماع عوامل را ندارد.")
+            }
+            Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            Text("رتبه‌بندی چهار دارایی", style = MaterialTheme.typography.titleSmall)
+            for (index in 0 until rows.length()) {
+                val item = rows.optJSONObject(index) ?: continue
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        item.optInt("rank", index + 1).toString(),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            item.optString("symbol") + " · " + opportunityStatusLabel(item.optString("status")),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            item.optString("reason"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        opportunityNumber(item, "priority_score") + "/100",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (index < rows.length() - 1) Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            }
+        }
+    }
+}
+
+private fun opportunityStatusLabel(status: String): String = when (status) {
+    "APPROVED_RESEARCH" -> "گیت پژوهشی عبور کرد"
+    "WATCH_BREAKOUT" -> "قابل‌پیگیری · انتظار شکست"
+    "FORMING" -> "در حال شکل‌گیری"
+    "WEAK_CONFIRMATION" -> "اجماع عوامل ناکافی"
+    "BEARISH" -> "گرایش نزولی · عدم ورود تازه"
+    "BLOCKED_DATA" -> "دادهٔ نامعتبر یا کهنه"
+    "RISK_BLOCKED" -> "توقف به‌علت ریسک"
+    "INSUFFICIENT_HISTORY" -> "تاریخچه ناکافی"
+    "DEMO_ONLY" -> "دمو · غیرواقعی"
+    else -> "جهت روشن ندارد"
+}
+
+private fun opportunityNumber(item: JSONObject, key: String): String {
+    if (!item.has(key) || item.isNull(key)) return "—"
+    val value = item.optDouble(key, Double.NaN)
+    return if (value.isFinite()) {
+        String.format(java.util.Locale.US, "%,.2f", value)
+    } else {
+        "—"
+    }
+}
+
 @Composable
 private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
@@ -1359,6 +1497,7 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val selectedAsset = orderedAssets.firstOrNull { currentTab.second(it.optString("symbol")) }
     val readiness = payload.optJSONObject("data_readiness")
     val readinessMessage = readiness?.optString("message").orEmpty()
+    OpportunityBoard(payload)
 
     fun errorsFor(slot: String): String {
         val matches = (0 until marketErrors.length()).mapNotNull { index ->

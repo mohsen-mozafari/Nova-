@@ -412,16 +412,16 @@ private fun NovaApp() {
             onPrimary = Color(0xFF10231D),
             primaryContainer = Color(0xFF1C332B),
             onPrimaryContainer = Color(0xFFDDF5EC),
-            secondary = Color(0xFFB8C0CC),
+            secondary = Color(0xFFC4B49B),
             onSecondary = Color(0xFF20242B),
             tertiary = Color(0xFFE7C78D),
-            background = Color(0xFF000000),
+            background = Color(0xFF08110C),
             onBackground = Color(0xFFF2F3F5),
-            surface = Color(0xFF080808),
+            surface = Color(0xFF101A14),
             onSurface = Color(0xFFF2F3F5),
-            surfaceVariant = Color(0xFF111111),
+            surfaceVariant = Color(0xFF17251D),
             onSurfaceVariant = Color(0xFFADB4BE),
-            outline = Color(0xFF30343B),
+            outline = Color(0xFF395042),
             error = Color(0xFFFF7B83),
             errorContainer = Color(0xFF3A2025),
             onErrorContainer = Color(0xFFFFE8EA)
@@ -633,7 +633,7 @@ private fun NovaApp() {
                         Modifier.align(Alignment.CenterStart)
                             .fillMaxHeight()
                             .widthIn(max = 288.dp)
-                            .background(Color(0xFF090909), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                            .background(Color(0xFF121E17), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
                             .clickable { }
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 14.dp, vertical = 16.dp),
@@ -864,9 +864,9 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
     }
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2921)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-            Color.White.copy(alpha = 0.25f), Color(0xFF343A40), Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.25f), Color(0xFF425448), Color.White.copy(alpha = 0.06f)
         )))
     ) {
         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1034,7 +1034,7 @@ private fun HomePage(
 
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF121E17)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1669,7 +1669,7 @@ private fun MissingAssetCard(assetName: String, reason: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF121E17)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
     ) {
         Column(
@@ -1991,7 +1991,7 @@ private fun AssetResearchCard(asset: JSONObject) {
         colors = CardDefaults.cardColors(containerColor = Color(0xFF15181D)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
             Color.White.copy(alpha = 0.26f),
-            Color(0xFF343A40),
+            Color(0xFF425448),
             Color.White.copy(alpha = 0.06f)
         )))
     ) {
@@ -3820,7 +3820,7 @@ private fun NewsPage(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2921)),
                 border = BorderStroke(1.dp, Brush.linearGradient(listOf(
                     Color.White.copy(alpha = 0.22f),
                     Color(0x555FD4C5),

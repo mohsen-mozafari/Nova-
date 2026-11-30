@@ -3772,8 +3772,9 @@ private fun NewsPage(
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
     var showDiagnostics by remember(raw) { mutableStateOf(false) }
+    var showAllNews by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("خبرها از ناشران مستقیم و جست‌وجوی دامنه‌محور ایران و جهان جمع می‌شوند. خبر نامرتبط، ورزشی، آینده‌دار یا بدون زمان قابل‌اعتبارسنجی در امتیاز موتور وارد نمی‌شود؛ همین مجموعهٔ خبریِ فیلترشده در تحلیل دارایی نیز مصرف می‌شود. خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند.")
+    InfoCard("خبرهای ایران و منابع بین‌المللی جمع‌آوری و از نظر ارتباط با دارایی و زمان انتشار بررسی می‌شوند. وضعیت اتصال هر ناشر در انتهای همین صفحه قابل مشاهده است.")
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3814,7 +3815,8 @@ private fun NewsPage(
         // Headlines are deliberately shown before provider diagnostics. A long
         // Firecrawl timeout must never push successfully received RSS articles
         // below a wall of technical status text.
-        for (i in 0 until articles.length()) {
+        val visibleArticleCount = if (showAllNews) articles.length() else minOf(8, articles.length())
+        for (i in 0 until visibleArticleCount) {
             val item = articles.optJSONObject(i) ?: continue
             val imageUrl = item.safeText("image_url")
             val title = item.safeText("title", "عنوان خبر در دسترس نیست")
@@ -3849,6 +3851,12 @@ private fun NewsPage(
                         Text("بازکردن منبع اصلی")
                     }
                 }
+            }
+        }
+
+        if (articles.length() > 8) {
+            TextButton(onClick = { showAllNews = !showAllNews }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (showAllNews) "نمایش کمتر" else "نمایش " + (articles.length() - 8) + " خبر دیگر")
             }
         }
 

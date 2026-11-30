@@ -404,38 +404,48 @@ def relative_strength_factor(fund_df: pd.DataFrame, global_df: pd.DataFrame, loo
 
 def news_factor_crypto(currencies: list, label: str = "اخبار/احساسات بازار",
                         use_paid_cryptopanic: bool = False, as_of=None) -> FactorResult:
-    """News factor with a strict PIT branch for historical replay."""
+    """Score the same multi-publisher snapshot that the Android news tab displays."""
     try:
         from runtime_config import is_historical_mode
-        from news_analyzer import fetch_free_crypto_news, newsapi_sentiment_score
+        from news_analyzer import fetch_pit_news, news_event_score
+        asset = "eth" if any("ETH" in str(value).upper() for value in (currencies or [])) else "btc"
         if is_historical_mode():
-            from news_analyzer import fetch_pit_news
             articles = fetch_pit_news(as_of, assets=currencies, limit=100)
-            sentiment = newsapi_sentiment_score(articles, as_of=as_of)
-            return FactorResult(
-                label, sentiment["score"], 1.0 if sentiment.get("total_articles") else 0.0,
-                detail=f"PIT news: {sentiment['label']} ({sentiment['total_articles']} خبر)",
-                metadata={"quality": 0.9 if sentiment.get("total_articles") else 0.0,
-                          "news": articles.head(100).to_dict("records"),
-                          "source": "pit_event_store"},
+            source = "point_in_time_news_store"
+            source_counts = {}
+        else:
+            from mobile_research import news_snapshot
+            snapshot = news_snapshot(
+                asset, limit=40, include_firecrawl=False, as_of=as_of, enrich_images=False
             )
-        if use_paid_cryptopanic:
-            from news_analyzer import fetch_cryptopanic_posts, cryptopanic_sentiment_score
-            posts = fetch_cryptopanic_posts(currencies=currencies)
-            sentiment = cryptopanic_sentiment_score(posts, as_of=as_of)
-            return FactorResult(label, sentiment["score"], weight=1.0,
-                                 detail=f"{sentiment['label']} ({sentiment['total_posts']} پست بررسی شد)",
-                                 metadata={"quality": 0.9 if sentiment.get("total_posts") else 0.0,
-                                           "news": posts.head(100).to_dict("records")})
+            articles = pd.DataFrame(snapshot.get("articles") or [])
+            source = "shared_android_news_snapshot"
+            source_counts = snapshot.get("source_counts") or {}
+        result = news_event_score(articles, target=asset, as_of=as_of)
+        count = int(result.get("article_count") or 0)
+        score = result.get("score")
+        eligible = count >= 2 and score is not None and float(result.get("coverage", 0.0)) >= 0.15
+        detail = (
+            f"{result.get('label', 'بدون خبر مرتبط')} · {count} خبر معتبر و تازه"
+            if eligible else
+            f"پوشش خبری ناکافی ({count} خبر معتبر از حداقل ۲ خبر لازم)؛ این عامل از امتیاز جهت‌دار حذف شد."
+        )
+        return FactorResult(
+            label, float(score or 0.0), 1.0 if eligible else 0.0, detail,
+            {
+                "quality": float(result.get("coverage", 0.0)) if eligible else 0.0,
+                "news": result, "source": source, "source_counts": source_counts,
+                "status": "eligible" if eligible else "insufficient_relevant_news",
+                "minimum_articles": 2,
+            },
+        )
+    except Exception as exc:
+        return FactorResult(
+            label, 0.0, 0.0, f"اخبار در دسترس نبود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "unavailable"},
+        )
 
-        articles = fetch_free_crypto_news(currencies=currencies, as_of=as_of)
-        sentiment = newsapi_sentiment_score(articles, as_of=as_of)
-        return FactorResult(label, sentiment["score"], weight=1.0,
-                             detail=f"{sentiment['label']} ({sentiment['total_articles']} خبر رایگان RSS بررسی شد)",
-                             metadata={"quality": 0.9 if sentiment.get("total_articles") else 0.0,
-                                       "news": articles.head(100).to_dict("records")})
-    except Exception as e:
-        return FactorResult(label, 0.0, weight=0.0, detail=f"در دسترس نبود: {e}", metadata={"quality": 0.0})
+
 
 
 def order_book_factor(nobitex_symbol: str, label: str = "فشار عمق بازار", use_rolling: bool = True) -> FactorResult:
@@ -524,27 +534,49 @@ def nav_premium_factor(fund_df: pd.DataFrame, label: str = "صرف/کسر NAV") 
     return FactorResult(label,score,1.2,f"صرف/کسر فعلی نسبت به NAV: {premium:+.2f}%",{"quality":.9,"premium_pct":premium})
 
 def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طلا/نقره و کلان", as_of=None) -> FactorResult:
+    """Use the shared Iran + global publisher snapshot shown in the news tab."""
     try:
         from runtime_config import is_historical_mode
-        from news_analyzer import fetch_metals_macro_news, news_event_score, fetch_pit_news
-        if is_historical_mode():
-            a = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
-            source_name = "pit_event_store"
-        else:
-            a = fetch_metals_macro_news(asset_keywords)
-            source_name = "publisher-filtered RSS"
+        from news_analyzer import fetch_pit_news, news_event_score
         target_asset = "silver" if "نقر" in label.lower() or "silver" in label.lower() else "gold"
-        r = news_event_score(a, target_asset, as_of=as_of)
-        count = int(r.get("article_count") or 0)
-        score = r.get("score")
-        eligible = count >= 2 and score is not None and float(r.get("coverage", 0.0)) >= 0.15
-        weight = 1.0 if eligible else 0.0
-        detail = f"{r['label']} | {r['event_summary']} | {count} خبر اقتصادی مرتبط از {len(a) if a is not None else 0} نتیجه"
-        return FactorResult(label, float(score or 0.0), weight, detail,
-            {"quality":float(r.get("coverage",0.0)) if eligible else 0.0,
-             "news":r,"source":source_name,"status":"eligible" if eligible else "insufficient_relevant_news"})
+        if is_historical_mode():
+            articles = fetch_pit_news(as_of, assets=[target_asset], limit=100)
+            source = "point_in_time_news_store"
+            source_counts = {}
+        else:
+            from mobile_research import news_snapshot
+            snapshot = news_snapshot(
+                target_asset, limit=40, include_firecrawl=False, as_of=as_of, enrich_images=False
+            )
+            articles = pd.DataFrame(snapshot.get("articles") or [])
+            source = "shared_android_news_snapshot"
+            source_counts = snapshot.get("source_counts") or {}
+        result = news_event_score(articles, target_asset, as_of=as_of)
+        count = int(result.get("article_count") or 0)
+        score = result.get("score")
+        eligible = count >= 2 and score is not None and float(result.get("coverage", 0.0)) >= 0.15
+        detail = (
+            f"{result.get('label', 'بدون خبر مرتبط')} · {result.get('event_summary', '')} · {count} خبر معتبر"
+            if eligible else
+            f"پوشش خبری ناکافی ({count} خبر معتبر از حداقل ۲ خبر لازم)؛ عامل خبر در پیشنهاد جهت‌دار استفاده نشد."
+        )
+        return FactorResult(
+            label, float(score or 0.0), 1.0 if eligible else 0.0, detail,
+            {
+                "quality": float(result.get("coverage", 0.0)) if eligible else 0.0,
+                "news": result, "source": source, "source_counts": source_counts,
+                "status": "eligible" if eligible else "insufficient_relevant_news",
+                "minimum_articles": 2,
+            },
+        )
     except Exception as exc:
-        return FactorResult(label, 0.0, 0.0, f"اخبار در دسترس نبود: {type(exc).__name__}", {"quality": 0.0,"status":"unavailable"})
+        return FactorResult(
+            label, 0.0, 0.0, f"اخبار در دسترس نبود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "unavailable"},
+        )
+
+
+
 
 def cross_market_premium_factor(series: pd.Series, label="واگرایی قیمت ریالی/تتری") -> FactorResult:
     s=pd.to_numeric(series,errors="coerce").dropna()

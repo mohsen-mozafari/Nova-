@@ -1,7 +1,18 @@
-# NOVA Android 15.15.7 — learning memory and release reliability
+# NOVA Android 15.16.0 — shared market news and adaptive learning
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+## 15.16.0 — shared market news, adaptive learning and journal redesign
+
+- The Android news tab and market-analysis engine now consume the same asset-filtered Iran + international publisher snapshot.
+- Added first-class USD/DXY news filtering, per-asset BTC/ETH news filters, additional Iranian and international publishers, and visible low-volume warnings.
+- News evidence is passed to the factor engine only after relevance and timestamp filtering; fewer than two valid headlines leaves the news factor inactive.
+- Learning trains regime-specific champions plus a separately validated symbol+horizon pooled fallback, reducing fragmentation without mixing another asset or silently borrowing a different regime's weights.
+- Default learning threshold is 100 resolved real outcomes per symbol/horizon; promotion still requires chronological holdout, embargo, cost-aware evaluation and baseline superiority.
+- The hamburger menu is compact and right-anchored in the Persian layout; the tools page no longer repeats the primary Analysis and News tabs.
+- The decision journal is reorganized around outcome status, learning progress, manual outcome entry and model evaluation.
+- Android package metadata: versionCode 199 / versionName 15.16.0.
 
 ## 15.15.7 — learning memory and release reliability
 

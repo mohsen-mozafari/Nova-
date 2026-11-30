@@ -107,6 +107,50 @@ def test_news_snapshot_preserves_three_iranian_and_three_global_publishers(monke
     assert expected.issubset({item["source"] for item in result["articles"]})
     assert result["iranian_sources_present"] == 3
     assert result["international_sources_present"] == 3
+    assert all("available_at" in item and "ingested_at" in item for item in result["articles"])
+
+
+def test_news_snapshot_supports_dollar_filter_and_reports_low_coverage(monkeypatch):
+    news_analyzer = _load_android_module("news_analyzer", "news_analyzer.py")
+    mobile_research = _load_android_module("mobile_research", "mobile_research.py")
+    iran = _news_frame("IRNA", "دلار آزاد")
+    iran.loc[0, "title"] = "دلار آزاد در بازار تهران افزایش یافت"
+    iran.loc[0, "description"] = "نرخ دلار و معاملات بازار ارز تغییر کرد."
+    monkeypatch.setattr(news_analyzer, "fetch_iran_market_news", lambda *a, **k: iran.copy())
+    monkeypatch.setattr(news_analyzer, "fetch_metals_macro_news", lambda *a, **k: pd.DataFrame())
+    result = mobile_research.news_snapshot("usd", 40, enrich_images=False)
+    assert result["asset"] == "usd"
+    assert result["count"] == 1
+    assert "حداقل ۲ خبر" in result["message"]
+    assert result["filters"]["target_asset"] == "usd"
+
+
+def test_news_factors_use_the_same_snapshot_as_the_news_tab(monkeypatch):
+    multi_factor = _load_android_module("multi_factor", "multi_factor.py")
+    mobile_research = _load_android_module("mobile_research", "mobile_research.py")
+    now = pd.Timestamp.now(tz="UTC").isoformat()
+    calls = []
+    articles = [
+        {"title": "Gold price rises as dollar weakens",
+         "description": "Gold market demand and bullion prices move higher.",
+         "source": "Reuters", "published_at": now, "available_at": now, "ingested_at": now,
+         "url": "https://example.test/gold"},
+        {"title": "Gold ETF inflows increase",
+         "description": "Gold market prices and investment demand rise.",
+         "source": "IRNA", "published_at": now, "available_at": now, "ingested_at": now,
+         "url": "https://example.test/gold-2"},
+    ]
+    def snapshot(asset, **kwargs):
+        calls.append(asset)
+        return {"asset": asset, "articles": articles, "source_counts": {"IRNA": 1, "Reuters": 1}}
+    monkeypatch.setattr(mobile_research, "news_snapshot", snapshot)
+    gold_factor = multi_factor.news_factor_metals(["gold"], label="اخبار طلا", as_of=None)
+    btc_factor = multi_factor.news_factor_crypto(["BTC"], as_of=None)
+    assert calls == ["gold", "btc"]
+    assert gold_factor.metadata["source"] == "shared_android_news_snapshot"
+    assert btc_factor.metadata["source"] == "shared_android_news_snapshot"
+    assert gold_factor.weight > 0
+    assert btc_factor.weight == 0
 
 
 def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):

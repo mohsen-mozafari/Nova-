@@ -882,12 +882,18 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None, asset="all"
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
     asset_key = str(asset or "all").lower()
     selected = {
-        "gold": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council"},
-        "silver": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute"},
-        "crypto": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
-        "btc": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
-        "eth": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block", "CNBC", "MarketWatch", "Bloomberg"},
-        "usd": {"Reuters", "Investing.com", "CNBC", "MarketWatch", "Bloomberg", "Financial Times", "Yahoo Finance"},
+        "gold": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council",
+                 "CNBC", "MarketWatch", "Bloomberg", "Financial Times"},
+        "silver": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute",
+                   "CNBC", "MarketWatch", "Bloomberg", "Financial Times"},
+        "crypto": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                   "CNBC", "MarketWatch", "Bloomberg"},
+        "btc": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"},
+        "eth": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"},
+        "usd": {"Reuters", "Investing.com", "CNBC", "MarketWatch", "Bloomberg",
+                "Financial Times", "Yahoo Finance"},
     }.get(asset_key, set(FOREIGN_NEWS_PUBLISHERS))
     publishers = {name: domain for name, domain in FOREIGN_NEWS_PUBLISHERS.items() if name in selected}
     keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))

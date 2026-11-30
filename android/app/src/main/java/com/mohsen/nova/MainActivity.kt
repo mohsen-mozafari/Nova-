@@ -3468,7 +3468,7 @@ private fun NewsPage(
 ) {
     var showDiagnostics by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("خبرها از ناشران مستقیم و جست‌وجوی دامنه‌محور ایران و جهان جمع می‌شوند. خبر نامرتبط، ورزشی، آینده‌دار یا بدون زمان قابل‌اعتبارسنجی در امتیاز موتور وارد نمی‌شود؛ همین مجموعهٔ خبریِ فیلترشده در تحلیل دارایی نیز مصرف می‌شود.")
+    InfoCard("خبرها از ناشران مستقیم و جست‌وجوی دامنه‌محور ایران و جهان جمع می‌شوند. خبر نامرتبط، ورزشی، آینده‌دار یا بدون زمان قابل‌اعتبارسنجی در امتیاز موتور وارد نمی‌شود؛ همین مجموعهٔ خبریِ فیلترشده در تحلیل دارایی نیز مصرف می‌شود. خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند.")
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3478,6 +3478,7 @@ private fun NewsPage(
         FilterChip(selected = asset == "silver", onClick = { setAsset("silver") }, label = { Text("نقره") })
         FilterChip(selected = asset == "btc", onClick = { setAsset("btc") }, label = { Text("بیت‌کوین") })
         FilterChip(selected = asset == "eth", onClick = { setAsset("eth") }, label = { Text("اتریوم") })
+        FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
         FilterChip(selected = asset == "usd", onClick = { setAsset("usd") }, label = { Text("دلار") })
     }
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }

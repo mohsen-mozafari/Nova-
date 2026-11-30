@@ -48,3 +48,33 @@ def test_firecrawl_requires_key_and_valid_url(monkeypatch):
         pass
     else:
         raise AssertionError("Non-http URLs must be refused")
+
+
+
+def test_news_intelligence_summary_groups_duplicate_event_coverage():
+    articles = [
+        {
+            "title": "Fed cuts interest rate as gold price rallies",
+            "description": "The Federal Reserve announces a rate cut.",
+            "published_at": "2026-11-30T08:00:00Z",
+            "source": "Reuters",
+            "url": "https://example.com/reuters",
+        },
+        {
+            "title": "Fed cuts interest rate as gold price rallies",
+            "description": "The Federal Reserve announces a rate cut.",
+            "published_at": "2026-11-30T08:20:00Z",
+            "source": "MarketWatch",
+            "url": "https://example.com/marketwatch",
+        },
+    ]
+    summary = mobile_research._news_intelligence_summary(articles)
+    assert summary["status"] == "ok"
+    assert summary["calibrated"] is False
+    assert summary["article_count"] == 2
+    assert summary["event_count"] == 1
+    event = summary["top_events"][0]
+    assert event["article_count"] == 2
+    assert event["unique_sources"] == 2
+    assert "GOLD" in event["asset_impact"]
+    assert "احتمال سود" in summary["warning"]

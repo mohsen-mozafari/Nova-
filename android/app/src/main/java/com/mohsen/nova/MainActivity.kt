@@ -3626,8 +3626,6 @@ private fun JSONObject.safeText(key: String, fallback: String = ""): String {
     return if (text.isEmpty() || text.equals("null", ignoreCase = true)) fallback else text
 }
 
-@Composable
-
 private fun newsAssetLabel(key: String): String = when (key) {
     "GOLD" -> "طلا"
     "SILVER" -> "نقره"
@@ -3812,6 +3810,7 @@ private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
     }
 }
 
+@Composable
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit

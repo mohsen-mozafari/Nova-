@@ -3678,7 +3678,7 @@ private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
                         color = Color(0xFFB9D5C7))
                 }
                 Text(
-                    if (status == "ok") "\${intelligence.optInt("event_count")} رویداد"
+                    if (status == "ok") "${intelligence.optInt("event_count")} رویداد"
                     else "تحلیل در دسترس نیست",
                     style = MaterialTheme.typography.labelMedium,
                     color = Color(0xFFA9E3C7)
@@ -3694,12 +3694,17 @@ private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
                 )
             } else {
                 Text(
-                    "\${intelligence.optInt("article_count")} تیتر به \${intelligence.optInt("event_count")} رویداد گروه‌بندی شد؛ تکرار یک خبر از چند ناشر به‌عنوان چند رویداد مستقل شمرده نمی‌شود.",
+                    "${intelligence.optInt("article_count")} تیتر به ${intelligence.optInt("event_count")} رویداد گروه‌بندی شد؛ تکرار یک خبر از چند ناشر به‌عنوان چند رویداد مستقل شمرده نمی‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFFD5E0D9)
                 )
                 Text("اثر موضوعی تخمینی روی دارایی‌ها",
                     style = MaterialTheme.typography.titleSmall, color = Color(0xFFE4F3E9))
+                if (asset == "usd") {
+                    Text("برای فیلتر دلار، این نما اثر رویدادهای کلان بر طلا، نقره، بیت‌کوین و اتریوم را نشان می‌دهد؛ امتیاز مستقیم و کالیبره‌شدهٔ DXY نیست.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB9D5C7))
+                }
                 for (key in selectedAssets) {
                     val value = impacts.optDouble(key, Double.NaN)
                     if (!value.isFinite()) continue
@@ -3743,7 +3748,7 @@ private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
                         Text(headline.ifBlank { labels.joinToString(" · ") },
                             style = MaterialTheme.typography.bodySmall, color = Color(0xFFF0F5F1))
                         Text(
-                            "\${labels.joinToString(" · ")}  |  \${event.optInt("article_count")} تیتر · \${event.optInt("unique_sources")} ناشر",
+                            "${labels.joinToString(" · ")}  |  ${event.optInt("article_count")} تیتر · ${event.optInt("unique_sources")} ناشر",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color(0xFFB9D5C7)
                         )

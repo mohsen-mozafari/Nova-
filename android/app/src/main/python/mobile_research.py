@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 import re
+import copy
+from threading import RLock
 import time
 import json
 from datetime import datetime, timezone
@@ -17,6 +19,9 @@ FIRECRAWL_SCRAPE_URL = "https://api.firecrawl.dev/v2/scrape"
 GITHUB_RELEASES_URL = "https://api.github.com/repos/mohsen-mozafari/Nova-/releases?per_page=20"
 _CACHE = {}
 _CACHE_SECONDS = 180
+_NEWS_SNAPSHOT_CACHE = {}
+_NEWS_SNAPSHOT_CACHE_SECONDS = 60
+_NEWS_SNAPSHOT_CACHE_LOCK = RLock()
 _WEB_SEARCH_CACHE = {}
 _WEB_SEARCH_CACHE_SECONDS = 900
 
@@ -323,6 +328,20 @@ def news_snapshot(
     if asset_key not in {"all", "gold", "silver", "crypto", "btc", "eth", "usd"}:
         asset_key = "all"
 
+    cache_as_of = str(as_of.isoformat()) if hasattr(as_of, "isoformat") else str(as_of or "live")
+    cache_key = (asset_key, limit, bool(include_firecrawl), cache_as_of)
+    now = time.monotonic()
+    with _NEWS_SNAPSHOT_CACHE_LOCK:
+        cached_entry = _NEWS_SNAPSHOT_CACHE.get(cache_key)
+        cached = copy.deepcopy(cached_entry[1]) if (
+            cached_entry and now - cached_entry[0] < _NEWS_SNAPSHOT_CACHE_SECONDS
+        ) else None
+    if cached is not None:
+        if enrich_images and cached.get("articles"):
+            _enrich_missing_article_images(cached["articles"], max_lookup=min(6, limit))
+        cached["cached"] = True
+        return cached
+
     asset_queries = {
         "gold": "gold price bullion XAU ETF central bank purchases inflation Federal Reserve geopolitics",
         "silver": "silver price XAG ETF industrial demand solar panels supply deficit precious metals",
@@ -354,23 +373,26 @@ def news_snapshot(
         calls.append(("Direct crypto RSS", lambda: news_analyzer.fetch_free_crypto_news(
             currencies, limit=limit, as_of=as_of)))
 
-    for group, fn in calls:
-        try:
-            frame = fn()
-            if frame is not None:
-                source_status.extend(list(getattr(frame, "attrs", {}).get("provider_status") or []))
-                if not frame.empty:
-                    mask = frame.apply(
-                        lambda row: news_analyzer.is_market_economic_news(
-                            row.get("title", ""), row.get("description", ""), target=asset_key
-                        ),
-                        axis=1,
-                    )
-                    filtered = frame.loc[mask].copy()
-                    filtered.attrs.update(getattr(frame, "attrs", {}) or {})
-                    frames.append(filtered)
-        except Exception as exc:
-            errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
+    # Independent publisher groups run concurrently with a hard three-worker cap.
+    with ThreadPoolExecutor(max_workers=min(3, len(calls))) as executor:
+        futures = [(group, executor.submit(fn)) for group, fn in calls]
+        for group, future in futures:
+            try:
+                frame = future.result()
+                if frame is not None:
+                    source_status.extend(list(getattr(frame, "attrs", {}).get("provider_status") or []))
+                    if not frame.empty:
+                        mask = frame.apply(
+                            lambda row: news_analyzer.is_market_economic_news(
+                                row.get("title", ""), row.get("description", ""), target=asset_key
+                            ),
+                            axis=1,
+                        )
+                        filtered = frame.loc[mask].copy()
+                        filtered.attrs.update(getattr(frame, "attrs", {}) or {})
+                        frames.append(filtered)
+            except Exception as exc:
+                errors.append({"source_group": group, "error": f"{type(exc).__name__}: {exc}"[:300]})
 
     firecrawl_count = 0
     firecrawl_status = "not_configured"
@@ -458,12 +480,12 @@ def news_snapshot(
     if not records:
         message = "از هیچ منبعی خبر مرتبط دریافت نشد. وضعیت هر ناشر و خطاهای منابع را در گزارش بررسی کن."
     elif len(records) < 2:
-        message = "برای این فیلتر فقط یک خبر مرتبط پیدا شد؛ پوشش برای تحلیل خبری جهت‌دار کافی نیست. خبر موجود نمایش داده می‌شود، اما عامل خبر در موتور با وزن صفر می‌ماند."
+        message = "برای این فیلتر فقط یک خبر مرتبط از حداقل ۲ خبر لازم پیدا شد؛ پوشش برای تحلیل خبری جهت‌دار کافی نیست. خبر موجود نمایش داده می‌شود، اما عامل خبر در موتور با وزن صفر می‌ماند."
     elif missing:
         message = "خبر دریافت شده، اما تعدادی از ناشران برای این موضوع خبر مرتبط نداشتند یا پاسخ ندادند."
     else:
         message = ""
-    return {
+    result = {
         "asset": asset_key,
         "articles": records,
         "count": len(records),
@@ -488,6 +510,10 @@ def news_snapshot(
             "filter_method": "asset-specific keywords + financial context + independent publisher status",
         },
     }
+    result["cached"] = False
+    with _NEWS_SNAPSHOT_CACHE_LOCK:
+        _NEWS_SNAPSHOT_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(result))
+    return result
 
 
 def market_sources_snapshot() -> dict:

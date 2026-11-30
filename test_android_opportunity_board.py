@@ -139,3 +139,19 @@ def test_opportunity_board_ranks_eligible_setups_above_non_candidates():
     assert board["ranked_assets"][1]["symbol"] == "BTC"
     assert board["candidate_count"] == 2
     assert board["score_is_probability"] is False
+
+
+def test_synthetic_history_never_becomes_a_real_opportunity():
+    services = _services()
+    report, research, decision = _report()
+    report.metadata["is_synthetic"] = True
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="BUY",
+    )
+    assert setup["status"] == "DEMO_ONLY"
+    assert setup["eligible"] is False
+    assert setup["entry_trigger"] is None

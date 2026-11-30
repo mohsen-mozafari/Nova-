@@ -3601,6 +3601,141 @@ private fun JSONObject.safeText(key: String, fallback: String = ""): String {
 }
 
 @Composable
+
+private fun newsAssetLabel(key: String): String = when (key) {
+    "GOLD" -> "طلا"
+    "SILVER" -> "نقره"
+    "BTC" -> "بیت‌کوین"
+    "ETH" -> "اتریوم"
+    else -> key
+}
+
+private fun newsEventTypeLabel(key: String): String = when (key) {
+    "rates" -> "نرخ بهره"
+    "inflation" -> "تورم"
+    "employment" -> "اشتغال"
+    "geopolitics" -> "ریسک ژئوپلیتیک"
+    "crypto_regulation" -> "مقررات رمزارز"
+    "energy" -> "انرژی"
+    "iran_fx" -> "ارز ایران"
+    "precious_metals" -> "فلزات گران‌بها"
+    else -> key
+}
+
+@Composable
+private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
+    val status = intelligence.safeText("status", "unavailable")
+    val events = intelligence.optJSONArray("top_events") ?: JSONArray()
+    val impacts = intelligence.optJSONObject("asset_impact") ?: JSONObject()
+    val selectedAssets = when (asset) {
+        "gold" -> listOf("GOLD")
+        "silver" -> listOf("SILVER")
+        "btc" -> listOf("BTC")
+        "eth" -> listOf("ETH")
+        "crypto" -> listOf("BTC", "ETH")
+        else -> listOf("GOLD", "SILVER", "BTC", "ETH")
+    }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF10231D)),
+        border = BorderStroke(1.dp, Color(0xFF83C8AD).copy(alpha = 0.42f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("هوش رویدادهای خبری", style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFE4F3E9))
+                    Text("تجمیع تیترهای تکراری و بررسی نوع رویداد",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB9D5C7))
+                }
+                Text(
+                    if (status == "ok") "\${intelligence.optInt("event_count")} رویداد"
+                    else "تحلیل در دسترس نیست",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFA9E3C7)
+                )
+            }
+            if (status != "ok" || events.length() == 0) {
+                Text(
+                    intelligence.safeText("error").ifBlank {
+                        "برای این فیلتر رویداد قابل‌تجمیعی شناسایی نشد."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD5E0D9)
+                )
+            } else {
+                Text(
+                    "\${intelligence.optInt("article_count")} تیتر به \${intelligence.optInt("event_count")} رویداد گروه‌بندی شد؛ تکرار یک خبر از چند ناشر به‌عنوان چند رویداد مستقل شمرده نمی‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD5E0D9)
+                )
+                Text("اثر موضوعی تخمینی روی دارایی‌ها",
+                    style = MaterialTheme.typography.titleSmall, color = Color(0xFFE4F3E9))
+                for (key in selectedAssets) {
+                    val value = impacts.optDouble(key, Double.NaN)
+                    if (!value.isFinite()) continue
+                    val magnitude = kotlin.math.abs(value).toFloat().coerceIn(0f, 1f)
+                    val direction = when {
+                        value >= 0.12 -> "هم‌جهت مثبت"
+                        value <= -0.12 -> "هم‌جهت منفی"
+                        else -> "خنثی / ضعیف"
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(newsAssetLabel(key), style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFF0F5F1))
+                            LinearProgressIndicator(
+                                progress = magnitude,
+                                modifier = Modifier.fillMaxWidth().height(5.dp),
+                                color = if (value >= 0) Color(0xFF83D5AD) else Color(0xFFE7A09A),
+                                trackColor = Color(0xFF345046)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(String.format(java.util.Locale.US, "%+.2f", value),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (value >= 0) Color(0xFF9DE0BA) else Color(0xFFF2A6A0))
+                            Text(direction, style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFC5D9CE))
+                        }
+                    }
+                }
+                Divider(color = Color(0xFF426353))
+                Text("رویدادهای اثرگذار", style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFFE4F3E9))
+                for (index in 0 until minOf(events.length(), 3)) {
+                    val event = events.optJSONObject(index) ?: continue
+                    val headlines = event.optJSONArray("headlines") ?: JSONArray()
+                    val headline = headlines.optJSONObject(0)?.safeText("title").orEmpty()
+                    val types = event.optJSONArray("event_types") ?: JSONArray()
+                    val labels = (0 until types.length()).map { newsEventTypeLabel(types.optString(it)) }
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(headline.ifBlank { labels.joinToString(" · ") },
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFFF0F5F1))
+                        Text(
+                            "\${labels.joinToString(" · ")}  |  \${event.optInt("article_count")} تیتر · \${event.optInt("unique_sources")} ناشر",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFB9D5C7)
+                        )
+                    }
+                    if (index < minOf(events.length(), 3) - 1) Divider(color = Color(0xFF345046))
+                }
+            }
+            Text(
+                intelligence.safeText("warning").ifBlank {
+                    "این برآورد قاعده‌محور و آزمایشی است؛ احتمال سود، پیش‌بینی قیمت یا مجوز معامله نیست."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFE6D3A9)
+            )
+        }
+    }
+}
+
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
@@ -3642,6 +3777,8 @@ private fun NewsPage(
             Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val intelligence = payload.optJSONObject("intelligence") ?: JSONObject()
+        NewsIntelligenceCard(intelligence, asset)
 
         // Headlines are deliberately shown before provider diagnostics. A long
         // Firecrawl timeout must never push successfully received RSS articles

@@ -1,4 +1,4 @@
-# NOVA V15.15.7 — Research Engine + Android Liquid Glass UI
+# NOVA V15.17.0 — Research Engine + Ranked Android Opportunities
 
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)

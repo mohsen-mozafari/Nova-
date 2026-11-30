@@ -59,6 +59,19 @@ def test_english_sports_news_is_rejected_even_with_gold_mention():
     )
 
 
+def test_usd_filter_keeps_only_explicit_dollar_and_fx_headlines():
+    assert news_analyzer.is_market_economic_news(
+        "دلار آزاد پس از تصمیم بانک مرکزی تغییر کرد",
+        "شاخص دلار و نرخ ارز در بازارهای مالی نوسان داشتند.",
+        target="usd",
+    )
+    assert not news_analyzer.is_market_economic_news(
+        "Bitcoin rises after spot ETF inflows",
+        "Crypto market volume increases.",
+        target="usd",
+    )
+
+
 def test_general_non_economic_news_is_rejected():
     assert not news_analyzer.is_market_economic_news(
         "Local arts festival opens this weekend",

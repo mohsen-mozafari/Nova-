@@ -215,7 +215,7 @@ private fun NovaApp() {
     var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
     var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
     var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", true)) }
-    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "120")) }
+    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "100")) }
 
     var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
     var healthTimeout by remember { mutableStateOf(NovaLocalStorage.string(context, "health_timeout", "5")) }
@@ -630,32 +630,48 @@ private fun NovaApp() {
                         .clickable { showMorePages = false }
                 ) {
                     Column(
-                        Modifier.align(Alignment.CenterEnd)
+                        Modifier.align(Alignment.CenterStart)
                             .fillMaxHeight()
-                            .widthIn(max = 320.dp)
+                            .widthIn(max = 288.dp)
                             .background(Color(0xFF090909), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
                             .clickable { }
                             .verticalScroll(rememberScrollState())
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 14.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        Text("منوی NOVA", style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary)
-                        Text("بخش موردنظرت را انتخاب کن", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("NOVA", style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.primary)
+                                Text("دسترسی سریع", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { showMorePages = false }) { Text("بستن") }
+                        }
                         Divider(color = MaterialTheme.colorScheme.outline)
-                        NovaPage.values().forEach { target ->
+                        NovaPage.values().filter { it !in primaryPages }.forEach { target ->
                             Surface(
-                                modifier = Modifier.fillMaxWidth().clickable {
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable {
                                     page = target
                                     showMorePages = false
                                 },
                                 color = if (page == target) MaterialTheme.colorScheme.primaryContainer else Color(0xFF121212),
-                                shape = RoundedCornerShape(12.dp)
+                                shape = RoundedCornerShape(11.dp)
                             ) {
-                                Text(target.label, Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-                                    color = if (page == target) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurface)
+                                Row(
+                                    Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(target.label, style = MaterialTheme.typography.bodyMedium,
+                                        color = if (page == target) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurface)
+                                    Text("›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -1150,8 +1166,6 @@ private fun ToolsPage(onNavigate: (NovaPage) -> Unit) {
     Text("همهٔ بخش‌های برنامه از این صفحه در دسترس‌اند؛ هیچ ابزار اصلی در منوی مخفی جا نمانده است.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     val features = listOf(
-        FeatureEntry(NovaPage.ANALYSIS, "تحلیل چهار دارایی", "خروجی چندعاملی، افق‌ها، مدل‌ها و گیت‌های ریسک", "◈"),
-        FeatureEntry(NovaPage.NEWS, "مرکز اخبار", "خبرهای ایران، جهان، طلا، نقره و رمزارز", "▤"),
         FeatureEntry(NovaPage.WEB, "جست‌وجوی وب", "پژوهش صفحه‌ها و شواهد بیرونی با Firecrawl", "⌕"),
         FeatureEntry(NovaPage.BACKTEST, "بک‌تست", "آزمون تاریخی، هزینه و گزارش عملکرد", "▥"),
         FeatureEntry(NovaPage.JOURNAL, "دفتر و یادگیری", "تصمیم‌ها، نتیجه‌ها، بازخورد و چرخهٔ یادگیری", "▧"),
@@ -2891,130 +2905,239 @@ private fun JournalPage(
     minSamples: String, setMinSamples: (String) -> Unit,
     busy: Boolean, onLoad: () -> Unit, onSave: () -> Unit, onLearn: () -> Unit
 ) {
-    val journalRoot = remember(journal) { try { JSONObject(journal) } catch (_: Exception) { JSONObject() } }
+    val journalRoot = remember(journal) {
+        try { JSONObject(journal) } catch (_: Exception) { JSONObject() }
+    }
     val entries = journalRoot.optJSONArray("entries") ?: JSONArray()
-    val journalSummary = journalRoot.optJSONObject("summary") ?: JSONObject()
-    val learningRoot = remember(learning) { try { JSONObject(learning) } catch (_: Exception) { JSONObject() } }
+    val summary = journalRoot.optJSONObject("summary") ?: JSONObject()
+    val learningRoot = remember(learning) {
+        try { JSONObject(learning) } catch (_: Exception) { JSONObject() }
+    }
     val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
     val stats = learningResult.optJSONObject("journal_stats") ?: JSONObject()
     val backfill = learningResult.optJSONObject("archive_backfill") ?: JSONObject()
     val learner = learningResult.optJSONObject("learning") ?: JSONObject()
     val total = stats.optInt("total_observations", entries.length())
-    val resolved = stats.optInt("resolved_observations", journalSummary.optInt("resolved", 0))
+    val resolved = stats.optInt("resolved_observations", summary.optInt("resolved", 0))
     val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
-    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 120)
-    val learnerStatus = learner.optString("status", "")
+    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 100)
+    val pooledReady = stats.optInt("pooled_contexts_ready_for_training", 0)
+    val pooledCounts = stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject()
     val contextCounts = stats.optJSONObject("resolved_context_counts") ?: JSONObject()
-    val contextsReady = stats.optInt("contexts_ready_for_training", learner.optInt("contexts_ready", 0))
-    Text("دفتر تصمیم‌ها و چرخهٔ یادگیری", style = MaterialTheme.typography.titleLarge)
-    Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-        Text("بارگذاری و تازه‌سازی دفتر تصمیم‌ها")
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("مشاهده‌های ثبت‌شده", total.toString(), Modifier.weight(1f))
-        MetricCard("نتیجهٔ واقعی ثبت‌شده", resolved.toString(), Modifier.weight(1f))
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        MetricCard("در انتظار سررسید", unresolvedCount.toString(), Modifier.weight(1f))
-        MetricCard("بازیابی امن از آرشیو", backfill.optInt("imported", 0).toString(), Modifier.weight(1f))
-    }
-    if (journalRoot.optString("error").isNotBlank()) {
-        InfoCard("خطای دفتر: ${journalRoot.optString("error")}")
-    }
-    if (contextCounts.length() > 0) {
-        val contextSummary = contextCounts.keys().asSequence().take(8).map { key ->
-            "$key: ${contextCounts.optInt(key)}/$needed"
-        }.joinToString(" · ")
-        Text(
-            "نمونهٔ نتیجه‌دار در هر زمینه · گروه‌های آماده: $contextsReady/${contextCounts.length()}",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(contextSummary, style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    if (learning.isNotBlank()) {
-        when (learnerStatus) {
-            "insufficient_data" -> InfoCard(
-                "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده است. برای شروع ارزیابی هر context، حداقل $needed نتیجهٔ مستقل لازم است؛ context یعنی نماد، افق زمانی و رژیم بازار. مشاهده‌های ثبت‌شده تا سررسید واقعی در حافظه می‌مانند و هیچ نتیجهٔ ساختگی برای پرکردن حد نصاب تولید نمی‌شود."
-            )
-            "insufficient_context_data" -> InfoCard(
-                "نتیجه‌های واقعی بین چند نماد/افق/رژیم پخش شده‌اند، اما هیچ گروهی هنوز به حدنصاب $needed نرسیده است. نمونه‌ها با هم ادغام نمی‌شوند؛ هر گروه باید جداگانه سابقهٔ کافی داشته باشد."
-            )
-            "insufficient_validation" -> InfoCard(
-                "حدنصاب نمونه در دست‌کم یک گروه فراهم شده، اما اعتبارسنجی زمانی مستقل یا آزمون برتری کافی نیست. وزن‌های Champion قبلی دست‌نخورده باقی مانده‌اند."
-            )
-            "updated" -> InfoCard("یک یا چند context پس از عبور از آزمون خارج‌ازنمونه ارتقا یافتند.")
-            "rejected_challenger" -> InfoCard("نسل جدید از baseline بهتر نبود؛ Champion قبلی حفظ شد.")
-        }
-        if (backfill.optInt("imported", 0) > 0) {
-            Text("از آرشیو خام قبلی ${backfill.optInt("imported")} مشاهدهٔ معتبر بازیابی شد.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-        }
-        val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
-        val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
-        val legacyWithoutRaw = skipped.optInt("missing_raw_features", 0)
-        val weakOrStale = skipped.optInt("weak_or_stale_observation", 0)
-        val incompleteRuns = skipped.optInt("non_live_or_incomplete_run", 0)
-        if (archiveScanned > 0) {
-            Text(
-                "آرشیوهای بررسی‌شده: $archiveScanned · بدون عوامل خام: $legacyWithoutRaw · کیفیت/زمان نامعتبر: $weakOrStale · ناقص/آزمایشی: $incompleteRuns",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        if (archiveScanned > 0 && backfill.optInt("imported", 0) == 0 && legacyWithoutRaw > 0) {
-            InfoCard(
-                "$legacyWithoutRaw آرشیو قدیمی پیدا شد، اما امتیاز خام و وزن خام عامل‌ها در آن نسخه‌ها ذخیره نشده بود. برای جلوگیری از یادگیری حلقه‌ای، این داده‌ها وارد آموزش نشدند؛ تحلیل‌های جدید با ساختار خام ثبت می‌شوند."
-            )
-        }
-    }
-    Divider()
-    Text("ثبت دستی نتیجهٔ یک تحلیل", style = MaterialTheme.typography.titleMedium)
+    val learnerStatus = learner.optString("status", "")
+    val targetSamples = (minSamples.toIntOrNull() ?: 100).coerceAtLeast(100)
+    val progress = (resolved.toFloat() / targetSamples.toFloat()).coerceIn(0f, 1f)
+
     val unresolved = remember(journal) {
-        try {
-            (0 until entries.length()).mapNotNull { idx ->
-                val row = entries.optJSONObject(idx) ?: return@mapNotNull null
-                if (row.isNull("outcome_return_pct")) row else null
-            }
-        } catch (_: Exception) { emptyList() }
+        (0 until entries.length()).mapNotNull { index ->
+            val row = entries.optJSONObject(index) ?: return@mapNotNull null
+            if (row.isNull("outcome_return_pct")) row else null
+        }
     }
-    unresolved.forEach { row ->
-        val id = row.optString("id", "")
-        if (id.isNotBlank()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text(row.optString("symbol", "نماد نامشخص"), style = MaterialTheme.typography.bodyMedium)
-                    Text(row.optString("date", ""), style = MaterialTheme.typography.labelSmall)
+    val statusText = when (learnerStatus) {
+        "insufficient_data" -> "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده؛ برای شروع آموزش معتبر حداقل $needed نتیجهٔ مستقل لازم است."
+        "insufficient_context_data" -> "نمونه‌ها بین چند دارایی/افق تقسیم شده‌اند. مدل تجمیعیِ همان نماد و افق هم بررسی شد، اما هنوز به حدنصاب یا آزمون زمانی لازم نرسیده است."
+        "insufficient_validation" -> "داده به حدنصاب رسیده، اما تفکیک زمانی مستقل یا برتری نسبت به baseline کافی نبود؛ Champion قبلی حفظ شد."
+        "updated" -> "حداقل یک مدل پس از عبور از اعتبارسنجی زمانی و هزینهٔ معامله ارتقا یافت."
+        "rejected_challenger" -> "مدل جدید از Champion یا baseline بهتر نبود؛ نسخهٔ تأییدشده قبلی حفظ شد."
+        else -> learner.optString("note").ifBlank { "برای مشاهدهٔ وضعیت واقعی، دفتر و چرخهٔ یادگیری را تازه‌سازی کن." }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("دفتر تصمیم‌ها", style = MaterialTheme.typography.headlineSmall)
+                Text("حافظهٔ شواهد، نتیجه‌های واقعی و یادگیری", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text("NOVA", color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()
+        ) { Text("تازه‌سازی دفتر") }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("کل مشاهده‌ها", total.toString(), Modifier.weight(1f))
+            MetricCard("نتیجه‌های واقعی", resolved.toString(), Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("در انتظار سررسید", unresolvedCount.toString(), Modifier.weight(1f))
+            MetricCard("بازیابی امن آرشیو", backfill.optInt("imported", 0).toString(), Modifier.weight(1f))
+        }
+
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("وضعیت یادگیری", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("نتیجه‌های حل‌شده", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("$resolved / $targetSamples", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary)
                 }
-                TextButton(onClick = { setEntryId(id) }) { Text("انتخاب") }
+                LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard("گروه‌های دقیق آماده", stats.optInt("contexts_ready_for_training", 0).toString(),
+                        Modifier.weight(1f))
+                    MetricCard("مدل‌های تجمیعی آماده", pooledReady.toString(), Modifier.weight(1f))
+                }
+                Text(statusText, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (journalRoot.optString("error").isNotBlank()) {
+                    Text("خطای دفتر: ${journalRoot.optString("error")}",
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (contextCounts.length() > 0) {
+                    Text("نمونه‌ها بر اساس رژیم بازار", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary)
+                    contextCounts.keys().asSequence().take(6).forEach { key ->
+                        Text("$key  ·  ${contextCounts.optInt(key)}/$needed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (pooledCounts.length() > 0) {
+                    Text("تجمیع امن در سطح نماد و افق", style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary)
+                    pooledCounts.keys().asSequence().take(4).forEach { key ->
+                        Text("$key  ·  ${pooledCounts.optInt(key)}/$needed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
+                val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
+                if (archiveScanned > 0) {
+                    Text(
+                        "آرشیو بررسی‌شده: $archiveScanned · بدون عوامل خام: ${skipped.optInt("missing_raw_features", 0)} · کیفیت/زمان نامعتبر: ${skipped.optInt("weak_or_stale_observation", 0)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("ثبت نتیجهٔ واقعی", style = MaterialTheme.typography.titleMedium)
+                Text("برای رکوردهای سررسیدشده می‌توانی قیمت یا بازده بازار را ثبت کنی.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (unresolved.isEmpty()) {
+                    Text("رکورد حل‌نشده‌ای برای ثبت دستی وجود ندارد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text("رکوردهای منتظر نتیجه · ${unresolved.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary)
+                    unresolved.take(8).forEach { row ->
+                        val id = row.optString("id", "")
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(row.optString("symbol", "نماد نامشخص"),
+                                    style = MaterialTheme.typography.bodyMedium)
+                                Text(row.optString("date", ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = { setEntryId(id) }) {
+                                Text(if (entryId == id) "انتخاب شد" else "انتخاب")
+                            }
+                        }
+                    }
+                    if (unresolved.size > 8) {
+                        Text("${unresolved.size - 8} رکورد دیگر در دفتر باقی است.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                OutlinedTextField(
+                    entryId, setEntryId, label = { Text("شناسهٔ رکورد") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = outcomeType == "price",
+                        onClick = { setOutcomeType("price") }, label = { Text("قیمت نهایی") })
+                    FilterChip(selected = outcomeType == "return",
+                        onClick = { setOutcomeType("return") }, label = { Text("بازده درصدی") })
+                }
+                OutlinedTextField(
+                    value, setValue,
+                    label = { Text(if (outcomeType == "price") "قیمت واقعی در پایان افق" else "بازده واقعی بازار (%)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    feedback, setFeedback, label = { Text("یادداشت اختیاری") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 2
+                )
+                Button(
+                    onClick = onSave,
+                    enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null),
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("ثبت نتیجه در دفتر") }
+            }
+        }
+
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("ارزیابی و آموزش مدل", style = MaterialTheme.typography.titleMedium)
+                ToggleRow(
+                    "ارزیابی خودکار نتیجه‌های سررسیدشده با تاریخچهٔ واقعی",
+                    updateOutcomes, setUpdateOutcomes
+                )
+                OutlinedTextField(
+                    minSamples, setMinSamples,
+                    label = { Text("حداقل نتیجهٔ واقعی برای هر نماد و افق (پیشنهاد: ۱۰۰)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true, modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = onLearn,
+                    enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 100,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("ارزیابی نتایج و اجرای یادگیری") }
+                Text(
+                    "یادگیری با شمارش روز تقویمی فعال نمی‌شود: فقط نتیجه‌هایی وارد آموزش می‌شوند که افقشان گذشته و با دادهٔ واقعی بازار resolve شده باشد. حدنصاب ۱۰۰ نمونه برای هر نماد/افق است؛ مدل تجمیعی می‌تواند رژیم‌های متفاوت را کنار هم ببیند، اما باید در بخش‌های زمانی مستقل، پس از کسر هزینه و در برابر baseline برتری نشان دهد. دادهٔ مصنوعی یا نتیجهٔ حدس‌زده‌شده وارد آموزش نمی‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val learnerNote = learner.optString("note")
+                if (learnerNote.isNotBlank()) {
+                    Text(learnerNote, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
-    OutlinedTextField(entryId, setEntryId, label = { Text("شناسهٔ رکورد (ID)") }, modifier = Modifier.fillMaxWidth())
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = outcomeType == "price", onClick = { setOutcomeType("price") }, label = { Text("قیمت نتیجه") })
-        FilterChip(selected = outcomeType == "return", onClick = { setOutcomeType("return") }, label = { Text("بازده درصدی") })
-    }
-    OutlinedTextField(value, setValue, label = { Text(if (outcomeType == "price") "قیمت نتیجه" else "بازده بازار (%)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(feedback, setFeedback, label = { Text("بازخورد اختیاری") }, modifier = Modifier.fillMaxWidth())
-    Button(onClick = onSave, enabled = !busy && entryId.isNotBlank() && (value.toDoubleOrNull() != null), modifier = Modifier.fillMaxWidth()) {
-        Text("ثبت نتیجه")
-    }
-    Divider()
-    Text("ارزیابی پیش‌بینی‌های گذشته و یادگیری", style = MaterialTheme.typography.titleMedium)
-    ToggleRow("ابتدا پیش‌بینی‌های سررسیدشده را با تاریخچهٔ واقعی بازار ارزیابی کن", updateOutcomes, setUpdateOutcomes)
-    OutlinedTextField(
-        minSamples, setMinSamples,
-        label = { Text("حداقل نتیجهٔ resolveشده برای هر نماد/افق/رژیم (پیش‌فرض ۱۲۰)") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = Modifier.fillMaxWidth()
-    )
-    Button(onClick = onLearn, enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 20, modifier = Modifier.fillMaxWidth()) {
-        Text("ارزیابی نتایج و اجرای یادگیری")
-    }
-    InfoCard("تحلیل معتبر از همان ابتدا در دفتر مشاهده‌ها ذخیره می‌شود؛ پس از گذشت افق زمانی و دریافت قیمت واقعی، نتیجه resolve می‌شود. فقط نمونه‌های resolveشده و دارای عوامل خام وارد آموزش می‌شوند. ارتقای Champion همچنان باید در آزمون walk-forward از baseline بهتر باشد.")
 }
+
+
+
 
 @Composable
 private fun ProgramReportPage(raw: String, busy: Boolean, onRefresh: () -> Unit) {
@@ -3345,12 +3468,18 @@ private fun NewsPage(
 ) {
     var showDiagnostics by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("این صفحه خبرهای بازار را مستقیماً از RSS ناشران می‌گیرد تا خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند. خبرهای ورزشی و عمومی فیلتر می‌شوند؛ RSS بدون کلید API کار می‌کند. جست‌وجوی Firecrawl در صفحهٔ وب در دسترس است.")
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    InfoCard("خبرها از ناشران مستقیم و جست‌وجوی دامنه‌محور ایران و جهان جمع می‌شوند. خبر نامرتبط، ورزشی، آینده‌دار یا بدون زمان قابل‌اعتبارسنجی در امتیاز موتور وارد نمی‌شود؛ همین مجموعهٔ خبریِ فیلترشده در تحلیل دارایی نیز مصرف می‌شود. خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند.")
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         FilterChip(selected = asset == "all", onClick = { setAsset("all") }, label = { Text("همه") })
         FilterChip(selected = asset == "gold", onClick = { setAsset("gold") }, label = { Text("طلا") })
         FilterChip(selected = asset == "silver", onClick = { setAsset("silver") }, label = { Text("نقره") })
+        FilterChip(selected = asset == "btc", onClick = { setAsset("btc") }, label = { Text("بیت‌کوین") })
+        FilterChip(selected = asset == "eth", onClick = { setAsset("eth") }, label = { Text("اتریوم") })
         FilterChip(selected = asset == "crypto", onClick = { setAsset("crypto") }, label = { Text("کریپتو") })
+        FilterChip(selected = asset == "usd", onClick = { setAsset("usd") }, label = { Text("دلار") })
     }
     Button(onClick = onLoad, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("دریافت خبرهای تازه") }
     if (raw.isBlank()) {
@@ -3417,7 +3546,9 @@ private fun NewsPage(
         }
 
         if (articles.length() == 0) {
-            InfoCard(message.ifBlank { "در این نوبت خبر مرتبط و قابل‌نمایشی دریافت نشد. جزئیات منابع را بررسی کن." })
+            InfoCard(message.ifBlank { "برای این فیلتر خبر مرتبطی دریافت نشد. جزئیات اتصال منابع را بررسی کن." })
+        } else if (articles.length() < 2) {
+            InfoCard("تعداد خبرهای مرتبط کمتر از حداقل لازم برای تحلیل جهت‌دار است. خبر موجود نمایش داده می‌شود، اما موتور تحلیل عامل خبر را با وزن صفر کنار می‌گذارد.")
         }
 
         val sourceStatus = payload.optJSONArray("source_status") ?: JSONArray()

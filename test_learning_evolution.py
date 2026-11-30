@@ -122,6 +122,36 @@ def test_first_champion_must_beat_static_baseline_on_promotion_slice(monkeypatch
     assert "no_learned_weight_change_from_static_baseline" in result["promotion_reasons"]
 
 
+def test_pooled_symbol_horizon_champion_is_used_as_safe_regime_fallback(tmp_path, monkeypatch):
+    import trade_journal as journal
+
+    rows = _learning_rows(100)
+    for index, row in enumerate(rows):
+        row["regime"] = "bull" if index < 50 else "bear"
+    weights_path = tmp_path / "weights.json"
+    monkeypatch.setattr(journal, "WEIGHTS_PATH", str(weights_path))
+    monkeypatch.setattr(journal, "MODEL_HEALTH_PATH", str(tmp_path / "health.json"))
+    monkeypatch.setattr(journal, "_load_journal", lambda: rows)
+    monkeypatch.setattr(journal, "_save_journal", lambda entries: None)
+
+    def fake_evolve(entries, incumbent=None, **kwargs):
+        if len(entries) < kwargs["min_samples"]:
+            return {"status": "insufficient_data", "samples": len(entries), "need": kwargs["min_samples"]}
+        return {
+            "status": "updated", "weights": {"f1": {"weight": 2.0, "direction": 1}},
+            "trained_on_samples": len(entries), "generation": 1,
+            "final_holdout_samples": 12, "promoted": True,
+        }
+    monkeypatch.setattr("evolutionary_learner.evolve_context", fake_evolve)
+
+    result = journal.learn_from_journal(min_samples=100)
+    assert result["status"] == "updated"
+    assert result["contexts_promoted"] == 1
+    loaded = journal.load_learned_weights("BTC/Nobitex", 1, "bull", strict_context=True)
+    assert loaded["f1"]["weight"] == 2.0
+    assert loaded["_learning_selection"]["mode"] == "symbol_horizon_pooled"
+
+
 def test_rejected_first_challenger_is_not_saved_as_a_learned_context(tmp_path, monkeypatch):
     import trade_journal as journal
     import evolutionary_learner as learner

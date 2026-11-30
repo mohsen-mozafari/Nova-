@@ -586,7 +586,7 @@ def run_backtest_job(
     }
 
 
-def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -> dict[str, Any]:
+def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
     """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
 
@@ -603,11 +603,23 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
     unresolved = [row for row in entries if row.get("outcome_return_pct") is None]
     from evolutionary_learner import context_key
     resolved_context_counts = {}
+    resolved_symbol_horizon_counts = {}
     for row in resolved:
         key = context_key(row)
         resolved_context_counts[key] = resolved_context_counts.get(key, 0) + 1
+        symbol = str(row.get("symbol") or "GLOBAL").upper()
+        try:
+            horizon = int(row.get("horizon_days") or 0)
+        except Exception:
+            horizon = 0
+        pooled_key = f"{symbol}|h{horizon}|all"
+        resolved_symbol_horizon_counts[pooled_key] = resolved_symbol_horizon_counts.get(pooled_key, 0) + 1
     minimum_per_context = int(min_samples)
     contexts_ready = sum(1 for count in resolved_context_counts.values() if count >= minimum_per_context)
+    pooled_contexts_ready = sum(
+        1 for count in resolved_symbol_horizon_counts.values()
+        if count >= minimum_per_context
+    )
     learning = trade_journal.learn_from_journal(min_samples=minimum_per_context)
     try:
         source_trust = trade_journal.learn_source_trust()
@@ -623,7 +635,9 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -
             "unresolved_observations": len(unresolved),
             "minimum_resolved_per_context": minimum_per_context,
             "resolved_context_counts": resolved_context_counts,
+            "resolved_symbol_horizon_counts": resolved_symbol_horizon_counts,
             "contexts_ready_for_training": contexts_ready,
+            "pooled_contexts_ready_for_training": pooled_contexts_ready,
             "contexts_below_minimum": {
                 key: count for key, count in resolved_context_counts.items()
                 if count < minimum_per_context

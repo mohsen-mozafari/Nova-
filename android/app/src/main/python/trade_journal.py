@@ -665,7 +665,7 @@ def journal_summary() -> dict:
     }
 
 
-def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge_days: int | None = None, embargo_days: int = 0) -> dict:
+def learn_from_journal(min_samples: int = 100, holdout_frac: float = 0.25, purge_days: int | None = None, embargo_days: int = 0) -> dict:
     """Run the V10.1 context-aware evolutionary learner.
 
     The old learner fit one global logistic model over all symbols/horizons/regimes,
@@ -698,12 +698,22 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
             e["counterfactual_target_source"] = "legacy_outcome_return_pct"
     _save_journal(entries)
 
-    # Group by symbol + horizon + regime. A global fallback is kept only for
-    # contexts that never accumulate enough samples, and it is never used to
-    # overwrite a more specific context champion.
+    # Keep exact-regime champions, but also train a separately validated pooled model
+    # for each symbol+horizon. The pooled model is a safe fallback when one regime
+    # has too few resolved observations; it never borrows another asset or horizon.
     groups = {}
-    for e in resolved:
-        groups.setdefault(context_key(e), []).append(e)
+    pooled_groups = {}
+    for entry in resolved:
+        groups.setdefault(context_key(entry), []).append(entry)
+        symbol = str(entry.get("symbol") or "GLOBAL").upper()
+        try:
+            horizon = int(entry.get("horizon_days") or 0)
+        except Exception:
+            horizon = 0
+        pooled_key = f"{symbol}|h{horizon}|all"
+        pooled_entry = dict(entry)
+        pooled_entry["regime"] = "all"
+        pooled_groups.setdefault(pooled_key, []).append(pooled_entry)
 
     existing = {}
     if os.path.exists(WEIGHTS_PATH):
@@ -715,16 +725,23 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
 
     updated_contexts = dict(existing)
     reports = []
-    for key, group in sorted(groups.items()):
+    training_jobs = (
+        [(key, group, "regime_specific") for key, group in sorted(groups.items())]
+        + [(key, group, "symbol_horizon_pooled") for key, group in sorted(pooled_groups.items())]
+    )
+    for key, group, scope in training_jobs:
         incumbent = updated_contexts.get(key)
-        result = evolve_context(group, incumbent, min_samples=min_samples,
-                                validation_frac=min(0.30, max(0.15, holdout_frac / 1.25)),
-                                final_frac=max(0.15, min(0.25, holdout_frac)),
-                                purge_days=purge_days, embargo_days=(embargo_days if embargo_days > 0 else None), seed=20260818 + len(group))
-        reports.append({"context": key, **{k: v for k, v in result.items() if k not in {"weights"}}})
-        # Persist only a genuinely promoted challenger. A rejected first
-        # candidate is not a champion; a rejected later candidate must leave its
-        # incumbent byte-for-byte intact.
+        result = evolve_context(
+            group, incumbent, min_samples=min_samples,
+            validation_frac=0.20, promotion_frac=0.20, final_frac=0.20,
+            purge_days=purge_days,
+            embargo_days=(embargo_days if embargo_days > 0 else None),
+            seed=20260818 + len(group) + sum(ord(ch) for ch in scope),
+        )
+        reports.append({
+            "context": key, "scope": scope,
+            **{k: v for k, v in result.items() if k not in {"weights"}},
+        })
         if result.get("status") == "updated":
             updated_contexts[key] = result
 
@@ -732,27 +749,35 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
     rejected = [r for r in reports if r.get("status") == "rejected_challenger"]
     validated = [r for r in reports if r.get("final_holdout_samples", 0) >= 5]
     context_sample_counts = {key: len(group) for key, group in sorted(groups.items())}
+    pooled_sample_counts = {key: len(group) for key, group in sorted(pooled_groups.items())}
+    all_sample_counts = {**context_sample_counts, **pooled_sample_counts}
     contexts_below_minimum = {
-        key: count for key, count in context_sample_counts.items() if count < min_samples
+        key: count for key, count in all_sample_counts.items() if count < min_samples
     }
-    # Distinguish a dataset spread across many undersized contexts from a
-    # candidate that had enough data but failed the independent validation gates.
-    if (context_sample_counts
-            and len(contexts_below_minimum) == len(context_sample_counts)
+    if (all_sample_counts
+            and len(contexts_below_minimum) == len(all_sample_counts)
             and all(item.get("status") == "insufficient_data" for item in reports)):
         return {
             "status": "insufficient_context_data",
             "samples_used": len(resolved),
             "contexts_seen": len(groups),
+            "pooled_contexts_seen": len(pooled_groups),
             "contexts_ready": 0,
             "context_sample_counts": context_sample_counts,
+            "pooled_sample_counts": pooled_sample_counts,
             "contexts_below_minimum": contexts_below_minimum,
             "minimum_samples_per_context": int(min_samples),
             "contexts_promoted": 0,
             "contexts_rejected": 0,
             "reports": reports,
-            "note": "نمونه‌های resolveشده بین contextهای جدا تقسیم شده‌اند؛ هنوز هیچ نماد/افق/رژیم به حدنصاب مستقل نرسیده است. داده‌ها و Champion قبلی حفظ شدند.",
+            "note": (
+                f"برای ارتقای هر مدل حداقل {min_samples} نتیجهٔ واقعی لازم است. "
+                "نمونه‌ها علاوه بر رژیم‌های جدا، در سطح نماد+افق نیز تجمیع می‌شوند؛ "
+                "Champion فقط پس از آزمون زمانی مستقل و پوشش هزینه‌ها قابل ارتقاست."
+            ),
         }
+
+
 
     # Backward-compatible top-level weights: choose the latest validated context
     # only for legacy callers. New code should request a context-specific champion.
@@ -768,11 +793,16 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
         "weights": legacy_weights or {},
         "trained_on_samples": len(resolved),
         "contexts_seen": len(groups),
+        "pooled_contexts_seen": len(pooled_groups),
+        "pooled_contexts_ready": sum(1 for count in pooled_sample_counts.values() if count >= min_samples),
+        "pooled_sample_counts": pooled_sample_counts,
         "contexts_promoted": len(promoted),
         "contexts_rejected": len(rejected),
         "validated_contexts": len(validated),
         "updated_at": datetime.now(timezone.utc).isoformat(),
-        "evolutionary_method": "walk_forward_evolutionary_logistic",
+        "evolutionary_method": "nested_walk_forward_evolutionary_logistic",
+        "learning_scopes": ["regime_specific", "symbol_horizon_pooled"],
+        "minimum_resolved_per_scope": int(min_samples),
     }
 
     # Never overwrite the champion file merely because a candidate failed.
@@ -816,7 +846,11 @@ def learn_from_journal(min_samples: int = 120, holdout_frac: float = 0.25, purge
         "contexts_promoted": len(promoted),
         "contexts_rejected": len(rejected),
         "reports": reports,
-        "note": "یادگیری اکنون context-aware، walk-forward و champion/challenger است؛ اگر holdout مستقل برتری را تأیید نکند، نسل جدید جایگزین نمی‌شود.",
+        "note": (
+            "یادگیری دو سطح دارد: Champion اختصاصی رژیم و مدل پشتیبانِ تجمیعی برای همان نماد+افق. "
+            "هر دو باید در آزمون زمانی، بازده خالص پس از هزینه و مقایسه با baseline برتری نشان دهند؛ "
+            "در غیر این صورت نسخهٔ قبلی حفظ می‌شود."
+        ),
     }
 
 
@@ -843,13 +877,11 @@ def counterfactual_learning_summary() -> dict:
     return {"status": "ok", "samples": len(rows), "actions": summary}
 
 
-def load_learned_weights(symbol: str | None = None, horizon_days: int | None = None, regime: str | None = None, *, strict_context: bool = False):
-    """Load the safest available learned context champion.
-
-    Exact symbol/horizon/regime is preferred. We fall back to symbol+horizon,
-    then to the legacy top-level weights for backward compatibility. The fallback
-    is explicit and visible to callers via the returned metadata when possible.
-    """
+def load_learned_weights(
+    symbol: str | None = None, horizon_days: int | None = None,
+    regime: str | None = None, *, strict_context: bool = False,
+):
+    """Load exact-regime weights, then a validated pooled symbol+horizon fallback."""
     if not os.path.exists(WEIGHTS_PATH):
         return None
     try:
@@ -866,25 +898,52 @@ def load_learned_weights(symbol: str | None = None, horizon_days: int | None = N
         hor = 0
     reg = str(regime or "unknown").lower()
     exact = f"{sym}|h{hor}|{reg}"
-    if exact in contexts:
-        weights = dict(contexts[exact].get("weights") or {})
-        weights["_learning_selection"] = {"mode": "exact", "context": exact, "samples": int(contexts[exact].get("trained_on_samples", 0) or 0)}
+    pooled = f"{sym}|h{hor}|all"
+
+    def selected(key: str, mode: str):
+        block = contexts.get(key)
+        if not isinstance(block, dict):
+            return None
+        weights = dict(block.get("weights") or {})
+        if not weights:
+            return None
+        weights["_learning_selection"] = {
+            "mode": mode, "context": key,
+            "samples": int(block.get("trained_on_samples", 0) or 0),
+            "generation": int(block.get("generation", 0) or 0),
+        }
         return weights
+
+    exact_weights = selected(exact, "exact_regime")
+    if exact_weights is not None:
+        return exact_weights
+    pooled_weights = selected(pooled, "symbol_horizon_pooled")
+    if pooled_weights is not None:
+        return pooled_weights
     if strict_context:
         return None
     prefix = f"{sym}|h{hor}|"
-    candidates = [(k, v) for k, v in contexts.items() if k.startswith(prefix)]
+    candidates = [
+        (key, value) for key, value in contexts.items()
+        if key.startswith(prefix) and key not in {exact, pooled}
+        and isinstance(value, dict) and isinstance(value.get("weights"), dict)
+    ]
     if candidates:
-        candidates.sort(key=lambda kv: int(kv[1].get("trained_on_samples", 0)), reverse=True)
-        k, v = candidates[0]
-        weights = dict(v.get("weights") or {})
-        weights["_learning_selection"] = {"mode": "symbol_horizon_fallback", "context": k, "samples": int(v.get("trained_on_samples", 0) or 0)}
-        return weights
+        candidates.sort(
+            key=lambda item: int(item[1].get("trained_on_samples", 0) or 0),
+            reverse=True,
+        )
+        return selected(candidates[0][0], "legacy_cross_regime_fallback")
     legacy = payload.get("weights") or None
     if isinstance(legacy, dict):
         legacy = dict(legacy)
-        legacy["_learning_selection"] = {"mode": "legacy_global_fallback", "context": None, "samples": int(payload.get("trained_on_samples", 0) or 0)}
+        legacy["_learning_selection"] = {
+            "mode": "legacy_global_fallback", "context": None,
+            "samples": int(payload.get("trained_on_samples", 0) or 0),
+        }
     return legacy
+
+
 
 
 def _wilson_lower_bound(correct: int, n: int, z: float = 1.96) -> float:

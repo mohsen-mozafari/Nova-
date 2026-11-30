@@ -524,22 +524,84 @@ def nav_premium_factor(fund_df: pd.DataFrame, label: str = "صرف/کسر NAV") 
     return FactorResult(label,score,1.2,f"صرف/کسر فعلی نسبت به NAV: {premium:+.2f}%",{"quality":.9,"premium_pct":premium})
 
 def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طلا/نقره و کلان", as_of=None) -> FactorResult:
+    """Use Iranian and international financial publishers; sparse headlines never vote."""
     try:
         from runtime_config import is_historical_mode
-        from news_analyzer import fetch_metals_macro_news, news_event_score, fetch_pit_news
+        from news_analyzer import (
+            fetch_pit_news, fetch_iran_market_news, fetch_metals_macro_news,
+            news_event_score, is_market_economic_news,
+        )
+        normalized = " ".join(str(value) for value in (asset_keywords or [])).lower()
+        asset_hint = str((asset_keywords or ["gold"])[0]).strip().lower()
+        label_hint = str(label or "").strip().lower()
+        # The first keyword identifies the target; later terms may be broad context
+        # ("gold", "silver", inflation) and must not override a gold/silver selection.
+        if "silver" in asset_hint or "نقر" in asset_hint:
+            target_asset = "silver"
+        elif "gold" in asset_hint or "طلا" in asset_hint:
+            target_asset = "gold"
+        elif "usd" in asset_hint or "dollar" in asset_hint or "دلار" in asset_hint:
+            target_asset = "usd"
+        elif "crypto" in asset_hint or "bitcoin" in asset_hint or "بیت" in asset_hint:
+            target_asset = "crypto"
+        elif "اخبار نقره" in label_hint or "silver" in label_hint:
+            target_asset = "silver"
+        elif "اخبار طلا" in label_hint or "gold" in label_hint:
+            target_asset = "gold"
+        elif "usd" in normalized or "dollar" in normalized or "دلار" in normalized:
+            target_asset = "usd"
+        elif "crypto" in normalized or "bitcoin" in normalized or "بیت" in normalized:
+            target_asset = "crypto"
+        else:
+            target_asset = "gold"
         if is_historical_mode():
-            a = fetch_pit_news(as_of, assets=asset_keywords, limit=100)
-            r = news_event_score(a, label, as_of=as_of)
-            return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else 0.0,
-                                 f"PIT news: {r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                                 {"quality": r["coverage"], "news": r, "source": "pit_event_store"})
-        a = fetch_metals_macro_news(asset_keywords)
-        r = news_event_score(a, label, as_of=as_of)
-        return FactorResult(label, r["score"], 1.0 if r["coverage"] > .2 else .5,
-                             f"{r['label']} | {r['event_summary']} | {r['article_count']} خبر",
-                             {"quality": r["coverage"], "news": r})
+            articles = fetch_pit_news(as_of, assets=[target_asset], limit=100)
+            source = "point_in_time_news_store"
+            source_counts = {}
+        else:
+            iran = fetch_iran_market_news(asset=target_asset, limit=40, as_of=as_of)
+            global_news = fetch_metals_macro_news(
+                asset_keywords or [target_asset], limit=60, as_of=as_of, asset=target_asset
+            )
+            pieces = [frame for frame in (iran, global_news) if frame is not None and not frame.empty]
+            articles = pd.concat(pieces, ignore_index=True) if pieces else pd.DataFrame()
+            if not articles.empty:
+                mask = articles.apply(
+                    lambda row: is_market_economic_news(
+                        row.get("title", ""), row.get("description", ""), target=target_asset
+                    ),
+                    axis=1,
+                )
+                articles = articles.loc[mask].copy()
+            source = "iran_and_international_publishers"
+            source_counts = {
+                "iran": int(0 if iran is None else len(iran)),
+                "international": int(0 if global_news is None else len(global_news)),
+            }
+        result = news_event_score(articles, target=target_asset, as_of=as_of)
+        count = int(result.get("article_count") or 0)
+        score = result.get("score")
+        eligible = count >= 2 and score is not None and float(result.get("coverage", 0.0)) >= 0.15
+        detail = (
+            f"{result.get('label', 'بدون داده')} · {result.get('event_summary', '')} · {count} خبر معتبر"
+            if eligible else
+            f"پوشش خبری ناکافی ({count} خبر معتبر از حداقل ۲ خبر لازم)؛ عامل خبر با وزن صفر کنار گذاشته شد."
+        )
+        return FactorResult(
+            label, float(score or 0.0), 1.0 if eligible else 0.0, detail,
+            {
+                "quality": float(result.get("coverage", 0.0)) if eligible else 0.0,
+                "news": result, "source": source, "source_counts": source_counts,
+                "status": "eligible" if eligible else "insufficient_relevant_news",
+                "minimum_articles": 2,
+            },
+        )
     except Exception as exc:
-        return FactorResult(label, 0, 0, f"اخبار در دسترس نبود: {exc}", {"quality": 0.0})
+        return FactorResult(
+            label, 0.0, 0.0, f"اخبار در دسترس نبود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "unavailable"},
+        )
+
 
 def cross_market_premium_factor(series: pd.Series, label="واگرایی قیمت ریالی/تتری") -> FactorResult:
     s=pd.to_numeric(series,errors="coerce").dropna()
@@ -605,9 +667,10 @@ def analyze_gold_silver_fund(
         report.add(nav_premium_factor(fund_df))
     if use_news:
         metal = "silver" if "نقر" in fund_symbol.lower() or "silver" in fund_symbol.lower() else "gold"
+        news_label = "اخبار نقره و کلان" if metal == "silver" else "اخبار طلا و کلان"
         report.add(news_factor_metals(
             [metal, "gold", "silver", "inflation", "federal reserve", "تحریم", "بانک مرکزی"],
-            as_of=as_of,
+            label=news_label, as_of=as_of,
         ))
     try:
         report.regime = detect_regime(fund_df).get("label", "unknown")

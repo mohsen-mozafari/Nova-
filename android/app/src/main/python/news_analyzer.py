@@ -111,11 +111,22 @@ FOREIGN_NEWS_PUBLISHERS = {
     "Cointelegraph": "cointelegraph.com",
     "World Gold Council": "gold.org",
     "Silver Institute": "silverinstitute.org",
+    "The Block": "theblock.co",
+    "CNBC": "cnbc.com",
+    "MarketWatch": "marketwatch.com",
+    "Bloomberg": "bloomberg.com",
+    "Financial Times": "ft.com",
+    "Yahoo Finance": "finance.yahoo.com",
 }
 IRAN_MARKET_PUBLISHERS = {
     "دنیای اقتصاد": "donya-e-eqtesad.com",
     "اقتصادآنلاین": "eghtesadonline.com",
     "تجارت‌نیوز": "tejaratnews.com",
+    "اقتصادنیوز": "eghtesadnews.com",
+    "بورس‌نیوز": "boursenews.ir",
+    "ایبِنا": "ibena.ir",
+    "سنا": "sena.ir",
+    "خبرآنلاین": "khabaronline.ir",
 }
 
 # لیست خام کلمات - فقط fallback وقتی هیچ کتابخانه NLP نصب نیست
@@ -829,6 +840,7 @@ def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None, extra_keywords
         "crypto": ["بیت کوین", "اتریوم", "رمزارز", "ارز دیجیتال", "تتر", "صرافی"],
         "btc": ["بیت کوین", "BTC", "ماینینگ", "ETF"],
         "eth": ["اتریوم", "ETH", "استیکینگ", "ETF"],
+        "usd": ["دلار آزاد", "نرخ دلار", "شاخص دلار", "DXY", "نرخ ارز", "بازار ارز", "USD", "US dollar", "Federal Reserve", "بانک مرکزی"],
         "all": ["طلا", "نقره", "بیت کوین", "اتریوم", "اقتصاد", "تورم", "دلار"],
     }
     key = str(asset or "all").lower()
@@ -870,11 +882,18 @@ def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None, asset="all"
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
     asset_key = str(asset or "all").lower()
     selected = {
-        "gold": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council"},
-        "silver": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute"},
-        "crypto": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
-        "btc": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
-        "eth": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph"},
+        "gold": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council",
+                 "CNBC", "MarketWatch", "Bloomberg", "Financial Times"},
+        "silver": {"Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute",
+                   "CNBC", "MarketWatch", "Bloomberg", "Financial Times"},
+        "crypto": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                   "CNBC", "MarketWatch", "Bloomberg"},
+        "btc": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"},
+        "eth": {"CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"},
+        "usd": {"Reuters", "Investing.com", "CNBC", "MarketWatch", "Bloomberg",
+                "Financial Times", "Yahoo Finance"},
     }.get(asset_key, set(FOREIGN_NEWS_PUBLISHERS))
     publishers = {name: domain for name, domain in FOREIGN_NEWS_PUBLISHERS.items() if name in selected}
     keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))
@@ -956,6 +975,8 @@ def is_market_economic_news(title: str, description: str = "", target: str = "al
         "eth": ("ethereum", "ether", "eth", "اتریوم"),
         "crypto": ("bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency",
                    "رمزارز", "ارز دیجیتال", "بیت کوین", "بیت‌کوین", "اتریوم", "تتر"),
+        "usd": ("usd", "us dollar", "dollar", "dxy", "dollar index", "forex",
+                "exchange rate", "دلار", "شاخص دلار", "نرخ ارز", "بازار ارز", "ارز آزاد"),
         "all": ("gold", "silver", "bitcoin", "btc", "ethereum", "eth", "crypto",
                 "bullion", "طلا", "نقره", "بیت کوین", "بیت‌کوین", "اتریوم",
                 "رمزارز", "ارز دیجیتال", "تتر", "عیار", "سیلور", "سکه"),
@@ -969,6 +990,8 @@ def is_market_economic_news(title: str, description: str = "", target: str = "al
         key = "silver"
     elif "gold" in normalized_target or "عیار" in normalized_target or "طلا" in normalized_target:
         key = "gold"
+    elif "usd" in normalized_target or "dollar" in normalized_target or "دلار" in normalized_target:
+        key = "usd"
     elif "crypto" in normalized_target or "کریپتو" in normalized_target or "رمزارز" in normalized_target:
         key = "crypto"
     else:
@@ -976,6 +999,8 @@ def is_market_economic_news(title: str, description: str = "", target: str = "al
     asset_hit = any(term in text for term in assets[key])
     context_hit = any(term in text for term in market_context)
     macro_hit = any(term in text for term in macro_events)
+    if key == "usd":
+        return bool(context_hit and asset_hit)
     return bool(context_hit and (asset_hit or macro_hit))
 
 
@@ -1001,6 +1026,8 @@ def _economic_news_relevance(text: str, target: str = "") -> float:
         "btc": ["bitcoin", "btc", "بیت کوین", "بیت‌کوین"],
         "eth": ["ethereum", "eth", "اتریوم"],
         "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency", "رمزارز", "ارز دیجیتال"],
+        "usd": ["usd", "us dollar", "dollar", "dxy", "dollar index", "forex", "exchange rate",
+                "دلار", "شاخص دلار", "نرخ ارز", "بازار ارز", "ارز آزاد"],
     }
     market_hits = sum(1 for term in financial if term in low)
     target_key = str(target or "").lower()

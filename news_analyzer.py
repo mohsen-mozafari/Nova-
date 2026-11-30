@@ -45,6 +45,7 @@ import hashlib
 import time as _time
 
 from http_utils import get_with_retry
+from concurrent.futures import ThreadPoolExecutor
 
 
 def _contains_persian(text: str) -> bool:
@@ -92,16 +93,36 @@ CRYPTO_RSS_FEEDS = {
     "CoinDesk": "https://www.coindesk.com/arc/outboundfeeds/rss/",
     "Mining.com": "https://www.mining.com/feed/",
     "Kitco News": "https://www.kitco.com/news/rss/kitconewsfeedextended.xml",
+    "Cointelegraph": "https://cointelegraph.com/rss",
 }
 IRAN_NEWS_PUBLISHERS = {
     "IRNA": "irna.ir",
     "ISNA": "isna.ir",
     "Tasnim": "tasnimnews.com",
+    "دنیای اقتصاد": "donya-e-eqtesad.com",
+    "اقتصادآنلاین": "eghtesadonline.com",
+    "تجارت‌نیوز": "tejaratnews.com",
+    "اقتصادنیوز": "eghtesadnews.com",
+    "بورس‌نیوز": "boursenews.ir",
+    "ایبِنا": "ibena.ir",
+    "سنا": "sena.ir",
+    "خبرآنلاین": "khabaronline.ir",
 }
 FOREIGN_NEWS_PUBLISHERS = {
     "CoinDesk": "coindesk.com",
     "Mining.com": "mining.com",
     "Kitco News": "kitco.com",
+    "Reuters": "reuters.com",
+    "Investing.com": "investing.com",
+    "Cointelegraph": "cointelegraph.com",
+    "World Gold Council": "gold.org",
+    "Silver Institute": "silverinstitute.org",
+    "The Block": "theblock.co",
+    "CNBC": "cnbc.com",
+    "MarketWatch": "marketwatch.com",
+    "Bloomberg": "bloomberg.com",
+    "Financial Times": "ft.com",
+    "Yahoo Finance": "finance.yahoo.com",
 }
 
 # لیست خام کلمات - فقط fallback وقتی هیچ کتابخانه NLP نصب نیست
@@ -633,25 +654,151 @@ def _google_news_rss(query,lang="fa",country="IR",limit=20,as_of=None):
     for item in root.findall(".//item")[:limit]: rows.append({"title":(item.findtext("title") or "").strip(),"description":(item.findtext("description") or "").strip(),"published_at":item.findtext("pubDate"),"available_at":ingested_at,"ingested_at":ingested_at,"source":(item.findtext("source") or "Google News"),"url":item.findtext("link")})
     return pd.DataFrame(rows)
 
-def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
-    """خواندن خبرهای بازار ایران از سه ناشر مشخص؛ بدون NewsAPI یا کلید."""
+def is_market_economic_news(title: str, description: str = "", target: str = "all") -> bool:
+    """Strictly allow financial-market and asset-relevant headlines; reject sports/general news."""
+    text = f"{title or ''} {description or ''}".casefold()
+    if not text.strip():
+        return False
+    sports_terms = (
+        "football", "soccer", "basketball", "tennis", "cricket", "volleyball",
+        "premier league", "champions league", "world cup", "sports news",
+        "matchday", "goal scored", "gold medal", "فوتبال", "فوتبالی", "ورزش",
+        "بازیکن", "مربی", "مسابقه ورزشی", "لیگ برتر", "جام جهانی", "قهرمانی",
+        "بسکتبال", "والیبال", "تنیس", "کشتی", "تیم ملی", "گلزنی",
+    )
+    if any(term in text for term in sports_terms):
+        return False
+    market_context = (
+        "price", "prices", "market", "markets", "trading", "trade", "commodity",
+        "bullion", "spot", "futures", "etf", "exchange", "currency", "forex", "dollar",
+        "economy", "economic", "inflation", "cpi", "pce", "interest rate",
+        "rate cut", "rate hike", "central bank", "federal reserve", "fed",
+        "treasury", "yield", "bond", "tariff", "sanction", "geopolit",
+        "supply", "demand", "reserve", "liquidity", "earnings", "investment",
+        "rally", "surge", "plunge", "decline", "rebound", "volatility", "bullish",
+        "bearish", "selloff", "sell-off", "market cap", "trading volume",
+        "liquidation", "open interest", "rise", "rises", "gains", "losses",
+        "قیمت", "بازار", "معاملات", "اقتصاد", "اقتصادی", "تورم", "نرخ بهره",
+        "بانک مرکزی", "فدرال رزرو", "اونس", "صندوق", "عرضه", "تقاضا",
+        "تحریم", "ذخایر", "نقدینگی", "ریال", "دلار", "ارز", "بورس",
+        "فلزات گرانبها", "نوبیتکس", "رمزارز", "ارز دیجیتال",
+        "افزایش قیمت", "کاهش قیمت", "رشد قیمت", "افت قیمت", "صعود", "نزول",
+        "نوسان", "حجم معاملات", "ارزش بازار", "ورود سرمایه", "خروج سرمایه",
+    )
+    macro_events = (
+        "inflation", "interest rate", "rate cut", "rate hike", "central bank",
+        "federal reserve", "fed", "treasury", "yield", "bond", "tariff",
+        "sanction", "currency", "forex", "dollar", "usd", "oil", "energy",
+        "gdp", "employment", "economic growth", "liquidity", "reserve",
+        "تورم", "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "تحریم", "دلار",
+        "ارز", "نقدینگی", "ذخایر", "نفت", "انرژی", "تولید ناخالص",
+        "اشتغال", "اقتصاد", "شاخص قیمت",
+    )
+    assets = {
+        "gold": ("gold", "bullion", "gold etf", "طلای", "طلا", "سکه", "عیار", "اونس"),
+        "silver": ("silver", "نقره", "سیلور", "فلزات نقره"),
+        "btc": ("bitcoin", "btc", "بیت کوین", "بیت‌کوین", "بیتکوین"),
+        "eth": ("ethereum", "ether", "eth", "اتریوم"),
+        "crypto": ("bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency",
+                   "رمزارز", "ارز دیجیتال", "بیت کوین", "بیت‌کوین", "اتریوم", "تتر"),
+        "usd": ("usd", "us dollar", "dollar", "dxy", "dollar index", "forex",
+                "exchange rate", "دلار", "شاخص دلار", "نرخ ارز", "بازار ارز", "ارز آزاد"),
+        "all": ("gold", "silver", "bitcoin", "btc", "ethereum", "eth", "crypto",
+                "bullion", "طلا", "نقره", "بیت کوین", "بیت‌کوین", "اتریوم",
+                "رمزارز", "ارز دیجیتال", "تتر", "عیار", "سیلور", "سکه"),
+    }
+    normalized_target = str(target or "all").casefold()
+    if "btc" in normalized_target or "bitcoin" in normalized_target or "بیت" in normalized_target:
+        key = "btc"
+    elif "eth" in normalized_target or "ethereum" in normalized_target or "اتریوم" in normalized_target:
+        key = "eth"
+    elif "silver" in normalized_target or "نقره" in normalized_target or "سیلور" in normalized_target:
+        key = "silver"
+    elif "gold" in normalized_target or "عیار" in normalized_target or "طلا" in normalized_target:
+        key = "gold"
+    elif "usd" in normalized_target or "dollar" in normalized_target or "دلار" in normalized_target:
+        key = "usd"
+    elif "crypto" in normalized_target or "کریپتو" in normalized_target or "رمزارز" in normalized_target:
+        key = "crypto"
+    else:
+        key = "all"
+    asset_hit = any(term in text for term in assets[key])
+    context_hit = any(term in text for term in market_context)
+    macro_hit = any(term in text for term in macro_events)
+    if key == "usd":
+        return bool(context_hit and asset_hit)
+    return bool(context_hit and (asset_hit or macro_hit))
+
+
+def _economic_news_relevance(text: str, target: str = "") -> float:
+    """Return 0..1 relevance; unrelated and sports headlines are excluded."""
+    if not is_market_economic_news(text, "", target):
+        return 0.0
+    low = str(text or "").lower()
+    financial = [
+        "price", "prices", "market", "markets", "trading", "trade", "commodity",
+        "gold", "silver", "bullion", "metal", "metals", "dollar", "usd", "dxy",
+        "inflation", "cpi", "pce", "interest rate", "rate cut", "rate hike",
+        "central bank", "federal reserve", "fed", "treasury", "yield", "bond",
+        "tariff", "sanction", "geopolit", "war", "reserve", "demand", "supply",
+        "etf", "futures", "spot", "currency", "forex", "oil", "energy",
+        "قیمت", "بازار", "معاملات", "طلا", "نقره", "دلار", "ارز", "تورم",
+        "شاخص", "نرخ بهره", "بانک مرکزی", "فدرال رزرو", "اونس", "سکه",
+        "صندوق", "عرضه", "تقاضا", "تحریم", "ذخایر", "نقدینگی", "ریال",
+    ]
+    specific = {
+        "gold": ["gold", "bullion", "طلای", "طلا", "سکه", "gold etf", "gold reserve"],
+        "silver": ["silver", "نقره", "سیلور"],
+        "btc": ["bitcoin", "btc", "بیت کوین", "بیت‌کوین"],
+        "eth": ["ethereum", "eth", "اتریوم"],
+        "crypto": ["bitcoin", "btc", "ethereum", "eth", "crypto", "cryptocurrency", "رمزارز", "ارز دیجیتال"],
+        "usd": ["usd", "us dollar", "dollar", "dxy", "dollar index", "forex", "exchange rate",
+                "دلار", "شاخص دلار", "نرخ ارز", "بازار ارز", "ارز آزاد"],
+    }
+    market_hits = sum(1 for term in financial if term in low)
+    target_key = str(target or "").lower()
+    target_hits = sum(1 for term in specific.get(target_key, []) if term in low)
+    # Generic economic context is weakly relevant; an explicit target mention is stronger.
+    if market_hits == 0:
+        return 0.0
+    if target_key in specific and target_hits == 0:
+        return 0.0
+    return min(1.0, 0.35 + 0.15 * min(market_hits, 3) + 0.2 * bool(target_hits))
+
+
+
+def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None, extra_keywords=None):
+    """Search Iranian economic publishers with bounded concurrency and asset filters."""
     _assert_live_news_allowed(as_of=as_of, source_name="Iran publisher RSS")
+    asset_key = str(asset or "all").strip().lower()
     terms = {
-        "gold": "طلا سکه صندوق طلا عیار دلار تورم",
-        "silver": "نقره سیلور صندوق نقره",
-        "crypto": "بیت کوین اتریوم رمزارز نوبیتکس",
-        "btc": "بیت کوین BTC نوبیتکس",
-        "eth": "اتریوم ETH نوبیتکس",
-        "all": "طلا نقره بیت کوین اتریوم بورس دلار تتر",
-    }.get(str(asset or "all").lower(), str(asset))
-    frames = []
-    per_source = max(5, int(limit) // max(1, len(IRAN_NEWS_PUBLISHERS)))
-    for name, domain in IRAN_NEWS_PUBLISHERS.items():
-        frame = _google_news_rss(f"({terms}) site:{domain}", "fa", "IR", per_source)
-        if not frame.empty:
-            # Google News RSS retains the publisher as the <source> field.
+        "gold": "طلا سکه صندوق طلا عیار دلار تورم بانک مرکزی",
+        "silver": "نقره سیلور صندوق نقره فلزات صنعت دلار",
+        "crypto": "بیت کوین اتریوم رمزارز ارز دیجیتال نوبیتکس",
+        "btc": "بیت کوین BTC ماینینگ نوبیتکس",
+        "eth": "اتریوم ETH استیکینگ نوبیتکس",
+        "usd": "دلار آزاد نرخ دلار شاخص دلار DXY نرخ ارز بازار ارز USD",
+        "all": "طلا نقره بیت کوین اتریوم بورس دلار تتر اقتصاد تورم",
+    }.get(asset_key, str(asset))
+    if extra_keywords:
+        terms = " ".join(dict.fromkeys([terms, *(str(value) for value in extra_keywords if str(value).strip())]))
+    publishers = list(IRAN_NEWS_PUBLISHERS.items())
+    per_source = max(5, int(limit) // max(1, len(publishers)))
+
+    def fetch_one(item):
+        name, domain = item
+        try:
+            frame = _google_news_rss(f"({terms}) site:{domain}", "fa", "IR", per_source, as_of=as_of)
+            if frame is None or frame.empty:
+                return None
+            frame = frame.copy()
             frame["publisher_group"] = name
-            frames.append(frame)
+            return frame
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(6, len(publishers) or 1)) as executor:
+        frames = [frame for frame in executor.map(fetch_one, publishers) if frame is not None]
     if not frames:
         return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
     combined = deduplicate_news(pd.concat(frames, ignore_index=True))
@@ -659,21 +806,50 @@ def fetch_iran_market_news(asset="gold", limit=40, *, as_of=None):
     return combined.head(int(limit)).reset_index(drop=True)
 
 
-def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None):
-    """News coverage across three named international publishers, no API key."""
+def fetch_metals_macro_news(asset_keywords, limit=50, *, as_of=None, asset="all"):
+    """Search international publishers with bounded concurrency and asset-specific cohorts."""
     _assert_live_news_allowed(as_of=as_of, source_name="international market RSS")
+    asset_key = str(asset or "all").strip().lower()
+    cohorts = {
+        "gold": ["Kitco News", "Mining.com", "Reuters", "Investing.com", "World Gold Council",
+                 "CNBC", "MarketWatch", "Bloomberg", "Financial Times"],
+        "silver": ["Kitco News", "Mining.com", "Reuters", "Investing.com", "Silver Institute",
+                   "CNBC", "MarketWatch", "Bloomberg", "Financial Times"],
+        "crypto": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                   "CNBC", "MarketWatch", "Bloomberg"],
+        "btc": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"],
+        "eth": ["CoinDesk", "Reuters", "Investing.com", "Cointelegraph", "The Block",
+                "CNBC", "MarketWatch", "Bloomberg"],
+        "usd": ["Reuters", "Investing.com", "CNBC", "MarketWatch", "Bloomberg",
+                "Financial Times", "Yahoo Finance"],
+        "all": list(FOREIGN_NEWS_PUBLISHERS),
+    }
+    selected = cohorts.get(asset_key, cohorts["all"])
+    publishers = [(name, FOREIGN_NEWS_PUBLISHERS[name]) for name in selected if name in FOREIGN_NEWS_PUBLISHERS]
     keywords = " OR ".join(str(x) for x in (asset_keywords or ["gold", "silver", "bitcoin", "ethereum"]))
-    frames = []
-    per_source = max(5, int(limit) // max(1, len(FOREIGN_NEWS_PUBLISHERS)))
-    for name, domain in FOREIGN_NEWS_PUBLISHERS.items():
-        frame = _google_news_rss(f"({keywords}) site:{domain}", "en", "US", per_source)
-        if not frame.empty:
+    if asset_key == "usd":
+        keywords = f"({keywords}) OR (US dollar OR USD OR DXY OR dollar index OR forex OR exchange rate)"
+    per_source = max(5, int(limit) // max(1, len(publishers)))
+
+    def fetch_one(item):
+        name, domain = item
+        try:
+            frame = _google_news_rss(f"({keywords}) site:{domain}", "en", "US", per_source, as_of=as_of)
+            if frame is None or frame.empty:
+                return None
+            frame = frame.copy()
             frame["publisher_group"] = name
-            frames.append(frame)
+            return frame
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=min(6, len(publishers) or 1)) as executor:
+        frames = [frame for frame in executor.map(fetch_one, publishers) if frame is not None]
     if not frames:
         return pd.DataFrame(columns=["title", "description", "published_at", "available_at", "source", "url"])
     combined = deduplicate_news(pd.concat(frames, ignore_index=True))
-    combined.attrs["configured_publishers"] = list(FOREIGN_NEWS_PUBLISHERS)
+    combined.attrs["configured_publishers"] = [name for name, _ in publishers]
     return combined.head(int(limit)).reset_index(drop=True)
 
 

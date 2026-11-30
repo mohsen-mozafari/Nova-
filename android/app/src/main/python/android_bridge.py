@@ -413,14 +413,13 @@ def provider_status_json() -> str:
         from ai_router import provider_status
         status = provider_status()
         status["firecrawl_configured"] = bool(os.environ.get("FIRECRAWL_API_KEY", "").strip())
-        status["news_sources"] = [
-            {"name": "IRNA", "region": "ایران", "key_required": False},
-            {"name": "ISNA", "region": "ایران", "key_required": False},
-            {"name": "Tasnim", "region": "ایران", "key_required": False},
-            {"name": "CoinDesk", "region": "جهانی", "key_required": False},
-            {"name": "Mining.com", "region": "جهانی", "key_required": False},
-            {"name": "Kitco News", "region": "جهانی", "key_required": False},
-        ]
+        from news_analyzer import IRAN_NEWS_PUBLISHERS, IRAN_MARKET_PUBLISHERS, FOREIGN_NEWS_PUBLISHERS
+        status["news_sources"] = (
+            [{"name": name, "region": "ایران", "key_required": False}
+             for name in [*IRAN_NEWS_PUBLISHERS, *IRAN_MARKET_PUBLISHERS]]
+            + [{"name": name, "region": "جهانی", "key_required": False}
+               for name in FOREIGN_NEWS_PUBLISHERS]
+        )
         return _dump({"ok": True, "result": status})
     except Exception as exc:
         return _error(exc)

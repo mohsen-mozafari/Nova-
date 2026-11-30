@@ -220,6 +220,8 @@ def _build_research_opportunity(
             "target_1": None, "target_2": None,
         }
 
+    if bool(metadata.get("is_synthetic")):
+        return unavailable("DEMO_ONLY", "دادهٔ آزمایشی است و برای فرصت بازار واقعی استفاده نمی‌شود.")
     provider_name = str(quote.get("provider") or "").lower()
     timestamp_status = str(quote.get("timestamp_status") or "").lower()
     age_seconds = _finite_return(quote.get("age_seconds"))
@@ -798,6 +800,11 @@ def run_watchlist_analysis(
     )
     journal_ids = dict(journal_ids or {})
     pipeline_diagnostics = journal_ids.pop("_diagnostics", {})
+    if synthetic:
+        for report, _price in reports:
+            if getattr(report, "metadata", None) is None:
+                report.metadata = {}
+            report.metadata["is_synthetic"] = True
     serialized = [_serialize_report(report, price, journal_ids) for report, price in reports]
     opportunity_board = _build_opportunity_board(serialized)
     validation = validate_required_assets(reports)

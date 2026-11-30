@@ -414,13 +414,19 @@ def news_factor_crypto(currencies: list, label: str = "اخبار/احساسات
             source = "point_in_time_news_store"
             source_counts = {}
         else:
-            from mobile_research import news_snapshot
-            snapshot = news_snapshot(
-                asset, limit=40, include_firecrawl=False, as_of=as_of, enrich_images=False
-            )
-            articles = pd.DataFrame(snapshot.get("articles") or [])
-            source = "shared_android_news_snapshot"
-            source_counts = snapshot.get("source_counts") or {}
+            try:
+                from mobile_research import news_snapshot
+                snapshot = news_snapshot(
+                    asset, limit=40, include_firecrawl=False, as_of=as_of, enrich_images=False
+                )
+                articles = pd.DataFrame(snapshot.get("articles") or [])
+                source = "shared_android_news_snapshot"
+                source_counts = snapshot.get("source_counts") or {}
+            except Exception:
+                from news_analyzer import fetch_free_crypto_news
+                articles = fetch_free_crypto_news(currencies=currencies, limit=100, as_of=as_of)
+                source = "free_crypto_rss_fallback"
+                source_counts = {}
         result = news_event_score(articles, target=asset, as_of=as_of)
         count = int(result.get("article_count") or 0)
         score = result.get("score")
@@ -642,9 +648,10 @@ def analyze_gold_silver_fund(
         report.add(nav_premium_factor(fund_df))
     if use_news:
         metal = "silver" if "نقر" in fund_symbol.lower() or "silver" in fund_symbol.lower() else "gold"
+        news_label = "اخبار نقره و کلان" if metal == "silver" else "اخبار طلا و کلان"
         report.add(news_factor_metals(
             [metal, "gold", "silver", "inflation", "federal reserve", "تحریم", "بانک مرکزی"],
-            as_of=as_of,
+            label=news_label, as_of=as_of,
         ))
     try:
         report.regime = detect_regime(fund_df).get("label", "unknown")

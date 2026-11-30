@@ -240,7 +240,7 @@ def run_backtest_job(
     }
 
 
-def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 120) -> dict[str, Any]:
+def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
     """Explicitly run journal outcome resolution (optional) and the existing learner."""
     import trade_journal
     updated = None

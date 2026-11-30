@@ -312,6 +312,78 @@ def _enrich_missing_article_images(records, *, max_lookup: int = 12) -> None:
             item["image_url"] = image_url
 
 
+
+def _news_intelligence_summary(records) -> dict:
+    """Attach transparent, uncalibrated event clustering and asset-impact context."""
+    try:
+        import news_intelligence
+
+        aggregate = news_intelligence.aggregate(list(records or []))
+        clusters = list(aggregate.get("clusters") or [])
+        clusters.sort(
+            key=lambda row: (
+                float(row.get("importance", 0.0) or 0.0)
+                * float(row.get("novelty", 0.0) or 0.0),
+                int(row.get("article_count", 0) or 0),
+            ),
+            reverse=True,
+        )
+        top_events = []
+        for cluster in clusters[:6]:
+            articles = list(cluster.get("articles") or [])
+            top_events.append({
+                "event_id": str(cluster.get("event_id") or ""),
+                "event_types": list(cluster.get("event_types") or []),
+                "article_count": int(cluster.get("article_count", len(articles)) or 0),
+                "unique_sources": int(cluster.get("unique_sources", 0) or 0),
+                "sources": list(cluster.get("sources") or [])[:8],
+                "sentiment": float(cluster.get("sentiment", 0.0) or 0.0),
+                "importance": float(cluster.get("importance", 0.0) or 0.0),
+                "novelty": float(cluster.get("novelty", 0.0) or 0.0),
+                "impact_confidence": float(cluster.get("impact_confidence", 0.0) or 0.0),
+                "asset_impact": dict(cluster.get("asset_impact") or {}),
+                "first_seen": cluster.get("first_seen"),
+                "last_seen": cluster.get("last_seen"),
+                "headlines": [
+                    {
+                        "title": str(article.get("title") or "")[:220],
+                        "source": str(article.get("source") or ""),
+                        "url": str(article.get("url") or ""),
+                        "published_at": article.get("published_at"),
+                    }
+                    for article in articles[:4]
+                ],
+            })
+        return {
+            "status": "ok" if clusters else "empty",
+            "method": "rule_based_event_clusters_v1",
+            "calibrated": False,
+            "warning": (
+                "اثرها از قواعد نوع رویداد و متن خبر ساخته شده‌اند؛ "
+                "احتمال سود، پیش‌بینی قیمت یا مجوز معامله نیستند."
+            ),
+            "article_count": int(aggregate.get("count", len(records or [])) or 0),
+            "event_count": len(clusters),
+            "event_types": list(aggregate.get("events") or []),
+            "sentiment": float(aggregate.get("sentiment", 0.0) or 0.0),
+            "relevance": float(aggregate.get("relevance", 0.0) or 0.0),
+            "asset_impact": dict(aggregate.get("asset_impact") or {}),
+            "top_events": top_events,
+        }
+    except Exception as exc:
+        return {
+            "status": "unavailable",
+            "method": "rule_based_event_clusters_v1",
+            "calibrated": False,
+            "article_count": len(records or []),
+            "event_count": 0,
+            "event_types": [],
+            "asset_impact": {},
+            "top_events": [],
+            "error": f"{type(exc).__name__}: {exc}"[:220],
+        }
+
+
 def news_snapshot(
     asset: str = "all", limit: int = 40, *, include_firecrawl: bool = False,
     as_of=None, enrich_images: bool = True,
@@ -485,9 +557,11 @@ def news_snapshot(
         message = "خبر دریافت شده، اما تعدادی از ناشران برای این موضوع خبر مرتبط نداشتند یا پاسخ ندادند."
     else:
         message = ""
+    intelligence = _news_intelligence_summary(records)
     result = {
         "asset": asset_key,
         "articles": records,
+        "intelligence": intelligence,
         "count": len(records),
         "configured_iran_sources": expected_iran,
         "configured_global_sources": expected_global,

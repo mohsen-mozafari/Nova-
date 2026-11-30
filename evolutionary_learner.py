@@ -156,8 +156,8 @@ def _mutate(base: np.ndarray, rng: np.random.Generator, sigma: float = 0.15, fli
     return out
 
 
-def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_samples: int = 120,
-                   validation_frac: float = 0.15, promotion_frac: float = 0.15, final_frac: float = 0.20,
+def evolve_context(entries: list[dict], incumbent: dict | None = None, *, min_samples: int = 100,
+                   validation_frac: float = 0.20, promotion_frac: float = 0.20, final_frac: float = 0.20,
                    purge_days: int | None = None, embargo_days: int | None = None,
                    generations: int = 18, seed: int = 20260818) -> dict:
     """Nested chronological evolution with a locked final holdout.

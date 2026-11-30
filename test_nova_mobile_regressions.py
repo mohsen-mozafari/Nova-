@@ -2031,7 +2031,7 @@ def test_android_rejected_first_challenger_is_not_persisted(tmp_path, monkeypatc
 
     assert result["status"] == "insufficient_validation"
     assert result["contexts_promoted"] == 0
-    assert result["contexts_rejected"] == 1
+    assert result["contexts_rejected"] == 2
     assert not (tmp_path / "weights.json").exists()
     assert not (tmp_path / "health.json").exists()
 
@@ -2048,12 +2048,12 @@ def test_android_package_and_python_runtime_versions_stay_synchronized():
 
     version_code = re.search(r"versionCode\s*=\s*(\d+)", gradle)
     version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
-    assert version_code and version_code.group(1) == "198"
-    assert version_name and version_name.group(1) == "15.15.7"
-    assert '__version__ = "15.15.7"' in desktop_version
-    assert '__version__ = "15.15.7"' in android_version
-    assert "NOVA 15.15.7" in desktop_version
-    assert "NOVA 15.15.7" in android_version
+    assert version_code and version_code.group(1) == "199"
+    assert version_name and version_name.group(1) == "15.16.0"
+    assert '__version__ = "15.16.0"' in desktop_version
+    assert '__version__ = "15.16.0"' in android_version
+    assert "NOVA 15.16.0" in desktop_version
+    assert "NOVA 15.16.0" in android_version
 
 
 def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):

@@ -532,13 +532,28 @@ def news_factor_metals(asset_keywords: list[str], label: str = "اخبار طل�
             news_event_score, is_market_economic_news,
         )
         normalized = " ".join(str(value) for value in (asset_keywords or [])).lower()
-        target_asset = (
-            "silver" if "silver" in normalized or "نقر" in normalized else
-            "gold" if "gold" in normalized or "طلا" in normalized else
-            "usd" if "usd" in normalized or "dollar" in normalized or "دلار" in normalized else
-            "crypto" if "crypto" in normalized or "bitcoin" in normalized or "بیت" in normalized else
-            "gold"
-        )
+        asset_hint = str((asset_keywords or ["gold"])[0]).strip().lower()
+        label_hint = str(label or "").strip().lower()
+        # The first keyword identifies the target; later terms may be broad context
+        # ("gold", "silver", inflation) and must not override a gold/silver selection.
+        if "silver" in asset_hint or "نقر" in asset_hint:
+            target_asset = "silver"
+        elif "gold" in asset_hint or "طلا" in asset_hint:
+            target_asset = "gold"
+        elif "usd" in asset_hint or "dollar" in asset_hint or "دلار" in asset_hint:
+            target_asset = "usd"
+        elif "crypto" in asset_hint or "bitcoin" in asset_hint or "بیت" in asset_hint:
+            target_asset = "crypto"
+        elif "اخبار نقره" in label_hint or "silver" in label_hint:
+            target_asset = "silver"
+        elif "اخبار طلا" in label_hint or "gold" in label_hint:
+            target_asset = "gold"
+        elif "usd" in normalized or "dollar" in normalized or "دلار" in normalized:
+            target_asset = "usd"
+        elif "crypto" in normalized or "bitcoin" in normalized or "بیت" in normalized:
+            target_asset = "crypto"
+        else:
+            target_asset = "gold"
         if is_historical_mode():
             articles = fetch_pit_news(as_of, assets=[target_asset], limit=100)
             source = "point_in_time_news_store"

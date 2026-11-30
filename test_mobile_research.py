@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
+ANDROID_PYTHON = Path(__file__).resolve().parent / "android" / "app" / "src" / "main" / "python"
+if str(ANDROID_PYTHON) not in sys.path:
+    sys.path.insert(0, str(ANDROID_PYTHON))
+
 import mobile_research
 
 

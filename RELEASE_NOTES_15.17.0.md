@@ -10,3 +10,10 @@
 
 ## Validation
 Python regression tests and Android builds are required before this release is considered installable. A source commit or successful compile alone does not establish market edge or profitability.
+
+
+## Android experience follow-up
+- News: repeated headlines are grouped into events; the feed shows publisher breadth and a rule-based topic-impact summary for the selected asset. These estimates are explicitly uncalibrated and are not price forecasts or trading signals.
+- Learning journal: readiness is shown separately for each symbol and horizon, counting only resolved observations with at least three raw factors. A pooled total can no longer look like a complete 100-sample dataset for every asset.
+- Interface: market panels use a unified deep-emerald surface with restrained warm-bronze accents.
+- Regression coverage includes grouped multi-publisher news events and the version metadata used by the Android package.

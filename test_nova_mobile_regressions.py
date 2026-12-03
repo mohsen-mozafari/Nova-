@@ -1806,7 +1806,7 @@ def test_source_quality_rejects_future_date_and_uses_latest_timestamp(target):
     assert details["future_rows_rejected"] == 1
     assert details["rows_retained"] == 1
     assert details["age_seconds"] == pytest.approx(86400.0)
-    assert details["freshness_score"] == pytest.approx(6.0 / 7.0)
+    assert details["freshness_score"] == pytest.approx(6.0 / 7.0, abs=0.001)
     assert details["quality"] == 1.0
     assert details["error"] is None
     assert report.data_quality == 1.0

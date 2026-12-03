@@ -211,10 +211,15 @@ def test_source_quality_scores_pit_rows_and_excludes_future_tail():
     assert report.metadata["data_quality_gate"]["passed"] is True
 
 
-def test_gold_silver_factors_never_receive_rows_after_analysis_as_of(monkeypatch):
+@pytest.mark.parametrize("target", ["android", "desktop"])\ndef test_gold_silver_factors_never_receive_rows_after_analysis_as_of(target, monkeypatch):
+    factor_path = (
+        ANDROID_PYTHON / "multi_factor.py"
+        if target == "android"
+        else ROOT / "multi_factor.py"
+    )
     factor_spec = importlib.util.spec_from_file_location(
-        "nova_android_multifactor_pit_under_test",
-        ANDROID_PYTHON / "multi_factor.py",
+        f"nova_{target}_multifactor_pit_under_test",
+        factor_path,
     )
     assert factor_spec is not None and factor_spec.loader is not None
     engine = importlib.util.module_from_spec(factor_spec)

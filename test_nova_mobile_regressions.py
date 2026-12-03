@@ -1800,14 +1800,16 @@ def test_source_quality_rejects_future_date_and_uses_latest_timestamp(target):
             sys.modules["market_quality"] = previous_quality_module
 
     details = report.metadata["source_quality"]["fx_history"]
-    assert pd.to_datetime(details["last_timestamp"], utc=True) == as_of + pd.Timedelta(minutes=3)
-    assert details["timestamp_status"] == "future_dated"
+    assert pd.to_datetime(details["last_timestamp"], utc=True) == as_of - pd.Timedelta(days=1)
+    assert details["timestamp_status"] == "future_rows_excluded"
     assert details["future_skew_seconds"] == pytest.approx(180.0)
-    assert details["age_seconds"] is None
-    assert details["freshness_score"] == 0.0
-    assert details["quality"] == 0.0
-    assert details["error"] == "future_timestamp_after_reference"
-    assert report.data_quality == 0.0
+    assert details["future_rows_rejected"] == 1
+    assert details["rows_retained"] == 1
+    assert details["age_seconds"] == pytest.approx(86400.0)
+    assert details["freshness_score"] == pytest.approx(6.0 / 7.0)
+    assert details["quality"] == 1.0
+    assert details["error"] is None
+    assert report.data_quality == 1.0
 
 
 

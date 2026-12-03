@@ -2341,8 +2341,8 @@ def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
         / "com" / "mohsen" / "nova" / "MainActivity.kt"
     ).read_text(encoding="utf-8")
     assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
-    news_start = source.index("@Composable\\nprivate fun NewsPage(")
-    news_end = source.index("@Composable\\nprivate fun WebPage", news_start)
+    news_start = source.index("private fun NewsPage(")
+    news_end = source.index("private fun WebPage(", news_start)
     news_page = source[news_start:news_end]
     assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("val sourceStatus")
     assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("if (showDiagnostics)")

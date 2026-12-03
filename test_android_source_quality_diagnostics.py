@@ -183,3 +183,97 @@ def test_fund_analysis_reference_uses_maximum_valid_date_not_last_row():
 
     assert reference == pd.Timestamp("2026-11-28T00:00:00Z")
     assert source == "historical_candle_fallback"
+
+def test_source_quality_scores_pit_rows_and_excludes_future_tail():
+    reference = "2026-11-29T10:00:00+00:00"
+    report = SimpleNamespace(data_quality=0.95, metadata={"as_of": reference})
+    mixed = _ohlcv([
+        "2026-11-29T09:58:00Z",
+        "2026-11-29T09:59:00Z",
+        "2026-11-29T10:00:00Z",
+        "2026-11-29T10:01:30Z",
+        "2026-11-29T10:02:00Z",
+    ])
+
+    _ANDROID_WATCHLIST._attach_source_quality(
+        report, market="tse", macro_history=mixed
+    )
+
+    item = report.metadata["source_quality"]["macro_history"]
+    summary = report.metadata["source_quality_summary"]
+    assert item["timestamp_status"] == "future_rows_excluded"
+    assert item["future_rows_rejected"] == 2
+    assert item["ohlcv_quality"]["sample_size"] == 3
+    assert item["last_timestamp"] == reference
+    assert item["quality"] > 0.90
+    assert summary["future_dated_sources"] == []
+    assert summary["future_rows_excluded_sources"] == ["macro_history"]
+    assert report.metadata["data_quality_gate"]["passed"] is True
+
+
+def test_gold_silver_factors_never_receive_rows_after_analysis_as_of(monkeypatch):
+    import multi_factor as engine
+
+    reference = "2026-11-29T10:00:00+00:00"
+    captured = {}
+
+    def record(name):
+        def _capture(frame, *args, **kwargs):
+            captured.setdefault(name, []).append(
+                pd.to_datetime(frame["date"], utc=True).copy()
+            )
+            return engine.FactorResult(name, 0.0, 1.0, "test capture", {"quality": 1.0})
+        return _capture
+
+    monkeypatch.setattr(engine, "technical_factor", record("fund"))
+    monkeypatch.setattr(engine, "trend_structure_factor", record("fund"))
+    monkeypatch.setattr(engine, "volume_confirmation_factor", record("fund"))
+    monkeypatch.setattr(engine, "volatility_context_factor", record("fund"))
+    monkeypatch.setattr(engine, "momentum_factor", record("momentum"))
+    monkeypatch.setattr(engine, "relative_strength_factor", lambda fund, global_, *a, **k: (
+        captured.setdefault("relative_strength", []).extend([
+            pd.to_datetime(fund["date"], utc=True).copy(),
+            pd.to_datetime(global_["date"], utc=True).copy(),
+        ]) or engine.FactorResult("relative", 0.0, 1.0, "test capture", {"quality": 1.0})
+    ))
+    monkeypatch.setattr(engine, "inverse_momentum_factor", record("usd_index"))
+    monkeypatch.setattr(engine, "rial_devaluation_factor", record("usdt_irt"))
+    monkeypatch.setattr(engine, "detect_regime", lambda frame: (
+        captured.setdefault("regime", []).append(pd.to_datetime(frame["date"], utc=True).copy())
+        or {"label": "test_regime"}
+    ))
+    monkeypatch.setattr(engine.AnalysisReport, "finalize", lambda self: self)
+
+    frames = {
+        name: _ohlcv([
+            "2026-11-29T09:58:00Z",
+            "2026-11-29T10:00:00Z",
+            "2026-11-29T10:01:30Z",
+        ])
+        for name in ("fund", "global", "usd", "fx", "usd_free")
+    }
+
+    report = engine.analyze_gold_silver_fund(
+        "test fund",
+        frames["fund"],
+        frames["global"],
+        frames["usd"],
+        frames["fx"],
+        False,
+        as_of=reference,
+        horizon_days=30,
+        usd_free_market_df=frames["usd_free"],
+    )
+
+    cutoff = pd.Timestamp(reference)
+    assert captured, "Expected the analysis factors to be invoked."
+    for factor_name, series_list in captured.items():
+        for series in series_list:
+            assert len(series) == 2, f"{factor_name} received unfiltered rows: {series.tolist()}"
+            assert series.max() <= cutoff, f"{factor_name} received post-cutoff data."
+    diagnostics = report.metadata["point_in_time_filter"]
+    assert diagnostics["fund"]["future_rows_rejected"] == 1
+    assert diagnostics["global_metal"]["future_rows_rejected"] == 1
+    assert diagnostics["usd_index"]["future_rows_rejected"] == 1
+    assert diagnostics["usdt_irt"]["future_rows_rejected"] == 1
+    assert diagnostics["usd_free_market"]["future_rows_rejected"] == 1

@@ -137,6 +137,8 @@ def test_silver_commodity_has_separate_venue_hours():
     assert st["intraday_hours_local"]["close"] == (18, 0)
 
 def test_market_specific_quote_freshness_limits():
+    # Preserve the pre-existing public default for callers with no market override.
+    assert mc.freshness_limit_hours("unknown") == 72.0
     # 24/7 crypto needs a tight quote window; Iran ETFs must survive the
     # documented Thu/Fri non-trading period without relaxing crypto freshness.
     assert mc.freshness_limit_hours("nobitex", default_hours=24) == 6

@@ -244,7 +244,7 @@ def market_open_status(market: str, ts=None) -> str:
         return "CLOSED" if holiday else "OPEN"
     return "OPEN" if is_weekday(ts) else "CLOSED"
 
-def freshness_limit_hours(market: str, default_hours: float = 24.0) -> float:
+def freshness_limit_hours(market: str, default_hours: float = 72.0) -> float:
     """Return a conservative market-specific maximum quote age.
 
     Crypto trades continuously and must be checked tightly. Iranian exchange

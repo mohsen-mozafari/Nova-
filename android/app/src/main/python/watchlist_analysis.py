@@ -197,7 +197,8 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
     import pandas as pd
 
     now = pd.Timestamp.now(tz="UTC")
-    max_age_seconds = 24 * 3600
+    from market_calendar import freshness_limit_hours
+    max_age_seconds = freshness_limit_hours("nobitex", default_hours=24.0) * 3600.0
     max_future_skew_seconds = 5 * 60
     if synthetic:
         return float(fallback_price), {
@@ -561,8 +562,16 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
     minimum_coverage = 0.75
     if coverage < minimum_coverage: limitations.append("partial_evidence_coverage")
-    if price_age_seconds is not None and price_age_seconds > 24 * 3600:
-        limitations.append("market_price_older_than_24_hours")
+    from market_calendar import instrument_freshness_limit_hours
+    freshness_limit_hours = instrument_freshness_limit_hours(
+        getattr(report, "symbol", ""), default_hours=24.0
+    )
+    if price_age_seconds is not None and price_age_seconds > freshness_limit_hours * 3600.0:
+        limitations.append("market_price_stale_for_market_session")
+        # Preserve the legacy diagnostic for clients that specifically parse
+        # the historical 24-hour warning; crypto has a stricter 6-hour gate.
+        if price_age_seconds > 24 * 3600:
+            limitations.append("market_price_older_than_24_hours")
     if price_timestamp_status == "unverified":
         limitations.append("quote_timestamp_unverified")
     # Missing optional news/web must not silence a valid chart-based assessment.
@@ -570,6 +579,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     # quotes or missing/poor core chart quality suppress a directional stance.
     blocked = (
         chart_score is None or quality < 0.50
+        or "market_price_stale_for_market_session" in limitations
         or "market_price_older_than_24_hours" in limitations
         or "quote_timestamp_unverified" in limitations
     )
@@ -608,6 +618,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "full_context_coverage_target": minimum_coverage,
         "minimum_component_quality": minimum_component_quality,
         "data_quality": round(max(0.0, min(1.0, quality)), 3),
+        "price_freshness_limit_hours": freshness_limit_hours,
         "limitations": limitations,
         "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; a valid chart can produce a qualified directional stance when optional sources are missing; 75% is the full-context target, not a hard gate",
         "evidence_components": evidence_components,
@@ -1496,6 +1507,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 and float(source_summary.get("mean_source_quality", 0.0) or 0.0) >= 0.50
                 and len(eligible_factors) >= 3
                 and "quote_timestamp_unverified" not in limitations
+                and "market_price_stale_for_market_session" not in limitations
                 and "market_price_older_than_24_hours" not in limitations
             )
             if observation_ready:

@@ -243,9 +243,18 @@ def _build_research_opportunity(
         return unavailable("BLOCKED_DATA", "منبع یا زمان مرجع قیمت معتبر و قابل‌تأیید نیست.")
     if age_seconds is None or not math.isfinite(age_seconds) or age_seconds < 0:
         return unavailable("BLOCKED_DATA", "سن قیمت مرجع ناموجود یا نامعتبر است.")
-    if age_seconds > 24 * 3600:
-        return unavailable("BLOCKED_DATA", "قیمت مرجع بیش از ۲۴ ساعت عمر دارد.")
-    if limitations.intersection({"market_price_older_than_24_hours", "quote_timestamp_unverified"}):
+    from market_calendar import instrument_freshness_limit_hours
+    freshness_limit_hours = instrument_freshness_limit_hours(symbol, default_hours=24.0)
+    if age_seconds > freshness_limit_hours * 3600.0:
+        return unavailable(
+            "BLOCKED_DATA",
+            f"مظنه از پنجره تازگی این بازار ({freshness_limit_hours:g} ساعت) قدیمی‌تر است."
+        )
+    if limitations.intersection({
+        "market_price_stale_for_market_session",
+        "market_price_older_than_24_hours",
+        "quote_timestamp_unverified",
+    }):
         return unavailable("BLOCKED_DATA", "محدودیت تازگی یا زمان‌سنجی قیمت، سناریو را متوقف کرده است.")
     if risk_status not in {"normal", "elevated"}:
         return unavailable("RISK_BLOCKED", "وضعیت نوسان معتبر نیست یا ریسک آن بیش از حد مجاز است.")

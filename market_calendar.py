@@ -243,8 +243,37 @@ def market_open_status(market: str, ts=None) -> str:
         return "CLOSED" if holiday else "OPEN"
     return "OPEN" if is_weekday(ts) else "CLOSED"
 
-def freshness_limit_hours(market: str, default_hours: float = 72.0) -> float:
-    return min(default_hours, 6.0) if market_class(market) == "crypto" else default_hours
+def freshness_limit_hours(market: str, default_hours: float = 24.0) -> float:
+    """Return a conservative market-specific maximum quote age.
+
+    Crypto trades continuously and must be checked tightly. Iranian exchange
+    funds can remain without a new official trade during the documented
+    Thursday/Friday closure, so their quote window is 72 hours. Other markets
+    keep the caller's explicit default.
+    """
+    default = float(default_hours)
+    if not math.isfinite(default) or default <= 0:
+        raise ValueError("default_hours must be a finite positive number")
+    cls = market_class(market)
+    if cls == "crypto":
+        return min(default, 6.0)
+    if cls in {"iran", "iran_gold_fund", "iran_silver"}:
+        return max(default, 72.0)
+    return default
+
+
+def instrument_freshness_limit_hours(instrument_or_market: str, default_hours: float = 24.0) -> float:
+    """Resolve canonical NOVA instrument aliases before applying freshness policy."""
+    market = str(instrument_or_market or "").strip()
+    if not market:
+        raise ValueError("instrument_or_market must not be empty")
+    try:
+        from instrument_registry import resolve
+        market = resolve(market).market
+    except (ImportError, KeyError, TypeError, ValueError):
+        # A market-class name (e.g. 'iran_gold_fund') is already a valid input.
+        pass
+    return freshness_limit_hours(market, default_hours=default_hours)
 
 
 def session_state(market: str, ts=None) -> dict:

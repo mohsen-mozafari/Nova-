@@ -21,6 +21,7 @@ returned as an explicitly *approximate* classification (see ``session_state``).
 """
 from __future__ import annotations
 from datetime import datetime, timezone
+import math
 
 try:
     from zoneinfo import ZoneInfo

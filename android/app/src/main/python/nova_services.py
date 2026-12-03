@@ -194,7 +194,10 @@ def _build_research_opportunity(
     symbol = str(getattr(report, "symbol", "دارایی"))
     quote = metadata.get("price_quote") if isinstance(metadata.get("price_quote"), dict) else {}
     data_sources = metadata.get("data_sources") if isinstance(metadata.get("data_sources"), dict) else {}
-    quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+    try:
+        quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        quality = float("nan")
     chart_score = _finite_return(research_signal.get("chart_score"))
     coverage = _finite_return(research_signal.get("evidence_coverage"))
     coverage = min(1.0, max(0.0, coverage or 0.0))
@@ -205,10 +208,14 @@ def _build_research_opportunity(
         or "unknown"
     ).lower()
     event = metadata.get("event_risk") if isinstance(metadata.get("event_risk"), dict) else {}
-    try:
-        event_score = float(event.get("score", 0.0) or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        event_score = 1.0
+    event_score = None
+    if isinstance(event, dict) and not event.get("unavailable"):
+        raw_event_score = event.get("score")
+        if not isinstance(raw_event_score, bool):
+            try:
+                event_score = float(raw_event_score)
+            except (TypeError, ValueError, OverflowError):
+                event_score = None
 
     def unavailable(status: str, reason: str) -> dict[str, Any]:
         return {
@@ -222,24 +229,30 @@ def _build_research_opportunity(
 
     if bool(metadata.get("is_synthetic")):
         return unavailable("DEMO_ONLY", "دادهٔ آزمایشی است و برای فرصت بازار واقعی استفاده نمی‌شود.")
-    provider_name = str(quote.get("provider") or "").lower()
-    timestamp_status = str(quote.get("timestamp_status") or "").lower()
+    provider_name = str(quote.get("provider") or "").strip().lower()
+    timestamp_status = str(quote.get("timestamp_status") or "").strip().lower()
     age_seconds = _finite_return(quote.get("age_seconds"))
     limitations = {str(value) for value in (research_signal.get("limitations") or [])}
     if "synthetic" in provider_name or timestamp_status == "synthetic":
         return unavailable("DEMO_ONLY", "دادهٔ آزمایشی است و برای فرصت بازار واقعی استفاده نمی‌شود.")
+    if not math.isfinite(quality) or not 0.0 <= quality <= 1.0:
+        return unavailable("BLOCKED_DATA", "امتیاز کیفیت داده ناموجود یا خارج از بازه معتبر است.")
     if quality < 0.70:
         return unavailable("BLOCKED_DATA", "کیفیت تاریخچه زیر حداقل قابل‌قبول NOVA است.")
-    if timestamp_status in {"stale", "unverified", "future_dated", "invalid"}:
-        return unavailable("BLOCKED_DATA", "زمان آخرین معامله/داده معتبر یا تازه تأیید نشده است.")
-    if age_seconds is not None and age_seconds > 24 * 3600:
+    if not provider_name or timestamp_status not in {"verified", "historical"}:
+        return unavailable("BLOCKED_DATA", "منبع یا زمان مرجع قیمت معتبر و قابل‌تأیید نیست.")
+    if age_seconds is None or not math.isfinite(age_seconds) or age_seconds < 0:
+        return unavailable("BLOCKED_DATA", "سن قیمت مرجع ناموجود یا نامعتبر است.")
+    if age_seconds > 24 * 3600:
         return unavailable("BLOCKED_DATA", "قیمت مرجع بیش از ۲۴ ساعت عمر دارد.")
     if limitations.intersection({"market_price_older_than_24_hours", "quote_timestamp_unverified"}):
         return unavailable("BLOCKED_DATA", "محدودیت تازگی یا زمان‌سنجی قیمت، سناریو را متوقف کرده است.")
-    if risk_status == "extreme":
-        return unavailable("RISK_BLOCKED", "نوسان غیرعادی است؛ سناریوی ورود تازه متوقف شد.")
-    if not math.isfinite(event_score) or event_score >= 0.80:
-        return unavailable("RISK_BLOCKED", "ریسک رویداد/خبر بالا یا ارزیابی آن نامعتبر است.")
+    if risk_status not in {"normal", "elevated"}:
+        return unavailable("RISK_BLOCKED", "وضعیت نوسان معتبر نیست یا ریسک آن بیش از حد مجاز است.")
+    if event_score is None or not math.isfinite(event_score) or not 0.0 <= event_score <= 1.0:
+        return unavailable("RISK_BLOCKED", "ارزیابی ریسک رویداد ناقص یا خارج از بازه معتبر است.")
+    if event_score >= 0.80:
+        return unavailable("RISK_BLOCKED", "ریسک رویداد/خبر بالا است؛ ورود تازه مسدود شد.")
 
     frame = metadata.get("_ai_price_history")
     if frame is None or getattr(frame, "empty", True):

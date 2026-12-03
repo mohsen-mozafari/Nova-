@@ -212,7 +212,14 @@ def test_source_quality_scores_pit_rows_and_excludes_future_tail():
 
 
 def test_gold_silver_factors_never_receive_rows_after_analysis_as_of(monkeypatch):
-    import multi_factor as engine
+    factor_spec = importlib.util.spec_from_file_location(
+        "nova_android_multifactor_pit_under_test",
+        ANDROID_PYTHON / "multi_factor.py",
+    )
+    assert factor_spec is not None and factor_spec.loader is not None
+    engine = importlib.util.module_from_spec(factor_spec)
+    sys.modules[factor_spec.name] = engine
+    factor_spec.loader.exec_module(engine)
 
     reference = "2026-11-29T10:00:00+00:00"
     captured = {}

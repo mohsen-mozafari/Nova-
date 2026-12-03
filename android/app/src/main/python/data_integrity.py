@@ -155,6 +155,86 @@ def validate_freshness(df: pd.DataFrame, *, as_of: Any = None, max_age_seconds: 
     }
 
 
+
+def filter_point_in_time(df: pd.DataFrame | None, *, as_of: Any = None) -> tuple[pd.DataFrame | None, dict]:
+    """Return only observations timestamped at or before a decision boundary.
+
+    Future and invalid timestamps are excluded before any feature calculation
+    or source-quality scoring. Diagnostics retain the number and extent of
+    excluded observations so the exclusion is visible rather than silent.
+    Candle-close validation is intentionally separate because providers use
+    different interval and timestamp conventions; callers that need closed
+    bars must additionally supply timeframe/closure proof.
+    """
+    if df is None:
+        return None, {
+            "ok": False, "reason": "missing_source", "input_rows": 0,
+            "rows_retained": 0, "rows_rejected": 0,
+            "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+        }
+    if not isinstance(df, pd.DataFrame):
+        raise TypeError("point-in-time filtering requires a pandas DataFrame")
+
+    input_rows = int(len(df))
+    if "date" not in df.columns:
+        empty = df.iloc[0:0].copy()
+        return empty, {
+            "ok": False, "reason": "missing_date", "input_rows": input_rows,
+            "rows_retained": 0, "rows_rejected": input_rows,
+            "future_rows_rejected": 0, "invalid_timestamp_rows": input_rows,
+            "latest_source_timestamp": None, "latest_safe_timestamp": None,
+            "latest_future_timestamp": None, "future_skew_seconds": 0.0,
+        }
+
+    reference = (
+        pd.Timestamp.now(tz="UTC")
+        if as_of is None
+        else pd.to_datetime(as_of, utc=True, errors="coerce")
+    )
+    if pd.isna(reference):
+        empty = df.iloc[0:0].copy()
+        return empty, {
+            "ok": False, "reason": "invalid_as_of", "input_rows": input_rows,
+            "rows_retained": 0, "rows_rejected": input_rows,
+            "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+            "latest_source_timestamp": None, "latest_safe_timestamp": None,
+            "latest_future_timestamp": None, "future_skew_seconds": 0.0,
+        }
+
+    raw_dates = pd.to_datetime(df["date"], utc=True, errors="coerce")
+    invalid_mask = raw_dates.isna()
+    future_mask = raw_dates.notna() & raw_dates.gt(reference)
+    future_rows_rejected = int(future_mask.sum())
+    invalid_timestamp_rows = int(invalid_mask.sum())
+
+    safe, diagnostics = validate_freshness(
+        df, as_of=reference, require_closed=False
+    )
+    latest_source = raw_dates.max() if raw_dates.notna().any() else pd.NaT
+    latest_future = raw_dates.loc[future_mask].max() if future_rows_rejected else pd.NaT
+    latest_safe = (
+        pd.to_datetime(safe["date"], utc=True, errors="coerce").max()
+        if not safe.empty else pd.NaT
+    )
+    future_skew_seconds = (
+        max(0.0, float((latest_future - reference).total_seconds()))
+        if pd.notna(latest_future) else 0.0
+    )
+    diagnostics.update({
+        "input_rows": input_rows,
+        "rows_retained": int(len(safe)),
+        "rows_rejected": int(input_rows - len(safe)),
+        "future_rows_rejected": future_rows_rejected,
+        "invalid_timestamp_rows": invalid_timestamp_rows,
+        "latest_source_timestamp": latest_source.isoformat() if pd.notna(latest_source) else None,
+        "latest_safe_timestamp": latest_safe.isoformat() if pd.notna(latest_safe) else None,
+        "latest_future_timestamp": latest_future.isoformat() if pd.notna(latest_future) else None,
+        "future_skew_seconds": round(future_skew_seconds, 3),
+        "as_of": reference.isoformat(),
+    })
+    return safe, diagnostics
+
+
 @dataclass(frozen=True)
 class RawRecord:
     source: str

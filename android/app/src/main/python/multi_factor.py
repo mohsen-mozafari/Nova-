@@ -606,10 +606,43 @@ def analyze_gold_silver_fund(
     horizon_days: int | None = None,
     usd_free_market_df: pd.DataFrame | None = None,
 ) -> AnalysisReport:
-    """Analyze the Iranian fund with independent global-DXY, free-USD and USDT references."""
+    """Analyze the Iranian fund using only rows available at the same decision time."""
     report = AnalysisReport(symbol=fund_symbol)
     report.metadata["horizon_days"] = horizon_days
-    report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
+
+    analysis_as_of = (
+        pd.Timestamp.now(tz="UTC")
+        if as_of is None
+        else pd.to_datetime(as_of, utc=True, errors="coerce")
+    )
+    if pd.isna(analysis_as_of):
+        raise ValueError("A valid UTC as_of timestamp is required for fund analysis.")
+    report.metadata["as_of"] = analysis_as_of.isoformat()
+
+    from data_integrity import filter_point_in_time
+    point_in_time_diagnostics = {}
+
+    def _pit_frame(name, frame):
+        if frame is None:
+            point_in_time_diagnostics[name] = {
+                "ok": False, "reason": "not_provided", "input_rows": 0,
+                "rows_retained": 0, "rows_rejected": 0,
+                "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+            }
+            return None
+        filtered, diagnostics = filter_point_in_time(
+            frame, as_of=analysis_as_of
+        )
+        point_in_time_diagnostics[name] = diagnostics
+        return filtered
+
+    fund_df = _pit_frame("fund", fund_df)
+    global_metal_df = _pit_frame("global_metal", global_metal_df)
+    usd_index_df = _pit_frame("usd_index", usd_index_df)
+    usdt_irt_df = _pit_frame("usdt_irt", usdt_irt_df)
+    usd_free_market_df = _pit_frame("usd_free_market", usd_free_market_df)
+    report.metadata["point_in_time_filter"] = point_in_time_diagnostics
+
     report.add(technical_factor(fund_df))
     report.add(trend_structure_factor(fund_df))
     report.add(volume_confirmation_factor(fund_df))
@@ -625,13 +658,15 @@ def analyze_gold_silver_fund(
     else:
         report.add(FactorResult(
             "مومنتوم فلز جهانی", 0.0, 0.0,
-            "دادهٔ فلز جهانی موقتاً در دسترس نیست؛ تحلیل صندوق با دادهٔ مستقیم TSETMC ادامه یافت.",
-            {"quality": 0.0, "status": "optional_provider_unavailable"},
+            "دادهٔ فلز جهانی موقتاً در دسترس نیست یا در زمان تصمیم نقطه‌ای دادهٔ مجاز ندارد؛ تحلیل صندوق با دادهٔ مستقیم TSETMC ادامه یافت.",
+            {"quality": 0.0, "status": "optional_provider_unavailable",
+             "point_in_time_filter": point_in_time_diagnostics.get("global_metal")},
         ))
         report.add(FactorResult(
             "قدرت نسبی صندوق/فلز جهانی", 0.0, 0.0,
-            "دادهٔ هم‌زمان فلز جهانی در دسترس نیست؛ این عامل از امتیازدهی کنار گذاشته شد.",
-            {"quality": 0.0, "status": "optional_provider_unavailable"},
+            "دادهٔ هم‌زمان و مجازِ فلز جهانی در دسترس نیست؛ این عامل از امتیازدهی کنار گذاشته شد.",
+            {"quality": 0.0, "status": "optional_provider_unavailable",
+             "point_in_time_filter": point_in_time_diagnostics.get("global_metal")},
         ))
     if usd_index_df is not None and not getattr(usd_index_df, "empty", True):
         report.add(inverse_momentum_factor(usd_index_df))
@@ -651,7 +686,7 @@ def analyze_gold_silver_fund(
         news_label = "اخبار نقره و کلان" if metal == "silver" else "اخبار طلا و کلان"
         report.add(news_factor_metals(
             [metal, "gold", "silver", "inflation", "federal reserve", "تحریم", "بانک مرکزی"],
-            label=news_label, as_of=as_of,
+            label=news_label, as_of=analysis_as_of,
         ))
     try:
         report.regime = detect_regime(fund_df).get("label", "unknown")

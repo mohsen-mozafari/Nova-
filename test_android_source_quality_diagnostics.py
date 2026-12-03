@@ -211,7 +211,8 @@ def test_source_quality_scores_pit_rows_and_excludes_future_tail():
     assert report.metadata["data_quality_gate"]["passed"] is True
 
 
-@pytest.mark.parametrize("target", ["android", "desktop"])\ndef test_gold_silver_factors_never_receive_rows_after_analysis_as_of(target, monkeypatch):
+@pytest.mark.parametrize("target", ["android", "desktop"])
+def test_gold_silver_factors_never_receive_rows_after_analysis_as_of(target, monkeypatch):
     factor_path = (
         ANDROID_PYTHON / "multi_factor.py"
         if target == "android"

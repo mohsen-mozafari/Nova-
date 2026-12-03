@@ -155,3 +155,90 @@ def test_synthetic_history_never_becomes_a_real_opportunity():
     assert setup["status"] == "DEMO_ONLY"
     assert setup["eligible"] is False
     assert setup["entry_trigger"] is None
+
+def test_missing_price_quote_timestamp_cannot_produce_a_watch_setup():
+    services = _services()
+    report, research, decision = _report()
+    report.metadata.pop("price_quote")
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "BLOCKED_DATA"
+    assert setup["eligible"] is False
+    assert setup["entry_trigger"] is None
+
+
+def test_missing_event_risk_assessment_is_not_assumed_safe():
+    services = _services()
+    report, research, decision = _report()
+    report.metadata.pop("event_risk")
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "RISK_BLOCKED"
+    assert setup["eligible"] is False
+    assert setup["entry_trigger"] is None
+
+
+def test_unknown_volatility_context_cannot_create_a_watch_setup():
+    services = _services()
+    report, research, decision = _report()
+    decision["volatility_context"] = "unknown"
+    report.metadata.pop("risk_context")
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "RISK_BLOCKED"
+    assert setup["eligible"] is False
+
+
+def test_non_finite_data_quality_cannot_be_treated_as_high_quality():
+    services = _services()
+    report, research, decision = _report()
+    report.data_quality = float("nan")
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "BLOCKED_DATA"
+    assert setup["eligible"] is False
+
+
+def test_out_of_range_event_risk_score_is_fail_closed():
+    services = _services()
+    report, research, decision = _report()
+    report.metadata["event_risk"]["score"] = -0.25
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "RISK_BLOCKED"
+    assert setup["eligible"] is False

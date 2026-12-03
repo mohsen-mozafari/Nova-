@@ -242,3 +242,42 @@ def test_out_of_range_event_risk_score_is_fail_closed():
 
     assert setup["status"] == "RISK_BLOCKED"
     assert setup["eligible"] is False
+
+def test_crypto_quote_older_than_six_hours_is_blocked():
+    services = _services()
+    report, research, decision = _report()
+    report.metadata["price_quote"]["age_seconds"] = 8 * 3600
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "BLOCKED_DATA"
+    assert setup["eligible"] is False
+    assert setup["entry_trigger"] is None
+
+
+def test_iranian_etf_quote_uses_session_aware_seventy_two_hour_window():
+    services = _services()
+    report, research, decision = _report()
+    report.symbol = "عیار (طلا)"
+    report.metadata["price_quote"].update({
+        "provider": "TSETMC",
+        "age_seconds": 30 * 3600,
+    })
+
+    setup = services._build_research_opportunity(
+        report,
+        research_signal=research,
+        decision=decision,
+        decision_gate={"status": "READY"},
+        decision_code="WAIT",
+    )
+
+    assert setup["status"] == "WATCH_BREAKOUT"
+    assert setup["eligible"] is True
+    assert setup["trade_approved"] is False

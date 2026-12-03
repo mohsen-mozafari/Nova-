@@ -135,3 +135,18 @@ def test_silver_commodity_has_separate_venue_hours():
     assert st["is_open"] is True
     assert st["intraday_hours_local"]["open"] == (11, 45)
     assert st["intraday_hours_local"]["close"] == (18, 0)
+
+def test_market_specific_quote_freshness_limits():
+    # 24/7 crypto needs a tight quote window; Iran ETFs must survive the
+    # documented Thu/Fri non-trading period without relaxing crypto freshness.
+    assert mc.freshness_limit_hours("nobitex", default_hours=24) == 6
+    assert mc.freshness_limit_hours("iran_gold_fund", default_hours=24) == 72
+    assert mc.freshness_limit_hours("iran_commodity", default_hours=24) == 72
+    assert mc.freshness_limit_hours("unknown", default_hours=24) == 24
+
+
+def test_instrument_freshness_policy_resolves_registry_aliases():
+    assert mc.instrument_freshness_limit_hours("عیار (طلا)") == 72
+    assert mc.instrument_freshness_limit_hours("سیلور (نقره)") == 72
+    assert mc.instrument_freshness_limit_hours("BTC/Nobitex") == 6
+    assert mc.instrument_freshness_limit_hours("ETH/Nobitex") == 6

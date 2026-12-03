@@ -1949,7 +1949,7 @@ def test_news_page_prioritizes_articles_and_hides_null_source_errors():
 
     assert 'status.safeText("error")' in news_page
     assert 'status.optString("error")' not in news_page
-    assert news_page.index("for (i in 0 until articles.length())") < news_page.index("val sourceStatus")
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("val sourceStatus")
     assert "showDiagnostics" in news_page
     assert 'item.safeText("title", "عنوان خبر در دسترس نیست")' in news_page
 
@@ -2341,7 +2341,11 @@ def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
         / "com" / "mohsen" / "nova" / "MainActivity.kt"
     ).read_text(encoding="utf-8")
     assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
-    assert "خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند" in source
+    news_start = source.index("@Composable\\nprivate fun NewsPage(")
+    news_end = source.index("@Composable\\nprivate fun WebPage", news_start)
+    news_page = source[news_start:news_end]
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("val sourceStatus")
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("if (showDiagnostics)")
 
 
 @pytest.mark.parametrize(

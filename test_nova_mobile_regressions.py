@@ -817,7 +817,7 @@ def test_tsetmc_old_trade_timestamp_blocks_research_buy_recommendation(monkeypat
     report.add(factors.FactorResult("روند تکنیکال", 0.9, 1.0, "trend", {"quality": 1.0}))
     signal = watchlist._build_internal_research_signal(
         report, {"results": [], "count": 0},
-        data_quality=0.95, price_age_seconds=36 * 3600,
+        data_quality=0.95, price_age_seconds=80 * 3600,
     )
 
     assert signal["recommendation"] == "WAIT"

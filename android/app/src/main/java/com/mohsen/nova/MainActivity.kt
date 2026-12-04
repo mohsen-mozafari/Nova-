@@ -95,6 +95,28 @@ private object NovaLocalStorage {
         preferences(context).getString(key, fallback) ?: fallback
     fun bool(context: android.content.Context, key: String, fallback: Boolean) =
         preferences(context).getBoolean(key, fallback)
+
+    fun learningSampleThreshold(context: android.content.Context): String {
+        val prefs = preferences(context)
+        val migrationKey = "learning_threshold_15_18_migrated"
+        val alreadyMigrated = prefs.getBoolean(migrationKey, false)
+        val stored = prefs.getString("min_samples", null)
+        // The previous default of 100 kept existing installations on the old
+        // threshold after updating. Migrate that untouched default once, while
+        // preserving any custom threshold explicitly chosen by the user.
+        val selected = when {
+            stored.isNullOrBlank() -> "40"
+            !alreadyMigrated && stored == "100" -> "40"
+            else -> stored
+        }
+        if (!alreadyMigrated) {
+            prefs.edit()
+                .putString("min_samples", selected)
+                .putBoolean(migrationKey, true)
+                .apply()
+        }
+        return selected
+    }
     private fun snapshotFile(context: android.content.Context, name: String): java.io.File {
         val directory = java.io.File(context.filesDir, "nova_state/ui_cache")
         if (!directory.exists()) directory.mkdirs()
@@ -215,7 +237,7 @@ private fun NovaApp() {
     var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
     var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
     var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", true)) }
-    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "100")) }
+    var minSamples by remember { mutableStateOf(NovaLocalStorage.learningSampleThreshold(context)) }
 
     var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
     var healthTimeout by remember { mutableStateOf(NovaLocalStorage.string(context, "health_timeout", "5")) }
@@ -282,7 +304,8 @@ private fun NovaApp() {
         (cloudflareToken.isNotBlank() && cloudflareAccount.isNotBlank()) || openRouterKey.isNotBlank()
 
     LaunchedEffect(aiConfigured) {
-        useAi = aiConfigured
+        // Keep the user's choice. A configured provider is available, not mandatory.
+        if (!aiConfigured) useAi = false
     }
 
     LaunchedEffect(
@@ -412,16 +435,16 @@ private fun NovaApp() {
             onPrimary = Color(0xFF10231D),
             primaryContainer = Color(0xFF1C332B),
             onPrimaryContainer = Color(0xFFDDF5EC),
-            secondary = Color(0xFFB8C0CC),
+            secondary = Color(0xFFC4B49B),
             onSecondary = Color(0xFF20242B),
             tertiary = Color(0xFFE7C78D),
-            background = Color(0xFF000000),
+            background = Color(0xFF08110C),
             onBackground = Color(0xFFF2F3F5),
-            surface = Color(0xFF080808),
+            surface = Color(0xFF101A14),
             onSurface = Color(0xFFF2F3F5),
-            surfaceVariant = Color(0xFF111111),
+            surfaceVariant = Color(0xFF17251D),
             onSurfaceVariant = Color(0xFFADB4BE),
-            outline = Color(0xFF30343B),
+            outline = Color(0xFF395042),
             error = Color(0xFFFF7B83),
             errorContainer = Color(0xFF3A2025),
             onErrorContainer = Color(0xFFFFE8EA)
@@ -478,10 +501,7 @@ private fun NovaApp() {
                             refresh = ::refreshStatus,
                             onAnalyze = {
                                 task({
-                                    val report = PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
-                                    val prices = PythonBridge.call("market_sources_json")
-                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
-                                    report
+                                    PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
                                 }) { analysisJson = it }
                             },
                             onOpenTools = { page = NovaPage.TOOLS }
@@ -497,10 +517,7 @@ private fun NovaApp() {
                             aiConfigured, busy, analysisJson,
                             onRun = {
                                 task({
-                                    val report = PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
-                                    val prices = PythonBridge.call("market_sources_json")
-                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
-                                    report
+                                    PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
                                 }) {
                                     analysisJson = it
                                 }
@@ -633,7 +650,7 @@ private fun NovaApp() {
                         Modifier.align(Alignment.CenterStart)
                             .fillMaxHeight()
                             .widthIn(max = 288.dp)
-                            .background(Color(0xFF090909), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                            .background(Color(0xFF121E17), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
                             .clickable { }
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 14.dp, vertical = 16.dp),
@@ -864,9 +881,9 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
     }
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2921)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
-            Color.White.copy(alpha = 0.25f), Color(0xFF343A40), Color.White.copy(alpha = 0.06f)
+            Color.White.copy(alpha = 0.25f), Color(0xFF425448), Color.White.copy(alpha = 0.06f)
         )))
     ) {
         Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -955,13 +972,10 @@ private fun MarketSessionStrip(raw: String) {
                     val reason = session.optString("reason")
                     val sessionName = session.optString("session")
                     val hoursApproximate = session.optBoolean("hours_are_approximate")
-                    val holidayUnknown = !session.has("holiday") || session.isNull("holiday")
-                    val scheduleUnconfirmed = isOpen == true && hoursApproximate && holidayUnknown && reason != "24x7"
-                    val tint = when {
-                        isOpen == false -> Color(0xFFFF858D)
-                        scheduleUnconfirmed -> Color(0xFFE6C36A)
-                        isOpen == true -> Color(0xFF70D6AC)
-                        else -> Color(0xFFE6C36A)
+                    val tint = when (isOpen) {
+                        false -> Color(0xFFFF858D)
+                        true -> Color(0xFF70D6AC)
+                        null -> Color(0xFFE6C36A)
                     }
                     val stateLabel = when {
                         reason == "24x7" -> "باز · ۲۴ ساعته"
@@ -971,7 +985,6 @@ private fun MarketSessionStrip(raw: String) {
                         sessionName == "POST_CLOSE" -> "بسته · پایان معاملات"
                         sessionName == "CLOSED" || sessionName == "CLOSED_WEEKEND" -> "بسته · خارج از ساعت"
                         isOpen == false -> "بسته · خارج از ساعت"
-                        scheduleUnconfirmed -> "احتمالاً باز · ساعت تخمینی"
                         isOpen == true -> "باز · در حال معامله"
                         else -> "وضعیت نامشخص"
                     }
@@ -1030,10 +1043,11 @@ private fun HomePage(
     val slots = listOf("عیار" to "عیار", "سیلور" to "سیلور", "بیت‌کوین" to "BTC", "اتریوم" to "ETH")
 
     MarketSessionStrip(marketSourcesJson)
+    if (payload != null) OpportunityBoard(payload)
 
     Card(
         Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF121E17)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -1326,6 +1340,143 @@ private fun AnalysisPage(
     }
 }
 
+
+@Composable
+private fun OpportunityBoard(payload: JSONObject) {
+    val board = payload.optJSONObject("opportunity_board") ?: return
+    val rows = board.optJSONArray("ranked_assets") ?: JSONArray()
+    if (rows.length() == 0) return
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF101713)),
+        border = BorderStroke(1.dp, Color(0xFFB7E4D7).copy(alpha = 0.26f))
+    ) {
+        Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("فرص قابل‌پیگیری بازار", style = MaterialTheme.typography.titleMedium)
+            Text(
+                board.optString("message"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                "رتبه بر اساس قدرت شواهد و کیفیت داده است؛ درصد احتمال سود نیست.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            val candidates = (0 until rows.length()).mapNotNull { index ->
+                rows.optJSONObject(index)
+            }.filter { it.optBoolean("eligible", false) }
+            if (candidates.isNotEmpty()) {
+                val best = candidates.first()
+                val unit = best.optString("price_unit").ifBlank { "" }
+                Text(
+                    "اولویت اول · " + best.optString("symbol") + " · " +
+                        opportunityStatusLabel(best.optString("status")),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(best.optString("reason"), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "محرک ورود مشروط: " + opportunityNumber(best, "entry_trigger") + " " + unit,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MetricCard(
+                        "حد ابطال سناریو",
+                        opportunityNumber(best, "stop_loss") + " " + unit,
+                        Modifier.weight(1f)
+                    )
+                    MetricCard(
+                        "هدف اول",
+                        opportunityNumber(best, "target_1") + " " + unit,
+                        Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    "هدف دوم: " + opportunityNumber(best, "target_2") + " " + unit +
+                        " · RSI14: " + opportunityNumber(best, "rsi_14") +
+                        " · اولویت: " + opportunityNumber(best, "priority_score") + "/100",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    best.optString("trigger_rule") + "؛ " + best.optString("risk_rule"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!best.optBoolean("trade_approved")) {
+                    InfoCard(
+                        "این فقط سناریوی قابل‌پیگیری است؛ گیت نهایی خرید هنوز عبور نکرده و NOVA هیچ سفارشی ثبت نمی‌کند."
+                    )
+                } else {
+                    InfoCard(
+                        "کنترل پژوهشی عبور کرده است؛ همچنان فقط برای بررسی و پیپر است و سفارش واقعی ثبت نمی‌شود."
+                    )
+                }
+            } else {
+                InfoCard("اکنون هیچ ستاپ خریدی تمام شروط روند، مومنتوم، کیفیت و اجماع عوامل را ندارد.")
+            }
+            Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            Text("رتبه‌بندی چهار دارایی", style = MaterialTheme.typography.titleSmall)
+            for (index in 0 until rows.length()) {
+                val item = rows.optJSONObject(index) ?: continue
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        item.optInt("rank", index + 1).toString(),
+                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            item.optString("symbol") + " · " + opportunityStatusLabel(item.optString("status")),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            item.optString("reason"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        opportunityNumber(item, "priority_score") + "/100",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (index < rows.length() - 1) Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            }
+        }
+    }
+}
+
+private fun opportunityStatusLabel(status: String): String = when (status) {
+    "APPROVED_RESEARCH" -> "گیت پژوهشی عبور کرد"
+    "WATCH_BREAKOUT" -> "قابل‌پیگیری · انتظار شکست"
+    "FORMING" -> "در حال شکل‌گیری"
+    "WEAK_CONFIRMATION" -> "اجماع عوامل ناکافی"
+    "BEARISH" -> "گرایش نزولی · عدم ورود تازه"
+    "BLOCKED_DATA" -> "دادهٔ نامعتبر یا کهنه"
+    "RISK_BLOCKED" -> "توقف به‌علت ریسک"
+    "INSUFFICIENT_HISTORY" -> "تاریخچه ناکافی"
+    "DEMO_ONLY" -> "دمو · غیرواقعی"
+    else -> "جهت روشن ندارد"
+}
+
+private fun opportunityNumber(item: JSONObject, key: String): String {
+    if (!item.has(key) || item.isNull(key)) return "—"
+    val value = item.optDouble(key, Double.NaN)
+    return if (value.isFinite()) {
+        String.format(java.util.Locale.US, "%,.2f", value)
+    } else {
+        "—"
+    }
+}
+
 @Composable
 private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
@@ -1359,6 +1510,7 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
     val selectedAsset = orderedAssets.firstOrNull { currentTab.second(it.optString("symbol")) }
     val readiness = payload.optJSONObject("data_readiness")
     val readinessMessage = readiness?.optString("message").orEmpty()
+    OpportunityBoard(payload)
 
     fun errorsFor(slot: String): String {
         val matches = (0 until marketErrors.length()).mapNotNull { index ->
@@ -1412,6 +1564,20 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                     MetricCard("عامل‌های دارای داده", summary.optString("factors_active", "۰"), Modifier.weight(1f))
                     MetricCard("گیت‌های عبورکرده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
                 }
+                Text(
+                    "پوشش خبر و وب · خبر: " + summary.optInt("assets_with_news_evidence", 0) +
+                        "/۴ · وب: " + summary.optInt("assets_with_web_evidence", 0) +
+                        "/۴ · نتایج وب استفاده‌شده: " + summary.optInt("web_results_used", 0),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "جست‌وجوی وب موفق: " + summary.optInt("web_searches_succeeded", 0) +
+                        " از " + summary.optInt("web_searches_attempted", 0) +
+                        " · جست‌وجوی وب به کلید Firecrawl نیاز دارد؛ خبرخوان RSS مستقل است.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (summary.optInt("calibrated_probability_models", 0) == 0) {
                     Text(
                         "هنوز مدل احتمالاتی با آزمون مستقل و کالیبراسیون قابل‌قبول تأیید نشده است؛ قیمت و شواهد مستقل همچنان جداگانه تحلیل می‌شوند.",
@@ -1530,7 +1696,7 @@ private fun MissingAssetCard(assetName: String, reason: String) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF090909)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF121E17)),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
     ) {
         Column(
@@ -1852,7 +2018,7 @@ private fun AssetResearchCard(asset: JSONObject) {
         colors = CardDefaults.cardColors(containerColor = Color(0xFF15181D)),
         border = BorderStroke(1.dp, Brush.linearGradient(listOf(
             Color.White.copy(alpha = 0.26f),
-            Color(0xFF343A40),
+            Color(0xFF425448),
             Color.White.copy(alpha = 0.06f)
         )))
     ) {
@@ -2920,13 +3086,17 @@ private fun JournalPage(
     val total = stats.optInt("total_observations", entries.length())
     val resolved = stats.optInt("resolved_observations", summary.optInt("resolved", 0))
     val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
-    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 100)
+    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 40)
     val pooledReady = stats.optInt("pooled_contexts_ready_for_training", 0)
-    val pooledCounts = stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject()
-    val contextCounts = stats.optJSONObject("resolved_context_counts") ?: JSONObject()
+    val pooledCounts = stats.optJSONObject("eligible_symbol_horizon_counts")
+        ?: (stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject())
+    val contextCounts = stats.optJSONObject("eligible_context_counts")
+        ?: (stats.optJSONObject("resolved_context_counts") ?: JSONObject())
     val learnerStatus = learner.optString("status", "")
-    val targetSamples = (minSamples.toIntOrNull() ?: 100).coerceAtLeast(100)
-    val progress = (resolved.toFloat() / targetSamples.toFloat()).coerceIn(0f, 1f)
+    val targetSamples = (minSamples.toIntOrNull() ?: 40).coerceAtLeast(40)
+    val readinessRows = pooledCounts.keys().asSequence().map { key ->
+        key to pooledCounts.optInt(key, 0)
+    }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).toList()
 
     val unresolved = remember(journal) {
         (0 until entries.length()).mapNotNull { index ->
@@ -2935,7 +3105,7 @@ private fun JournalPage(
         }
     }
     val statusText = when (learnerStatus) {
-        "insufficient_data" -> "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده؛ برای شروع آموزش معتبر حداقل $needed نتیجهٔ مستقل لازم است."
+        "insufficient_data" -> "مرحلهٔ جمع‌آوری نتیجه‌های واقعی: ${learner.optInt("have", resolved)} نتیجهٔ معتبر resolve شده؛ حداقل $needed نتیجه برای ورود به ارزیابی اولیه لازم است."
         "insufficient_context_data" -> "نمونه‌ها بین چند دارایی/افق تقسیم شده‌اند. مدل تجمیعیِ همان نماد و افق هم بررسی شد، اما هنوز به حدنصاب یا آزمون زمانی لازم نرسیده است."
         "insufficient_validation" -> "داده به حدنصاب رسیده، اما تفکیک زمانی مستقل یا برتری نسبت به baseline کافی نبود؛ Champion قبلی حفظ شد."
         "updated" -> "حداقل یک مدل پس از عبور از اعتبارسنجی زمانی و هزینهٔ معامله ارتقا یافت."
@@ -2979,12 +3149,16 @@ private fun JournalPage(
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("وضعیت یادگیری", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("نتیجه‌های حل‌شده", style = MaterialTheme.typography.labelMedium,
+                    Text("نتیجه‌های واقعی resolve‌شده", style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("$resolved / $targetSamples", style = MaterialTheme.typography.labelMedium,
+                    Text(resolved.toString(), style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary)
                 }
-                LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "حد نصاب $targetSamples نتیجهٔ دارای حداقل سه عامل خام برای هر نماد و افق جداگانه سنجیده می‌شود؛ جمع کل دارایی‌ها جای کمبود یک گروه را پر نمی‌کند.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MetricCard("گروه‌های دقیق آماده", stats.optInt("contexts_ready_for_training", 0).toString(),
                         Modifier.weight(1f))
@@ -2996,24 +3170,42 @@ private fun JournalPage(
                     Text("خطای دفتر: ${journalRoot.optString("error")}",
                         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                if (contextCounts.length() > 0) {
-                    Text("نمونه‌ها بر اساس رژیم بازار", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                    contextCounts.keys().asSequence().take(6).forEach { key ->
-                        Text("$key  ·  ${contextCounts.optInt(key)}/$needed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("آمادگی مستقل هر نماد و افق", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
+                if (readinessRows.isEmpty()) {
+                    Text("هنوز دادهٔ resolve‌شده با حداقل سه عامل خام برای هیچ گروهی ثبت نشده است.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    readinessRows.take(8).forEach { (key, count) ->
+                        val symbolPart = key.substringBefore("|h")
+                        val horizonPart = key.substringAfter("|h", "").substringBefore("|")
+                        val displaySymbol = when {
+                            symbolPart.contains("BTC", ignoreCase = true) -> "بیت‌کوین"
+                            symbolPart.contains("ETH", ignoreCase = true) -> "اتریوم"
+                            symbolPart.contains("سیلور") || symbolPart.contains("نقره") -> "سیلور"
+                            symbolPart.contains("عیار") || symbolPart.contains("طلا") -> "عیار"
+                            else -> symbolPart
+                        }
+                        val bar = (count.toFloat() / needed.toFloat()).coerceIn(0f, 1f)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("$displaySymbol · افق $horizonPart روز",
+                                style = MaterialTheme.typography.labelMedium)
+                            Text("$count / $needed",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (count >= needed) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        LinearProgressIndicator(progress = bar, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (pooledCounts.length() > 0) {
-                    Text("تجمیع امن در سطح نماد و افق", style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary)
-                    pooledCounts.keys().asSequence().take(4).forEach { key ->
-                        Text("$key  ·  ${pooledCounts.optInt(key)}/$needed",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                val regimesReady = stats.optInt("contexts_ready_for_training", 0)
+                Text("گروه‌های رژیمی آماده: $regimesReady",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("گروه‌های نماد/افق آمادهٔ ورود به اعتبارسنجی: $pooledReady",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val archiveScanned = backfill.optInt("archive_runs_scanned", 0)
                 val skipped = backfill.optJSONObject("skipped") ?: JSONObject()
                 if (archiveScanned > 0) {
@@ -3112,17 +3304,17 @@ private fun JournalPage(
                 )
                 OutlinedTextField(
                     minSamples, setMinSamples,
-                    label = { Text("حداقل نتیجهٔ واقعی برای هر نماد و افق (پیشنهاد: ۱۰۰)") },
+                    label = { Text("حداقل نتیجهٔ واقعی برای هر نماد و افق (پیشنهاد: ۴۰)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Button(
                     onClick = onLearn,
-                    enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 100,
+                    enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 40,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("ارزیابی نتایج و اجرای یادگیری") }
                 Text(
-                    "یادگیری با شمارش روز تقویمی فعال نمی‌شود: فقط نتیجه‌هایی وارد آموزش می‌شوند که افقشان گذشته و با دادهٔ واقعی بازار resolve شده باشد. حدنصاب ۱۰۰ نمونه برای هر نماد/افق است؛ مدل تجمیعی می‌تواند رژیم‌های متفاوت را کنار هم ببیند، اما باید در بخش‌های زمانی مستقل، پس از کسر هزینه و در برابر baseline برتری نشان دهد. دادهٔ مصنوعی یا نتیجهٔ حدس‌زده‌شده وارد آموزش نمی‌شود.",
+                    "یادگیری از اولین تحلیل واقعی، با ثبت مشاهده‌های خام شروع می‌شود؛ فقط نتیجه‌هایی که افقشان گذشته و با قیمت واقعی resolve شده‌اند وارد ارزیابی می‌شوند. حدنصاب اولیه ۴۰ نتیجه برای هر نماد/افق است. مدل تجمیعی همچنان باید در بخش‌های زمانی مستقل، پس از کسر هزینه و در برابر baseline اعتبارسنجی شود. تا آن زمان جهت‌گیری پژوهشیِ عامل‌های پیش‌نگر جدا از احتمال کالیبره نمایش داده می‌شود؛ احتمال کالیبره‌شده فقط پس از اعتبارسنجی مستقل نمایش داده خواهد شد. دادهٔ مصنوعی یا نتیجهٔ حدس‌زده‌شده وارد آموزش نمی‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -3461,14 +3653,199 @@ private fun JSONObject.safeText(key: String, fallback: String = ""): String {
     return if (text.isEmpty() || text.equals("null", ignoreCase = true)) fallback else text
 }
 
+private fun newsAssetLabel(key: String): String = when (key) {
+    "GOLD" -> "طلا"
+    "SILVER" -> "نقره"
+    "BTC" -> "بیت‌کوین"
+    "ETH" -> "اتریوم"
+    else -> key
+}
+
+private fun newsEventTypeLabel(key: String): String = when (key) {
+    "rates" -> "نرخ بهره"
+    "inflation" -> "تورم"
+    "employment" -> "اشتغال"
+    "geopolitics" -> "ریسک ژئوپلیتیک"
+    "crypto_regulation" -> "مقررات رمزارز"
+    "energy" -> "انرژی"
+    "iran_fx" -> "ارز ایران"
+    "precious_metals" -> "فلزات گران‌بها"
+    else -> key
+}
+
+@Composable
+private fun NewsIntelligenceCard(intelligence: JSONObject, asset: String) {
+    val status = intelligence.safeText("status", "unavailable")
+    val eventCount = intelligence.optInt("event_count")
+    val articleCount = intelligence.optInt("article_count")
+    val events = intelligence.optJSONArray("top_events") ?: JSONArray()
+    val impacts = intelligence.optJSONObject("asset_impact") ?: JSONObject()
+    val selectedAssets = when (asset) {
+        "gold" -> listOf("GOLD")
+        "silver" -> listOf("SILVER")
+        "btc" -> listOf("BTC")
+        "eth" -> listOf("ETH")
+        "crypto" -> listOf("BTC", "ETH")
+        else -> listOf("GOLD", "SILVER", "BTC", "ETH")
+    }
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF10231D)),
+        border = BorderStroke(1.dp, Color(0xFF83C8AD).copy(alpha = 0.42f))
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        "هوش رویدادهای خبری",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFE4F3E9)
+                    )
+                    Text(
+                        "تجمیع تیترهای تکراری و بررسی نوع رویداد",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB9D5C7)
+                    )
+                }
+                Text(
+                    if (status == "ok") eventCount.toString() + " رویداد"
+                    else "تحلیل در دسترس نیست",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFFA9E3C7)
+                )
+            }
+            if (status != "ok" || events.length() == 0) {
+                Text(
+                    intelligence.safeText("error").ifBlank {
+                        "برای این فیلتر رویداد قابل‌تجمیعی شناسایی نشد."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD5E0D9)
+                )
+            } else {
+                Text(
+                    articleCount.toString() + " تیتر به " + eventCount.toString() +
+                        " رویداد گروه‌بندی شد؛ تکرار یک خبر از چند ناشر به‌عنوان چند رویداد مستقل شمرده نمی‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFD5E0D9)
+                )
+                Text(
+                    "اثر موضوعی تخمینی روی دارایی‌ها",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFFE4F3E9)
+                )
+                if (asset == "usd") {
+                    Text(
+                        "برای فیلتر دلار، این نما اثر رویدادهای کلان بر طلا، نقره، بیت‌کوین و اتریوم را نشان می‌دهد؛ امتیاز مستقیم و کالیبره‌شدهٔ DXY نیست.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB9D5C7)
+                    )
+                }
+                for (key in selectedAssets) {
+                    val value = impacts.optDouble(key, Double.NaN)
+                    if (!value.isFinite()) continue
+                    val magnitude = kotlin.math.abs(value).toFloat().coerceIn(0f, 1f)
+                    val direction = when {
+                        value >= 0.12 -> "هم‌جهت مثبت"
+                        value <= -0.12 -> "هم‌جهت منفی"
+                        else -> "خنثی / ضعیف"
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                newsAssetLabel(key),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFF0F5F1)
+                            )
+                            LinearProgressIndicator(
+                                progress = magnitude,
+                                modifier = Modifier.fillMaxWidth().height(5.dp),
+                                color = if (value >= 0) Color(0xFF83D5AD) else Color(0xFFE7A09A),
+                                trackColor = Color(0xFF345046)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                String.format(java.util.Locale.US, "%+.2f", value),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (value >= 0) Color(0xFF9DE0BA) else Color(0xFFF2A6A0)
+                            )
+                            Text(
+                                direction,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFC5D9CE)
+                            )
+                        }
+                    }
+                }
+                Divider(color = Color(0xFF426353))
+                Text(
+                    "رویدادهای اثرگذار",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color(0xFFE4F3E9)
+                )
+                for (index in 0 until minOf(events.length(), 3)) {
+                    val event = events.optJSONObject(index) ?: continue
+                    val headlines = event.optJSONArray("headlines") ?: JSONArray()
+                    val headline = headlines.optJSONObject(0)?.safeText("title").orEmpty()
+                    val types = event.optJSONArray("event_types") ?: JSONArray()
+                    val labels = mutableListOf<String>()
+                    for (typeIndex in 0 until types.length()) {
+                        labels.add(newsEventTypeLabel(types.optString(typeIndex)))
+                    }
+                    val eventTypeLabel = labels.joinToString(" · ")
+                    val eventArticleCount = event.optInt("article_count")
+                    val uniquePublisherCount = event.optInt("unique_sources")
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            headline.ifBlank { eventTypeLabel },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFF0F5F1)
+                        )
+                        Text(
+                            eventTypeLabel + "  |  " + eventArticleCount.toString() +
+                                " تیتر · " + uniquePublisherCount.toString() + " ناشر",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFB9D5C7)
+                        )
+                    }
+                    if (index < minOf(events.length(), 3) - 1) {
+                        Divider(color = Color(0xFF345046))
+                    }
+                }
+            }
+            Text(
+                intelligence.safeText("warning").ifBlank {
+                    "این برآورد قاعده‌محور و آزمایشی است؛ احتمال سود، پیش‌بینی قیمت یا مجوز معامله نیست."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFE6D3A9)
+            )
+        }
+    }
+}
+
 @Composable
 private fun NewsPage(
     asset: String, setAsset: (String) -> Unit, raw: String, busy: Boolean,
     onLoad: () -> Unit, onOpenUrl: (String) -> Unit
 ) {
     var showDiagnostics by remember(raw) { mutableStateOf(false) }
+    var showAllNews by remember(raw) { mutableStateOf(false) }
     Text("اخبار اقتصادی بازار", style = MaterialTheme.typography.headlineSmall)
-    InfoCard("خبرها از ناشران مستقیم و جست‌وجوی دامنه‌محور ایران و جهان جمع می‌شوند. خبر نامرتبط، ورزشی، آینده‌دار یا بدون زمان قابل‌اعتبارسنجی در امتیاز موتور وارد نمی‌شود؛ همین مجموعهٔ خبریِ فیلترشده در تحلیل دارایی نیز مصرف می‌شود. خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند.")
+    InfoCard("خبرهای ایران و منابع بین‌المللی جمع‌آوری و از نظر ارتباط با دارایی و زمان انتشار بررسی می‌شوند. وضعیت اتصال هر ناشر در انتهای همین صفحه قابل مشاهده است.")
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -3503,11 +3880,14 @@ private fun NewsPage(
             Text(message, style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        val intelligence = payload.optJSONObject("intelligence") ?: JSONObject()
+        NewsIntelligenceCard(intelligence, asset)
 
         // Headlines are deliberately shown before provider diagnostics. A long
         // Firecrawl timeout must never push successfully received RSS articles
         // below a wall of technical status text.
-        for (i in 0 until articles.length()) {
+        val visibleArticleCount = if (showAllNews) articles.length() else minOf(8, articles.length())
+        for (i in 0 until visibleArticleCount) {
             val item = articles.optJSONObject(i) ?: continue
             val imageUrl = item.safeText("image_url")
             val title = item.safeText("title", "عنوان خبر در دسترس نیست")
@@ -3518,7 +3898,7 @@ private fun NewsPage(
             Card(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF14171B)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A2921)),
                 border = BorderStroke(1.dp, Brush.linearGradient(listOf(
                     Color.White.copy(alpha = 0.22f),
                     Color(0x555FD4C5),
@@ -3542,6 +3922,12 @@ private fun NewsPage(
                         Text("بازکردن منبع اصلی")
                     }
                 }
+            }
+        }
+
+        if (articles.length() > 8) {
+            TextButton(onClick = { showAllNews = !showAllNews }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (showAllNews) "نمایش کمتر" else "نمایش " + (articles.length() - 8) + " خبر دیگر")
             }
         }
 
@@ -3675,6 +4061,20 @@ private fun UpdatesPage(
         val latest = result.optString("latest_version", result.optString("tag", ""))
         val updateAvailable = result.optBoolean("update_available", false)
         val available = result.optBoolean("available", false)
+        val checkStatus = result.optString("check_status", "ok")
+        if (checkStatus == "failed") {
+            Text(
+                "خطا در بررسی نسخه: " + result.optString("error_message", "اتصال به مخزن نسخه‌ها برقرار نشد."),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (checkStatus == "fallback") {
+            Text(
+                "وضعیت نسخه از صفحهٔ انتشار GitHub بازیابی شد.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
         Text(
             if (latest.isNotBlank()) "آخرین نسخهٔ پایدار: $latest" else "وضعیت انتشار",
             style = MaterialTheme.typography.titleMedium

@@ -25,6 +25,7 @@ multi_factor.py
 هیچ‌کدام از این عوامل قطعیت ندارد.
 """
 
+import math
 import pandas as pd
 import numpy as np
 from dataclasses import dataclass, field
@@ -142,7 +143,7 @@ class AnalysisReport:
         risk_factor = next((f for f in self.factors if f.name == "زمینهٔ نوسان و افت قیمت"), None)
         if risk_factor is not None:
             self.metadata["risk_context"] = dict(getattr(risk_factor, "metadata", {}) or {})
-        self.metadata["factor_engine_version"] = "2.0"
+        self.metadata["factor_engine_version"] = "2.1"
         return self
 
     def print_report(self):
@@ -243,6 +244,122 @@ def momentum_factor(df: pd.DataFrame, lookback: int = 20, label: str = "مومن
         metadata={"quality": 1.0, "lookback": lookback, "sample_size": int(len(close))},
     )
 
+
+
+def leading_momentum_factor(
+    df: pd.DataFrame,
+    fast_span: int = 8,
+    slow_span: int = 21,
+    signal_span: int = 5,
+    lookback: int = 4,
+) -> FactorResult:
+    """Estimate early momentum change from MACD histogram acceleration and RSI slope.
+
+    It deliberately does not follow the latest candle sign. Late, overextended moves
+    are attenuated so a mature rally is not mistaken for an early entry opportunity.
+    This is a directional feature, not a calibrated forecast probability.
+    """
+    label = "شتاب پیش‌نگر مومنتوم"
+    try:
+        if df is None or "close" not in getattr(df, "columns", []):
+            raise ValueError("close column is unavailable")
+        close = pd.to_numeric(df["close"], errors="coerce").replace([np.inf, -np.inf], np.nan)
+        high = pd.to_numeric(df["high"], errors="coerce") if "high" in df.columns else close
+        low = pd.to_numeric(df["low"], errors="coerce") if "low" in df.columns else close
+        bars = pd.DataFrame({"close": close, "high": high, "low": low}).replace(
+            [np.inf, -np.inf], np.nan
+        ).dropna()
+        bars = bars[(bars["close"] > 0) & (bars["high"] >= bars["low"])]
+        if len(bars) < max(slow_span + 8, lookback + 20):
+            return FactorResult(
+                label, 0.0, 0.0, "برای محاسبهٔ شتاب پیش‌نگر تاریخچهٔ کافی نیست",
+                {"quality": 0.0, "status": "insufficient_data", "predictive_signal": True},
+            )
+
+        prices = bars["close"]
+        fast = prices.ewm(span=fast_span, adjust=False).mean()
+        slow = prices.ewm(span=slow_span, adjust=False).mean()
+        macd = fast - slow
+        macd_signal = macd.ewm(span=signal_span, adjust=False).mean()
+        histogram = macd - macd_signal
+        previous_close = prices.shift(1)
+        true_range = pd.concat(
+            [
+                bars["high"] - bars["low"],
+                (bars["high"] - previous_close).abs(),
+                (bars["low"] - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr_series = true_range.rolling(14, min_periods=10).mean()
+        atr_value = float(atr_series.iloc[-1])
+        if not math.isfinite(atr_value) or atr_value <= 0:
+            return FactorResult(
+                label, 0.0, 0.0, "دامنهٔ واقعی برای نرمال‌سازی شتاب معتبر نیست",
+                {"quality": 0.0, "status": "invalid_atr", "predictive_signal": True},
+            )
+
+        delta = prices.diff()
+        gains = delta.clip(lower=0).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        losses = -delta.clip(upper=0).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        avg_gain = float(gains.iloc[-1])
+        avg_loss = float(losses.iloc[-1])
+        rsi_now = 100.0 if avg_loss <= 1e-12 and avg_gain > 0 else (
+            50.0 if avg_loss <= 1e-12 else 100.0 - 100.0 / (1.0 + avg_gain / avg_loss)
+        )
+        rsi_series = 100.0 - 100.0 / (1.0 + gains / losses.replace(0, np.nan))
+        rsi_series = rsi_series.replace([np.inf, -np.inf], np.nan).fillna(50.0)
+        step = max(2, int(lookback))
+        hist_acceleration = float(histogram.iloc[-1] - histogram.iloc[-step - 1]) / (atr_value * step)
+        histogram_level = float(histogram.iloc[-1]) / atr_value
+        rsi_slope = (float(rsi_series.iloc[-1]) - float(rsi_series.iloc[-step - 1])) / step
+        last_close = float(prices.iloc[-1])
+        price_extension_atr = (last_close - float(fast.iloc[-1])) / atr_value
+        last_return_pct = (
+            (last_close / float(prices.iloc[-2]) - 1.0) * 100.0
+            if float(prices.iloc[-2]) > 0 else 0.0
+        )
+
+        raw_score = (
+            0.55 * math.tanh(hist_acceleration * 8.0)
+            + 0.25 * math.tanh(rsi_slope / 2.0)
+            + 0.20 * math.tanh(histogram_level * 1.5)
+        )
+        overextended_up = price_extension_atr >= 1.8 or rsi_now >= 75.0
+        overextended_down = price_extension_atr <= -1.8 or rsi_now <= 25.0
+        overextended = (raw_score > 0 and overextended_up) or (raw_score < 0 and overextended_down)
+        score = raw_score * 0.12 if overextended else raw_score
+        score = float(np.clip(score, -1.0, 1.0))
+        direction = "upturn" if score >= 0.08 else "downturn" if score <= -0.08 else "neutral"
+        detail = (
+            f"شتاب MACD={hist_acceleration:+.3f} ATR · شیب RSI={rsi_slope:+.2f} · "
+            f"فاصله از EMA{fast_span}={price_extension_atr:+.2f} ATR · "
+            f"بازده کندل آخر={last_return_pct:+.3f}% · وضعیت={direction}"
+        )
+        if overextended:
+            detail += " · حرکت بیش‌ازحد کشیده؛ امتیاز پیش‌نگر تعدیل شد"
+        return FactorResult(
+            label, score, 0.90, detail,
+            {
+                "quality": 1.0, "predictive_signal": True,
+                "predictive_horizon_bars": 1,
+                "histogram_acceleration_atr": round(hist_acceleration, 6),
+                "histogram_level_atr": round(histogram_level, 6),
+                "rsi_14": round(rsi_now, 3),
+                "rsi_slope_per_bar": round(rsi_slope, 6),
+                "price_extension_atr": round(price_extension_atr, 6),
+                "last_return_pct": round(last_return_pct, 6),
+                "overextended": bool(overextended),
+                "raw_score": round(raw_score, 6),
+                "status": "overextended_attenuated" if overextended else direction,
+            },
+        )
+    except Exception as exc:
+        return FactorResult(
+            label, 0.0, 0.0,
+            f"محاسبهٔ شتاب پیش‌نگر ناموفق بود: {type(exc).__name__}",
+            {"quality": 0.0, "status": "calculation_error", "predictive_signal": True},
+        )
 
 
 
@@ -606,11 +723,45 @@ def analyze_gold_silver_fund(
     horizon_days: int | None = None,
     usd_free_market_df: pd.DataFrame | None = None,
 ) -> AnalysisReport:
-    """Analyze the Iranian fund with independent global-DXY, free-USD and USDT references."""
+    """Analyze the Iranian fund using only rows available at the same decision time."""
     report = AnalysisReport(symbol=fund_symbol)
     report.metadata["horizon_days"] = horizon_days
-    report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
+
+    analysis_as_of = (
+        pd.Timestamp.now(tz="UTC")
+        if as_of is None
+        else pd.to_datetime(as_of, utc=True, errors="coerce")
+    )
+    if pd.isna(analysis_as_of):
+        raise ValueError("A valid UTC as_of timestamp is required for fund analysis.")
+    report.metadata["as_of"] = analysis_as_of.isoformat()
+
+    from data_integrity import filter_point_in_time
+    point_in_time_diagnostics = {}
+
+    def _pit_frame(name, frame):
+        if frame is None:
+            point_in_time_diagnostics[name] = {
+                "ok": False, "reason": "not_provided", "input_rows": 0,
+                "rows_retained": 0, "rows_rejected": 0,
+                "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+            }
+            return None
+        filtered, diagnostics = filter_point_in_time(
+            frame, as_of=analysis_as_of
+        )
+        point_in_time_diagnostics[name] = diagnostics
+        return filtered
+
+    fund_df = _pit_frame("fund", fund_df)
+    global_metal_df = _pit_frame("global_metal", global_metal_df)
+    usd_index_df = _pit_frame("usd_index", usd_index_df)
+    usdt_irt_df = _pit_frame("usdt_irt", usdt_irt_df)
+    usd_free_market_df = _pit_frame("usd_free_market", usd_free_market_df)
+    report.metadata["point_in_time_filter"] = point_in_time_diagnostics
+
     report.add(technical_factor(fund_df))
+    report.add(leading_momentum_factor(fund_df))
     report.add(trend_structure_factor(fund_df))
     report.add(volume_confirmation_factor(fund_df))
     report.add(volatility_context_factor(fund_df))
@@ -625,13 +776,15 @@ def analyze_gold_silver_fund(
     else:
         report.add(FactorResult(
             "مومنتوم فلز جهانی", 0.0, 0.0,
-            "دادهٔ فلز جهانی موقتاً در دسترس نیست؛ تحلیل صندوق با دادهٔ مستقیم TSETMC ادامه یافت.",
-            {"quality": 0.0, "status": "optional_provider_unavailable"},
+            "دادهٔ فلز جهانی موقتاً در دسترس نیست یا در زمان تصمیم نقطه‌ای دادهٔ مجاز ندارد؛ تحلیل صندوق با دادهٔ مستقیم TSETMC ادامه یافت.",
+            {"quality": 0.0, "status": "optional_provider_unavailable",
+             "point_in_time_filter": point_in_time_diagnostics.get("global_metal")},
         ))
         report.add(FactorResult(
             "قدرت نسبی صندوق/فلز جهانی", 0.0, 0.0,
-            "دادهٔ هم‌زمان فلز جهانی در دسترس نیست؛ این عامل از امتیازدهی کنار گذاشته شد.",
-            {"quality": 0.0, "status": "optional_provider_unavailable"},
+            "دادهٔ هم‌زمان و مجازِ فلز جهانی در دسترس نیست؛ این عامل از امتیازدهی کنار گذاشته شد.",
+            {"quality": 0.0, "status": "optional_provider_unavailable",
+             "point_in_time_filter": point_in_time_diagnostics.get("global_metal")},
         ))
     if usd_index_df is not None and not getattr(usd_index_df, "empty", True):
         report.add(inverse_momentum_factor(usd_index_df))
@@ -651,7 +804,7 @@ def analyze_gold_silver_fund(
         news_label = "اخبار نقره و کلان" if metal == "silver" else "اخبار طلا و کلان"
         report.add(news_factor_metals(
             [metal, "gold", "silver", "inflation", "federal reserve", "تحریم", "بانک مرکزی"],
-            label=news_label, as_of=as_of,
+            label=news_label, as_of=analysis_as_of,
         ))
     try:
         report.regime = detect_regime(fund_df).get("label", "unknown")
@@ -701,6 +854,7 @@ def analyze_crypto(
     report.metadata["as_of"] = pd.Timestamp(as_of).isoformat() if as_of is not None else None
     report.metadata["price_basis"] = "USDT"
     report.add(technical_factor(df))
+    report.add(leading_momentum_factor(df))
     report.add(trend_structure_factor(df))
     report.add(volume_confirmation_factor(df))
     report.add(volatility_context_factor(df))

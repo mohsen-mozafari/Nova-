@@ -24,7 +24,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+internal object NovaSignalQuietHours {
+    fun isQuietHour(hourOfDay: Int): Boolean {
+        require(hourOfDay in 0..23)
+        return hourOfDay >= 23 || hourOfDay < 8
+    }
+
+    fun isQuietNow(): Boolean =
+        isQuietHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+}
 
 internal object NovaBackgroundScheduler {
     const val PREFS = "nova_local_ui_state"
@@ -113,7 +124,7 @@ internal class NovaBackgroundWorker(
             val now = System.currentTimeMillis()
             val lastLearningAttempt = learningPrefs.getLong("last_attempt_at", 0L)
             var learningStatus = "not_due"
-            if (now - lastLearningAttempt >= TimeUnit.DAYS.toMillis(1)) {
+            if (now - lastLearningAttempt >= TimeUnit.HOURS.toMillis(6)) {
                 writeState(stateFile, JSONObject()
                     .put("status", "running")
                     .put("stage", "evaluating_matured_forecasts")
@@ -123,7 +134,7 @@ internal class NovaBackgroundWorker(
                 learningStatus = "attempted"
                 var stampLearningAttempt = false
                 try {
-                    val learningRaw = PythonBridge.call("learning_json", true, 120)
+                    val learningRaw = PythonBridge.call("learning_json", true, 40)
                     val learningRoot = JSONObject(learningRaw)
                     if (learningRoot.optBoolean("ok", false)) {
                         writeSnapshot(context, "learning.json", learningRaw)
@@ -217,8 +228,12 @@ internal class NovaBackgroundWorker(
             // Do not make a duplicate market_sources call before it.
             // Do not backfill historical runs: every worker execution runs one fresh,
             // paper-only analysis cycle against current provider data.
+            val userPrefs = context.getSharedPreferences(NovaBackgroundScheduler.PREFS, Context.MODE_PRIVATE)
+            val newsEnabled = userPrefs.getBoolean("use_news", true)
+            val aiEnabled = userPrefs.getBoolean("use_ai", false) && aiConfigured
+            val orderbookEnabled = userPrefs.getBoolean("use_orderbook", true)
             val analysisRaw = PythonBridge.call(
-                "analysis_json", false, true, aiConfigured, true, true
+                "analysis_json", false, newsEnabled, aiEnabled, orderbookEnabled, true
             )
             val analysisRoot = JSONObject(analysisRaw)
             if (!analysisRoot.optBoolean("ok", false)) {
@@ -272,6 +287,7 @@ internal class NovaBackgroundWorker(
     }
 
     private fun notifyImportantSignals(context: Context, payload: JSONObject): Int {
+        if (NovaSignalQuietHours.isQuietNow()) return 0
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return 0
@@ -389,6 +405,7 @@ internal object NovaSignalNotifications {
         evidenceCoverage: Double,
         asOf: String
     ) {
+        if (NovaSignalQuietHours.isQuietNow()) return
         ensureChannel(context)
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

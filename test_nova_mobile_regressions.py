@@ -541,7 +541,7 @@ def test_internal_research_signal_combines_chart_news_and_web(monkeypatch):
     )
     report = factors.AnalysisReport(symbol="BTC/Nobitex")
     report.add(factors.FactorResult(
-        "روند تکنیکال", 0.65, 1.0, "روند و مومنتوم صعودی", {"quality": 0.95}
+        "روند تکنیکال", 0.65, 1.0, "روند و مومنتوم صعودی", {"quality": 0.95, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار/احساسات بازار", 0.55, 0.8, "خبرهای مثبت", {
@@ -582,7 +582,7 @@ def test_internal_research_signal_keeps_available_sources_when_web_is_missing(mo
     )
     report = factors.AnalysisReport(symbol="عیار (طلا)")
     report.add(factors.FactorResult(
-        "تکنیکال و روند", 0.58, 1.2, "روند صعودی", {"quality": 0.9}
+        "تکنیکال و روند", 0.58, 1.2, "روند صعودی", {"quality": 0.9, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار طلا/نقره و کلان", 0.35, 0.6, "اخبار نسبتاً مثبت", {
@@ -817,7 +817,7 @@ def test_tsetmc_old_trade_timestamp_blocks_research_buy_recommendation(monkeypat
     report.add(factors.FactorResult("روند تکنیکال", 0.9, 1.0, "trend", {"quality": 1.0}))
     signal = watchlist._build_internal_research_signal(
         report, {"results": [], "count": 0},
-        data_quality=0.95, price_age_seconds=36 * 3600,
+        data_quality=0.95, price_age_seconds=80 * 3600,
     )
 
     assert signal["recommendation"] == "WAIT"
@@ -895,7 +895,7 @@ def test_internal_research_signal_allows_qualified_chart_direction_with_partial_
     chart_only.data_quality = 0.95
     chart_only.add(factors.FactorResult(
         "روند تکنیکال", 0.9, 1.0, "trend",
-        {"quality": 1.0, "source": "Nobitex OHLCV", "provider": "Nobitex"}
+        {"quality": 1.0, "source": "Nobitex OHLCV", "provider": "Nobitex", "predictive_signal": True}
     ))
     result = watchlist._build_internal_research_signal(
         chart_only, {"results": [], "count": 0},
@@ -926,7 +926,7 @@ def test_internal_research_signal_excludes_low_quality_news_from_coverage():
     report = factors.AnalysisReport(symbol="BTC/Nobitex")
     report.data_quality = 0.95
     report.add(factors.FactorResult(
-        "روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}
+        "روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار/احساسات بازار", 0.9, 1.0, "news",
@@ -1202,7 +1202,7 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
     report = SimpleNamespace(
         symbol="BTC",
         factors=[
-            FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}),
+            FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0, "predictive_signal": True}),
             FactorResult("اخبار طلا", 0.7, 1.0, "news", {"quality": 1.0}),
         ],
         data_quality=0.95,
@@ -1382,7 +1382,7 @@ def test_missing_optional_web_and_news_does_not_silence_chart_direction():
     from types import SimpleNamespace
     report = SimpleNamespace(symbol="BTC", factors=[
         SimpleNamespace(name="Trend",score=0.5,weight=2.0,detail="trend up",
-                       metadata={"quality":0.9,"provider":"chart"}),
+                       metadata={"quality":0.9,"provider":"chart","predictive_signal":True}),
     ],data_quality=0.9,metadata={})
     signal=watchlist._build_internal_research_signal(report,{"asset":"BTC","results":[]},
         data_quality=0.9,price_age_seconds=30,price_timestamp_status="verified")
@@ -1800,14 +1800,16 @@ def test_source_quality_rejects_future_date_and_uses_latest_timestamp(target):
             sys.modules["market_quality"] = previous_quality_module
 
     details = report.metadata["source_quality"]["fx_history"]
-    assert pd.to_datetime(details["last_timestamp"], utc=True) == as_of + pd.Timedelta(minutes=3)
-    assert details["timestamp_status"] == "future_dated"
+    assert pd.to_datetime(details["last_timestamp"], utc=True) == as_of - pd.Timedelta(days=1)
+    assert details["timestamp_status"] == "future_rows_excluded"
     assert details["future_skew_seconds"] == pytest.approx(180.0)
-    assert details["age_seconds"] is None
-    assert details["freshness_score"] == 0.0
-    assert details["quality"] == 0.0
-    assert details["error"] == "future_timestamp_after_reference"
-    assert report.data_quality == 0.0
+    assert details["future_rows_rejected"] == 1
+    assert details["rows_retained"] == 1
+    assert details["age_seconds"] == pytest.approx(86400.0)
+    assert details["freshness_score"] == pytest.approx(6.0 / 7.0, abs=0.001)
+    assert details["quality"] == 1.0
+    assert details["error"] is None
+    assert report.data_quality == 1.0
 
 
 
@@ -1949,7 +1951,7 @@ def test_news_page_prioritizes_articles_and_hides_null_source_errors():
 
     assert 'status.safeText("error")' in news_page
     assert 'status.optString("error")' not in news_page
-    assert news_page.index("for (i in 0 until articles.length())") < news_page.index("val sourceStatus")
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("val sourceStatus")
     assert "showDiagnostics" in news_page
     assert 'item.safeText("title", "عنوان خبر در دسترس نیست")' in news_page
 
@@ -2048,12 +2050,12 @@ def test_android_package_and_python_runtime_versions_stay_synchronized():
 
     version_code = re.search(r"versionCode\s*=\s*(\d+)", gradle)
     version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
-    assert version_code and version_code.group(1) == "199"
-    assert version_name and version_name.group(1) == "15.16.0"
-    assert '__version__ = "15.16.0"' in desktop_version
-    assert '__version__ = "15.16.0"' in android_version
-    assert "NOVA 15.16.0" in desktop_version
-    assert "NOVA 15.16.0" in android_version
+    assert version_code and version_code.group(1) == "201"
+    assert version_name and version_name.group(1) == "15.18.0"
+    assert '__version__ = "15.18.0"' in desktop_version
+    assert '__version__ = "15.18.0"' in android_version
+    assert "NOVA 15.18.0" in desktop_version
+    assert "NOVA 15.18.0" in android_version
 
 
 def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):
@@ -2341,7 +2343,11 @@ def test_android_news_page_uses_rss_without_blocking_on_firecrawl():
         / "com" / "mohsen" / "nova" / "MainActivity.kt"
     ).read_text(encoding="utf-8")
     assert source.count('PythonBridge.call("news_json", newsAsset, 40, false)') == 2
-    assert "خطای Firecrawl یا سرویس جانبی، نمایش خبرهای دریافت‌شده را متوقف نکند" in source
+    news_start = source.index("private fun NewsPage(")
+    news_end = source.index("private fun WebPage(", news_start)
+    news_page = source[news_start:news_end]
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("val sourceStatus")
+    assert news_page.index("for (i in 0 until visibleArticleCount)") < news_page.index("if (showDiagnostics)")
 
 
 @pytest.mark.parametrize(

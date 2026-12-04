@@ -176,6 +176,322 @@ def _sanitize_probability_model(model: Any, decision_mode: str | None = None) ->
     return payload
 
 
+
+def _build_research_opportunity(
+    report: Any,
+    *,
+    research_signal: dict[str, Any],
+    decision: dict[str, Any],
+    decision_gate: dict[str, Any],
+    decision_code: str,
+) -> dict[str, Any]:
+    """Create a transparent, conditional spot-market setup; never a trade order.
+
+    The setup uses the same point-in-time OHLCV frame already analyzed by NOVA.
+    Its ATR levels are scenario markers, not calibrated profit probabilities.
+    """
+    metadata = getattr(report, "metadata", {}) or {}
+    symbol = str(getattr(report, "symbol", "دارایی"))
+    quote = metadata.get("price_quote") if isinstance(metadata.get("price_quote"), dict) else {}
+    data_sources = metadata.get("data_sources") if isinstance(metadata.get("data_sources"), dict) else {}
+    try:
+        quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        quality = float("nan")
+    chart_score = _finite_return(research_signal.get("chart_score"))
+    coverage = _finite_return(research_signal.get("evidence_coverage"))
+    coverage = min(1.0, max(0.0, coverage or 0.0))
+    recommendation = str(research_signal.get("recommendation") or "WAIT").upper()
+    risk_status = str(
+        decision.get("volatility_context")
+        or (metadata.get("risk_context") or {}).get("risk_status")
+        or "unknown"
+    ).lower()
+    event = metadata.get("event_risk") if isinstance(metadata.get("event_risk"), dict) else {}
+    event_score = None
+    if isinstance(event, dict) and not event.get("unavailable"):
+        raw_event_score = event.get("score")
+        if not isinstance(raw_event_score, bool):
+            try:
+                event_score = float(raw_event_score)
+            except (TypeError, ValueError, OverflowError):
+                event_score = None
+
+    def unavailable(status: str, reason: str) -> dict[str, Any]:
+        return {
+            "status": status, "eligible": False, "trade_approved": False,
+            "priority_score": 0.0, "direction": "NONE",
+            "reason": reason, "blockers": [reason],
+            "is_probability": False, "price_unit": "",
+            "entry_trigger": None, "stop_loss": None,
+            "target_1": None, "target_2": None,
+        }
+
+    if bool(metadata.get("is_synthetic")):
+        return unavailable("DEMO_ONLY", "دادهٔ آزمایشی است و برای فرصت بازار واقعی استفاده نمی‌شود.")
+    provider_name = str(quote.get("provider") or "").strip().lower()
+    timestamp_status = str(quote.get("timestamp_status") or "").strip().lower()
+    age_seconds = _finite_return(quote.get("age_seconds"))
+    limitations = {str(value) for value in (research_signal.get("limitations") or [])}
+    if "synthetic" in provider_name or timestamp_status == "synthetic":
+        return unavailable("DEMO_ONLY", "دادهٔ آزمایشی است و برای فرصت بازار واقعی استفاده نمی‌شود.")
+    if not math.isfinite(quality) or not 0.0 <= quality <= 1.0:
+        return unavailable("BLOCKED_DATA", "امتیاز کیفیت داده ناموجود یا خارج از بازه معتبر است.")
+    if quality < 0.70:
+        return unavailable("BLOCKED_DATA", "کیفیت تاریخچه زیر حداقل قابل‌قبول NOVA است.")
+    if not provider_name or timestamp_status not in {"verified", "historical"}:
+        return unavailable("BLOCKED_DATA", "منبع یا زمان مرجع قیمت معتبر و قابل‌تأیید نیست.")
+    if age_seconds is None or not math.isfinite(age_seconds) or age_seconds < 0:
+        return unavailable("BLOCKED_DATA", "سن قیمت مرجع ناموجود یا نامعتبر است.")
+    from market_calendar import instrument_freshness_limit_hours
+    freshness_limit_hours = instrument_freshness_limit_hours(symbol, default_hours=24.0)
+    if age_seconds > freshness_limit_hours * 3600.0:
+        return unavailable(
+            "BLOCKED_DATA",
+            f"مظنه از پنجره تازگی این بازار ({freshness_limit_hours:g} ساعت) قدیمی‌تر است."
+        )
+    if limitations.intersection({
+        "market_price_stale_for_market_session",
+        "market_price_older_than_24_hours",
+        "quote_timestamp_unverified",
+    }):
+        return unavailable("BLOCKED_DATA", "محدودیت تازگی یا زمان‌سنجی قیمت، سناریو را متوقف کرده است.")
+    if risk_status not in {"normal", "elevated"}:
+        return unavailable("RISK_BLOCKED", "وضعیت نوسان معتبر نیست یا ریسک آن بیش از حد مجاز است.")
+    if event_score is None or not math.isfinite(event_score) or not 0.0 <= event_score <= 1.0:
+        return unavailable("RISK_BLOCKED", "ارزیابی ریسک رویداد ناقص یا خارج از بازه معتبر است.")
+    if event_score >= 0.80:
+        return unavailable("RISK_BLOCKED", "ریسک رویداد/خبر بالا است؛ ورود تازه مسدود شد.")
+
+    frame = metadata.get("_ai_price_history")
+    if frame is None or getattr(frame, "empty", True):
+        return unavailable("INSUFFICIENT_HISTORY", "تاریخچهٔ OHLCV برای محاسبهٔ سطوح وجود ندارد.")
+    try:
+        if not all(column in frame.columns for column in ("high", "low", "close")):
+            return unavailable("INSUFFICIENT_HISTORY", "تاریخچه فاقد سقف، کف یا قیمت پایانی معتبر است.")
+        bars = frame[["high", "low", "close"]].copy()
+        for column in ("high", "low", "close"):
+            bars[column] = pd.to_numeric(bars[column], errors="coerce")
+        bars = bars.replace([float("inf"), float("-inf")], float("nan")).dropna()
+        bars = bars[(bars["high"] > 0) & (bars["low"] > 0) & (bars["close"] > 0)]
+        bars = bars[(bars["high"] >= bars["low"])].tail(180)
+        if len(bars) < 55:
+            return unavailable("INSUFFICIENT_HISTORY", "برای سنجش روند میان‌مدت حداقل ۵۵ کندل سالم لازم است.")
+
+        close = bars["close"]
+        previous_close = close.shift(1)
+        true_range = pd.concat(
+            [
+                bars["high"] - bars["low"],
+                (bars["high"] - previous_close).abs(),
+                (bars["low"] - previous_close).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr_series = true_range.rolling(14, min_periods=14).mean()
+        atr_value = float(atr_series.iloc[-1])
+        last_close = float(close.iloc[-1])
+        last_high = float(bars["high"].iloc[-1])
+        ema20_series = close.ewm(span=20, adjust=False).mean()
+        ema50_series = close.ewm(span=50, adjust=False).mean()
+        ema20 = float(ema20_series.iloc[-1])
+        ema50 = float(ema50_series.iloc[-1])
+        delta = close.diff()
+        gains = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+        losses = -delta.clip(upper=0).ewm(alpha=1 / 14, adjust=False).mean()
+        avg_gain = float(gains.iloc[-1])
+        avg_loss = float(losses.iloc[-1])
+        rsi14 = 100.0 if avg_loss <= 1e-12 and avg_gain > 0 else (
+            50.0 if avg_loss <= 1e-12 else 100.0 - (100.0 / (1.0 + avg_gain / avg_loss))
+        )
+        ema_rising = bool(float(ema20_series.iloc[-1]) > float(ema20_series.iloc[-6]))
+    except Exception as exc:
+        return unavailable(
+            "INSUFFICIENT_HISTORY",
+            f"محاسبهٔ سناریوی تکنیکال کامل نشد: {type(exc).__name__}",
+        )
+
+    if not all(math.isfinite(value) for value in (atr_value, last_close, last_high, ema20, ema50, rsi14)):
+        return unavailable("INSUFFICIENT_HISTORY", "مقادیر ATR، EMA یا RSI معتبر نیستند.")
+    if atr_value <= 0 or last_close <= 0:
+        return unavailable("INSUFFICIENT_HISTORY", "دامنهٔ نوسان برای ساخت سطوح معتبر کافی نیست.")
+
+    try:
+        factor_count = int(decision.get("directional_factor_count", 0) or 0)
+        support_pct = float(decision.get("directional_factor_support_pct", 0.0) or 0.0)
+        predictive_factor_count = int(decision.get("predictive_factor_count", 0) or 0)
+    except (TypeError, ValueError, OverflowError):
+        factor_count, support_pct, predictive_factor_count = 0, 0.0, 0
+    if factor_count <= 0 or support_pct <= 0:
+        factor_rows = []
+        total_weight = aligned_weight = 0.0
+        for factor in list(getattr(report, "factors", []) or []):
+            try:
+                weight = float(getattr(factor, "weight", 0.0) or 0.0)
+                score = float(getattr(factor, "score", 0.0) or 0.0)
+                factor_quality = float((getattr(factor, "metadata", {}) or {}).get("quality", 0.75))
+                if weight > 0 and factor_quality >= 0.45 and all(
+                    math.isfinite(number) for number in (weight, score, factor_quality)
+                ):
+                    factor_rows.append((weight, score))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        total_weight = sum(weight for weight, _ in factor_rows)
+        aligned_weight = sum(weight for weight, score in factor_rows if score >= 0.12)
+        factor_count = len(factor_rows)
+        support_pct = 100.0 * aligned_weight / total_weight if total_weight else 0.0
+    support_pct = min(100.0, max(0.0, support_pct))
+
+    bullish_chart = chart_score is not None and chart_score >= 0.12
+    bearish_chart = chart_score is not None and chart_score <= -0.12
+    trend_confirmed = bool(last_close > ema20 > ema50 and ema_rising)
+    momentum_confirmed = 48.0 <= rsi14 <= 72.0
+    quality_ok = quality >= 0.70
+    factor_confirmation = factor_count >= 3 and support_pct >= 67.0 and predictive_factor_count >= 1
+    hard_blockers = []
+    if not quality_ok:
+        hard_blockers.append("کیفیت داده ناکافی")
+    if not trend_confirmed:
+        hard_blockers.append("روند EMA20/EMA50 هنوز صعودی و تأییدشده نیست")
+    if not momentum_confirmed:
+        hard_blockers.append("RSI خارج از محدودهٔ مناسب سناریوی ورود است")
+    if not factor_confirmation:
+        hard_blockers.append("حداقل سه عامل معتبر با هم‌جهتی ۶۷٪ فراهم نیست")
+
+    signal_strength = max(0.0, min(1.0, chart_score or 0.0))
+    priority_score = 100.0 * signal_strength * min(1.0, max(0.0, quality)) * (
+        0.75 + 0.25 * coverage
+    ) * (0.70 + 0.30 * support_pct / 100.0)
+    direction = "LONG" if bullish_chart else "BEARISH" if bearish_chart else "NEUTRAL"
+
+    if bearish_chart or recommendation == "SELL":
+        status = "BEARISH"
+        eligible = False
+        reason = (
+            "جهت شواهد منفی است؛ برای ورود خرید تازه مناسب نیست. "
+            "NOVA در بازار اسپات از این وضعیت سیگنال فروش استقراضی نمی‌سازد."
+        )
+    elif not bullish_chart:
+        status = "NEUTRAL"
+        eligible = False
+        reason = "امتیاز نموداری هنوز از آستانهٔ جهت‌دار عبور نکرده است."
+    elif not trend_confirmed or not momentum_confirmed:
+        status = "FORMING"
+        eligible = False
+        reason = "گرایش مثبت دیده می‌شود، اما روند یا مومنتوم هنوز تأیید کامل ندارد."
+    elif not factor_confirmation:
+        status = "WEAK_CONFIRMATION"
+        eligible = False
+        reason = "جهت نمودار مثبت است، اما اجماع سه عامل معتبر و حداقل ۶۷٪ هنوز کامل نیست."
+    else:
+        trade_approved = (
+            str(decision_code).upper() == "BUY"
+            and str(decision.get("risk_gate", "")).lower() == "passed"
+            and str(decision_gate.get("status", "")).upper() == "READY"
+        )
+        status = "APPROVED_RESEARCH" if trade_approved else "WATCH_BREAKOUT"
+        eligible = True
+        reason = (
+            "روند EMA20/EMA50، مومنتوم و اجماع عوامل معتبر هم‌جهت‌اند. "
+            "ورود فقط پس از عبور قیمت از محرک شکست بررسی شود."
+        )
+        if not trade_approved:
+            reason += " گیت نهایی معامله هنوز عبور نکرده؛ این سناریو مجوز اقدام نیست."
+
+    entry_trigger = stop_loss = target_1 = target_2 = None
+    if eligible:
+        # A close above the last completed candle's high is the observable trigger.
+        entry_trigger = last_high + 0.15 * atr_value
+        stop_loss = entry_trigger - 1.5 * atr_value
+        target_1 = entry_trigger + 2.0 * atr_value
+        target_2 = entry_trigger + 3.0 * atr_value
+
+    history_unit = (
+        "USDT" if ("BTC" in symbol.upper() or "ETH" in symbol.upper())
+        and str(data_sources.get("analysis_quote") or "").upper() == "USDT"
+        else str(quote.get("unit") or "")
+    )
+    if not history_unit:
+        history_unit = "واحد قیمت تاریخچه"
+    return {
+        "status": status,
+        "eligible": bool(eligible),
+        "trade_approved": bool(status == "APPROVED_RESEARCH"),
+        "direction": direction,
+        "priority_score": round(priority_score if bullish_chart else 0.0, 1),
+        "chart_score": round(float(chart_score), 4) if chart_score is not None else None,
+        "evidence_coverage": round(coverage, 3),
+        "data_quality_pct": round(quality * 100.0, 1),
+        "factor_count": factor_count,
+        "factor_support_pct": round(support_pct, 1),
+        "predictive_factor_count": predictive_factor_count,
+        "trend_confirmed": trend_confirmed,
+        "rsi_14": round(rsi14, 1),
+        "ema_20": round(ema20, 8),
+        "ema_50": round(ema50, 8),
+        "atr_14": round(atr_value, 8),
+        "atr_pct": round(100.0 * atr_value / last_close, 3),
+        "reference_close": round(last_close, 8),
+        "price_unit": history_unit,
+        "entry_trigger": round(entry_trigger, 8) if entry_trigger is not None else None,
+        "stop_loss": round(stop_loss, 8) if stop_loss is not None else None,
+        "target_1": round(target_1, 8) if target_1 is not None else None,
+        "target_2": round(target_2, 8) if target_2 is not None else None,
+        "trigger_rule": "عبور قیمت از سقف آخرین کندل کامل + ۰٫۱۵ ATR(14)",
+        "risk_rule": "حد ابطال ۱٫۵ ATR(14) پایین‌تر از محرک؛ اهداف ۲ و ۳ ATR",
+        "reason": reason,
+        "blockers": hard_blockers,
+        "risk_gate": str(decision.get("risk_gate") or "unknown"),
+        "decision_gate": str(decision_gate.get("status") or "unknown"),
+        "horizon_days": int(metadata.get("analysis_horizon_days") or 0),
+        "as_of": str(metadata.get("as_of") or ""),
+        "is_probability": False,
+        "method": "OHLCV + EMA20/EMA50 + RSI14 + ATR14 + chart_score و اجماع عوامل؛ سناریوی پژوهشی، نه احتمال سود یا سفارش.",
+    }
+
+
+def _build_opportunity_board(assets: list[dict[str, Any]]) -> dict[str, Any]:
+    """Rank the four assets by research setup quality, not by win probability."""
+    rows = []
+    for asset in assets:
+        setup = asset.get("research_opportunity") if isinstance(asset, dict) else None
+        if not isinstance(setup, dict):
+            continue
+        row = {
+            "symbol": str(asset.get("symbol") or "دارایی"),
+            **setup,
+        }
+        rows.append(row)
+    rows.sort(
+        key=lambda row: (
+            bool(row.get("eligible")),
+            float(row.get("priority_score") or 0.0),
+        ),
+        reverse=True,
+    )
+    for index, row in enumerate(rows, start=1):
+        row["rank"] = index
+    candidates = [row for row in rows if row.get("eligible")][:3]
+    if candidates:
+        best = candidates[0]
+        message = (
+            f"اولویت بررسی فعلی: {best['symbol']} با امتیاز پژوهشی "
+            f"{best.get('priority_score', 0):.1f} از ۱۰۰. این امتیاز احتمال برد نیست."
+        )
+    else:
+        message = (
+            "در این نوبت هیچ‌یک از دارایی‌ها تمام شروط سناریوی ورود را نگذراند؛ "
+            "دلایل هر دارایی پایین‌تر آمده است. NOVA برای ساختن سیگنال، گیت‌ها را دور نمی‌زند."
+        )
+    return {
+        "ranked_assets": rows,
+        "top_candidates": candidates,
+        "candidate_count": len(candidates),
+        "message": message,
+        "score_is_probability": False,
+        "read_only": True,
+    }
+
 def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -> dict[str, Any]:
     metadata = getattr(report, "metadata", {}) or {}
     source_factors = list(getattr(report, "factors", []) or [])
@@ -261,6 +577,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     try:
         factor_count = int(decision_payload.get("directional_factor_count", 0) or 0)
         support_pct = float(decision_payload.get("directional_factor_support_pct", 0.0) or 0.0)
+        predictive_factor_count = int(decision_payload.get("predictive_factor_count", 0) or 0)
         factor_strength = abs(float(decision_payload.get("factor_score", 0.0) or 0.0))
         trade_quality = float(decision_payload.get("trade_quality_score", 0.0) or 0.0)
         report_quality = float(getattr(report, "data_quality", 0.0) or 0.0)
@@ -268,7 +585,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
             support_pct, factor_strength, trade_quality, report_quality
         ))
     except (TypeError, ValueError, OverflowError):
-        factor_count, support_pct = 0, 0.0
+        factor_count, support_pct, predictive_factor_count = 0, 0.0, 0
         factor_strength = trade_quality = report_quality = 0.0
         finite_metrics = False
     directional_fallback_eligible = bool(
@@ -277,6 +594,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         and finite_metrics
         and factor_count >= 3
         and support_pct >= 67.0
+        and predictive_factor_count >= 1
         and factor_strength >= 0.30
         and trade_quality >= float(MIN_META_TRADE_QUALITY)
         and report_quality >= float(MIN_DATA_QUALITY)
@@ -288,6 +606,13 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         elif action_type == "LONG_EXIT" and decision_label in {"فروش", "SELL"}:
             decision_code = "SELL"
     decision_payload["decision_code"] = decision_code
+    research_opportunity = _build_research_opportunity(
+        report,
+        research_signal=metadata.get("internal_research_signal") or {},
+        decision=decision_payload,
+        decision_gate=decision_gate if isinstance(decision_gate, dict) else {},
+        decision_code=decision_code,
+    )
     probability_candidate = _finite_probability(getattr(report, "probability_up", None))
     probability_eligible = calibrated_probability and model_health == "ok" and probability_candidate is not None
     probability_up = probability_candidate if probability_eligible else None
@@ -322,6 +647,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "data_source": _safe_json(metadata.get("data_source") or {}),
         "data_sources": _safe_json(metadata.get("data_sources") or {}),
         "internal_research_signal": _safe_json(metadata.get("internal_research_signal", {})),
+        "research_opportunity": research_opportunity,
         "score": _safe_json(getattr(report, "final_score", None)),
         "factor_recommendation": str(getattr(report, "recommendation", "نامشخص")),
         "horizon": str(getattr(report, "time_horizon", "")),
@@ -500,7 +826,13 @@ def run_watchlist_analysis(
     )
     journal_ids = dict(journal_ids or {})
     pipeline_diagnostics = journal_ids.pop("_diagnostics", {})
+    if synthetic:
+        for report, _price in reports:
+            if getattr(report, "metadata", None) is None:
+                report.metadata = {}
+            report.metadata["is_synthetic"] = True
     serialized = [_serialize_report(report, price, journal_ids) for report, price in reports]
+    opportunity_board = _build_opportunity_board(serialized)
     validation = validate_required_assets(reports)
     complete = bool(validation.get("ok"))
     data_readiness = _build_data_readiness(validation, pipeline_diagnostics, synthetic=synthetic)
@@ -515,6 +847,25 @@ def run_watchlist_analysis(
     calibrated_models = sum(1 for item in serialized if (item.get("probability_model") or {}).get("calibrated"))
     decision_ready = sum(1 for item in serialized if (item.get("final_decision") or {}).get("risk_gate") == "passed")
     blocked = sum(1 for item in serialized if str((item.get("final_decision") or {}).get("risk_gate", "")).startswith("blocked"))
+    research_signals = [
+        item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        for item in serialized
+    ]
+    web_packets = [
+        item.get("web_research") if isinstance(item.get("web_research"), dict) else {}
+        for item in serialized
+    ]
+    assets_with_news_evidence = sum(1 for signal in research_signals if signal.get("news_score") is not None)
+    assets_with_web_evidence = sum(1 for signal in research_signals if signal.get("web_score") is not None)
+    web_results_used = sum(
+        len(signal.get("web_evidence") or []) for signal in research_signals
+        if isinstance(signal.get("web_evidence"), list)
+    )
+    web_searches_attempted = sum(1 for packet in web_packets if str(packet.get("query") or "").strip())
+    web_searches_succeeded = sum(
+        1 for packet in web_packets
+        if str(packet.get("status") or "").lower() == "success"
+    )
     if complete and calibrated_models == 0 and not synthetic:
         note += " مدل احتمال کالیبره‌شدهٔ آماده برای هیچ‌کدام از دارایی‌ها پیدا نشد؛ امتیاز عوامل را نباید با احتمال موفقیت اشتباه گرفت."
     analysis_summary = {
@@ -528,7 +879,12 @@ def run_watchlist_analysis(
         "decisions_passed_risk_gates": decision_ready,
         "decisions_blocked": blocked,
         "assets_with_ai_opinion": sum(1 for item in serialized if item.get("ai_second_opinion")),
-        "factor_engine_version": "2.0",
+        "assets_with_news_evidence": assets_with_news_evidence,
+        "assets_with_web_evidence": assets_with_web_evidence,
+        "web_results_used": web_results_used,
+        "web_searches_attempted": web_searches_attempted,
+        "web_searches_succeeded": web_searches_succeeded,
+        "factor_engine_version": "2.1",
     }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -549,6 +905,7 @@ def run_watchlist_analysis(
             (item.get("decision_gate") or {}).get("status") == "READY" for item in serialized
         ),
         "analysis_summary": analysis_summary,
+        "opportunity_board": opportunity_board,
         "assets": serialized,
         "note": note,
     }
@@ -586,7 +943,7 @@ def run_backtest_job(
     }
 
 
-def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
+def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 40) -> dict[str, Any]:
     """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
 
@@ -604,6 +961,8 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
     from evolutionary_learner import context_key
     resolved_context_counts = {}
     resolved_symbol_horizon_counts = {}
+    eligible_context_counts = {}
+    eligible_symbol_horizon_counts = {}
     for row in resolved:
         key = context_key(row)
         resolved_context_counts[key] = resolved_context_counts.get(key, 0) + 1
@@ -614,10 +973,19 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             horizon = 0
         pooled_key = f"{symbol}|h{horizon}|all"
         resolved_symbol_horizon_counts[pooled_key] = resolved_symbol_horizon_counts.get(pooled_key, 0) + 1
-    minimum_per_context = int(min_samples)
-    contexts_ready = sum(1 for count in resolved_context_counts.values() if count >= minimum_per_context)
+        raw_factors = row.get("factors")
+        if isinstance(raw_factors, dict) and len(raw_factors) >= 3:
+            eligible_context_counts[key] = eligible_context_counts.get(key, 0) + 1
+            eligible_symbol_horizon_counts[pooled_key] = (
+                eligible_symbol_horizon_counts.get(pooled_key, 0) + 1
+            )
+    minimum_per_context = max(40, int(min_samples))
+    contexts_ready = sum(
+        1 for count in eligible_context_counts.values()
+        if count >= minimum_per_context
+    )
     pooled_contexts_ready = sum(
-        1 for count in resolved_symbol_horizon_counts.values()
+        1 for count in eligible_symbol_horizon_counts.values()
         if count >= minimum_per_context
     )
     learning = trade_journal.learn_from_journal(min_samples=minimum_per_context)
@@ -625,6 +993,25 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
         source_trust = trade_journal.learn_source_trust()
     except Exception as exc:
         source_trust = {"error": f"{type(exc).__name__}: {exc}"}
+    learner_status = str((learning or {}).get("status") or "collecting")
+    progress_state = (
+        "COLLECTING" if learner_status in {"insufficient_data", "insufficient_context_data"}
+        else "VALIDATING" if learner_status in {"insufficient_validation", "rejected_challenger"}
+        else "PROMOTED" if learner_status == "updated"
+        else "EVALUATING"
+    )
+    learning_progress = {
+        "state": progress_state,
+        "resolved_real_outcomes": len(resolved),
+        "unresolved_observations": len(unresolved),
+        "minimum_per_symbol_horizon": minimum_per_context,
+        "pooled_groups_ready": pooled_contexts_ready,
+        "message": (
+            "مرحلهٔ جمع‌آوری نتیجه‌های واقعی؛ تحلیل و ثبت مشاهده از اولین اجرا فعال است."
+            if progress_state == "COLLECTING"
+            else "نتایج واقعی به ارزیابی زمانی و آزمون هزینه‌محور وارد شده‌اند؛ احتمال فقط پس از کالیبراسیون نمایش داده می‌شود."
+        ),
+    }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "outcomes_updated": updated,
@@ -636,18 +1023,18 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             "minimum_resolved_per_context": minimum_per_context,
             "resolved_context_counts": resolved_context_counts,
             "resolved_symbol_horizon_counts": resolved_symbol_horizon_counts,
+            "eligible_context_counts": eligible_context_counts,
+            "eligible_symbol_horizon_counts": eligible_symbol_horizon_counts,
             "contexts_ready_for_training": contexts_ready,
             "pooled_contexts_ready_for_training": pooled_contexts_ready,
             "contexts_below_minimum": {
-                key: count for key, count in resolved_context_counts.items()
+                key: count for key, count in eligible_context_counts.items()
                 if count < minimum_per_context
             },
-            "eligible_for_outcome_learning": sum(
-                1 for row in resolved
-                if isinstance(row.get("factors"), dict) and len(row.get("factors") or {}) >= 3
-            ),
+            "eligible_for_outcome_learning": sum(eligible_symbol_horizon_counts.values()),
         },
         "learning": _safe_json(learning),
+        "learning_progress": _safe_json(learning_progress),
         "source_trust": _safe_json(source_trust),
     }
 

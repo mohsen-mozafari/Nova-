@@ -502,6 +502,16 @@ def market_sources_json() -> str:
 def app_update_json() -> str:
     try:
         from mobile_research import latest_app_release
-        return _dump({"ok": True, "result": latest_app_release()})
+        result = latest_app_release()
+        return _dump({"ok": True, "result": result})
     except Exception as exc:
-        return _error(exc)
+        return _dump({
+            "ok": True,
+            "result": {
+                "available": False,
+                "update_available": False,
+                "check_status": "failed",
+                "error_message": f"{type(exc).__name__}: {exc}"[:320],
+                "message": "بررسی نسخه ناموفق بود؛ اتصال شبکه را بررسی کن و دوباره تلاش کن.",
+            },
+        })

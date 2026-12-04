@@ -50,15 +50,15 @@ def _cross_features_for_price(price_df,cross,asset):
     return out[[c for c in out.columns if c!="date" and (c.startswith(pref) or c=="usdt_irt")]].reset_index(drop=True)
 
 def _attach_source_quality(report, market=None, **sources):
-    """Attach fail-closed source quality, including point-in-time timestamp validity."""
+    """Score only point-in-time-safe rows and expose every excluded future row."""
     import pandas as pd
     if getattr(report, "metadata", None) is None:
         report.metadata = {}
 
-    from market_quality import (
-        evaluate_ohlcv_quality,
-        FUTURE_TIMESTAMP_TOLERANCE_SECONDS,
-    )
+    from market_quality import evaluate_ohlcv_quality
+    from data_integrity import filter_point_in_time
+    from runtime_config import MIN_DATA_QUALITY
+
     qualities = []
     quality_map = {}
     explicit_market = str(market).lower() if market else None
@@ -69,93 +69,161 @@ def _attach_source_quality(report, market=None, **sources):
         reference = pd.Timestamp.now(tz="UTC")
 
     for name, df in sources.items():
-        q = 1.0
+        q = 0.0
         last_ts = None
         age_seconds = None
         error = None
         timestamp_status = "not_timestamped"
         future_skew_seconds = 0.0
+        ohlcv_quality = None
+        pit_diagnostics = {
+            "ok": False, "reason": "not_evaluated", "input_rows": 0,
+            "rows_retained": 0, "rows_rejected": 0,
+            "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+        }
         try:
             if df is None or len(df) == 0:
                 q = 0.0
                 error = "empty_source"
                 timestamp_status = "empty"
             else:
-                has_date = "date" in df.columns
-                ts = (
-                    pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
-                    if has_date else pd.Series(dtype="datetime64[ns, UTC]")
+                safe_df, pit_diagnostics = filter_point_in_time(
+                    df, as_of=reference
                 )
-                latest_ts = ts.max() if not ts.empty else None
-                if latest_ts is not None:
-                    last_ts = latest_ts.isoformat()
-                    future_skew_seconds = max(
-                        0.0, (latest_ts - reference).total_seconds()
-                    )
-                    if future_skew_seconds > FUTURE_TIMESTAMP_TOLERANCE_SECONDS:
-                        q = 0.0
+                future_rows = int(pit_diagnostics.get("future_rows_rejected", 0) or 0)
+                invalid_rows = int(pit_diagnostics.get("invalid_timestamp_rows", 0) or 0)
+                future_skew_seconds = float(pit_diagnostics.get("future_skew_seconds", 0.0) or 0.0)
+
+                if safe_df is None or safe_df.empty:
+                    q = 0.0
+                    if future_rows:
                         timestamp_status = "future_dated"
-                        error = "future_timestamp_after_reference"
-                    elif future_skew_seconds > 0:
-                        timestamp_status = "within_clock_skew_tolerance"
+                        error = "no_point_in_time_safe_rows"
+                    elif pit_diagnostics.get("reason") == "missing_date":
+                        timestamp_status = "missing_timestamp"
+                        error = "source_timestamp_missing"
+                    elif invalid_rows:
+                        timestamp_status = "invalid_timestamp"
+                        error = "no_valid_source_timestamp"
+                    else:
+                        timestamp_status = "empty"
+                        error = pit_diagnostics.get("reason") or "no_point_in_time_safe_rows"
+                else:
+                    last_ts = pit_diagnostics.get("latest_safe_timestamp")
+                    if future_rows:
+                        timestamp_status = "future_rows_excluded"
+                    elif invalid_rows:
+                        timestamp_status = "invalid_rows_excluded"
                     else:
                         timestamp_status = "valid"
-                elif has_date:
-                    q = 0.0
-                    timestamp_status = "invalid_timestamp"
-                    error = "no_valid_source_timestamp"
 
-                if all(c in df.columns for c in ["date", "open", "high", "low", "close", "volume"]):
-                    mkt = explicit_market or (
-                        "nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse"
-                    )
-                    evaluated = evaluate_ohlcv_quality(
-                        df, market=mkt, as_of=report.metadata.get("as_of")
-                    )
-                    q = min(q, float(evaluated.score))
-                    if getattr(evaluated, "timestamp_status", None) == "future_dated":
+                    if last_ts:
+                        age_seconds = max(
+                            0.0,
+                            float((reference - pd.to_datetime(last_ts, utc=True)).total_seconds()),
+                        )
+
+                    if all(c in safe_df.columns for c in ["date", "open", "high", "low", "close", "volume"]):
+                        mkt = explicit_market or (
+                            "nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse"
+                        )
+                        evaluated = evaluate_ohlcv_quality(
+                            safe_df, market=mkt, as_of=reference
+                        )
+                        ohlcv_quality = evaluated.as_dict()
+                        q = min(1.0, max(0.0, float(evaluated.score)))
+                    elif age_seconds is not None:
+                        q = 1.0
+                        age_hours = age_seconds / 3600.0
+                        if age_hours > 168:
+                            q = 0.7
+                        elif age_hours > 72:
+                            q = 0.85
+                    else:
                         q = 0.0
-                        timestamp_status = "future_dated"
-                        error = "future_timestamp_after_reference"
-                elif has_date and latest_ts is not None and timestamp_status != "future_dated":
-                    age_hours = max(
-                        0.0, (reference - latest_ts).total_seconds() / 3600.0
-                    )
-                    if age_hours > 168:
-                        q = min(q, 0.7)
-                    elif age_hours > 72:
-                        q = min(q, 0.85)
-
-                if last_ts and timestamp_status != "future_dated":
-                    age_seconds = max(
-                        0.0,
-                        (reference - pd.to_datetime(last_ts, utc=True)).total_seconds(),
-                    )
+                        timestamp_status = "missing_timestamp"
+                        error = "source_timestamp_missing"
         except Exception as exc:
             q = 0.0
             error = f"{type(exc).__name__}: {exc}"
+            timestamp_status = "quality_error"
 
         freshness_score = (
-            0.0 if timestamp_status == "future_dated"
-            else max(0.0, min(1.0, 1.0 - (
+            max(0.0, min(1.0, 1.0 - (
                 age_seconds / 604800.0 if age_seconds is not None else 1.0
             )))
+            if timestamp_status not in {"future_dated", "missing_timestamp", "invalid_timestamp", "empty", "quality_error"}
+            else 0.0
         )
         quality_map[name] = {
             "quality": round(max(0.0, min(1.0, q)), 3),
+            "quality_method": (
+                "ohlcv_quality_components" if ohlcv_quality is not None
+                else "timestamp_age_heuristic" if last_ts is not None
+                else "unverified_source"
+            ),
             "last_timestamp": last_ts,
             "age_seconds": age_seconds,
             "timestamp_status": timestamp_status,
             "future_skew_seconds": round(future_skew_seconds, 3),
+            "future_rows_rejected": int(pit_diagnostics.get("future_rows_rejected", 0) or 0),
+            "invalid_timestamp_rows": int(pit_diagnostics.get("invalid_timestamp_rows", 0) or 0),
+            "rows_received": int(pit_diagnostics.get("input_rows", 0) or 0),
+            "rows_retained": int(pit_diagnostics.get("rows_retained", 0) or 0),
+            "future_latest_timestamp": pit_diagnostics.get("latest_future_timestamp"),
             "freshness_score": round(freshness_score, 3),
+            "ohlcv_quality": ohlcv_quality,
+            "point_in_time_filter": pit_diagnostics,
             "error": error,
         }
         qualities.append(max(0.0, min(1.0, q)))
 
     source_quality = float(sum(qualities) / len(qualities)) if qualities else 0.0
-    report.data_quality = min(float(report.data_quality), source_quality)
+    original_report_quality = float(getattr(report, "data_quality", 0.0) or 0.0)
+    final_quality = min(original_report_quality, source_quality)
+    report.data_quality = final_quality
+
+    ordered_sources = sorted(
+        quality_map.items(), key=lambda item: float(item[1].get("quality", 0.0))
+    )
+    summary = {
+        "reference_timestamp": reference.isoformat(),
+        "source_count": len(quality_map),
+        "mean_source_quality": round(source_quality, 3),
+        "lowest_quality_source": ordered_sources[0][0] if ordered_sources else None,
+        "low_quality_sources": [
+            name for name, item in quality_map.items()
+            if float(item.get("quality", 0.0)) < MIN_DATA_QUALITY
+        ],
+        "future_dated_sources": [
+            name for name, item in quality_map.items()
+            if item.get("timestamp_status") == "future_dated"
+        ],
+        "future_rows_excluded_sources": [
+            name for name, item in quality_map.items()
+            if int(item.get("future_rows_rejected", 0) or 0) > 0
+            and int(item.get("rows_retained", 0) or 0) > 0
+        ],
+        "invalid_timestamp_sources": [
+            name for name, item in quality_map.items()
+            if int(item.get("invalid_timestamp_rows", 0) or 0) > 0
+        ],
+        "empty_sources": [
+            name for name, item in quality_map.items()
+            if item.get("timestamp_status") == "empty"
+        ],
+        "quality_aggregation": "unweighted_mean_of_point_in_time_safe_sources",
+    }
     report.metadata["source_quality"] = quality_map
-    report.metadata["data_quality_gate"] = {"value": round(report.data_quality, 3)}
+    report.metadata["source_quality_summary"] = summary
+    report.metadata["data_quality_gate"] = {
+        "value": round(final_quality, 3),
+        "original_report_quality": round(original_report_quality, 3),
+        "mean_source_quality": round(source_quality, 3),
+        "minimum_required": MIN_DATA_QUALITY,
+        "passed": bool(final_quality >= MIN_DATA_QUALITY),
+        "blocking_sources": summary["low_quality_sources"],
+    }
 
 def _seed(symbol):
     return int.from_bytes(hashlib.sha256(symbol.encode("utf-8")).digest()[:4], "big") % 1000

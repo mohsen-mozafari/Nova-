@@ -197,7 +197,8 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
     import pandas as pd
 
     now = pd.Timestamp.now(tz="UTC")
-    max_age_seconds = 24 * 3600
+    from market_calendar import freshness_limit_hours
+    max_age_seconds = freshness_limit_hours("nobitex", default_hours=24.0) * 3600.0
     max_future_skew_seconds = 5 * 60
     if synthetic:
         return float(fallback_price), {
@@ -446,7 +447,7 @@ def _web_result_sentiment(item):
 def _build_internal_research_signal(report, web_research=None, *, data_quality=None,
                                   price_age_seconds=None, price_timestamp_status=None):
     """Build a source-attributed research stance; this is not a calibrated probability."""
-    chart_values, news_values, evidence_components = [], [], []
+    chart_values, news_values, evidence_components, predictive_values = [], [], [], []
     minimum_component_quality = 0.35
     for factor in list(getattr(report, "factors", []) or []):
         name = str(getattr(factor, "name", "عامل"))
@@ -462,6 +463,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         eligible = quality >= minimum_component_quality and effective_weight > 0
         if eligible:
             (news_values if is_news else chart_values).append((score, effective_weight))
+            if meta.get("predictive_signal") is True:
+                predictive_values.append((score, effective_weight))
 
         report_meta = getattr(report, "metadata", {}) or {}
         source_map = report_meta.get("data_sources") or {}
@@ -506,6 +509,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         return sum(score * weight for score, weight in items) / total if total else None
 
     chart_score, news_score = weighted(chart_values), weighted(news_values)
+    predictive_score = weighted(predictive_values)
     research = web_research if isinstance(web_research, dict) else {}
     requested_asset = str(getattr(report, "symbol", "") or "")
     web_asset = str(research.get("asset") or "")
@@ -561,8 +565,16 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     if web_score is None: limitations.append("web_unavailable_or_asset_mismatch")
     minimum_coverage = 0.75
     if coverage < minimum_coverage: limitations.append("partial_evidence_coverage")
-    if price_age_seconds is not None and price_age_seconds > 24 * 3600:
-        limitations.append("market_price_older_than_24_hours")
+    from market_calendar import instrument_freshness_limit_hours
+    freshness_limit_hours = instrument_freshness_limit_hours(
+        getattr(report, "symbol", ""), default_hours=24.0
+    )
+    if price_age_seconds is not None and price_age_seconds > freshness_limit_hours * 3600.0:
+        limitations.append("market_price_stale_for_market_session")
+        # Preserve the legacy diagnostic for clients that specifically parse
+        # the historical 24-hour warning; crypto has a stricter 6-hour gate.
+        if price_age_seconds > 24 * 3600:
+            limitations.append("market_price_older_than_24_hours")
     if price_timestamp_status == "unverified":
         limitations.append("quote_timestamp_unverified")
     # Missing optional news/web must not silence a valid chart-based assessment.
@@ -570,12 +582,17 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     # quotes or missing/poor core chart quality suppress a directional stance.
     blocked = (
         chart_score is None or quality < 0.50
+        or "market_price_stale_for_market_session" in limitations
         or "market_price_older_than_24_hours" in limitations
         or "quote_timestamp_unverified" in limitations
     )
     recommendation = "WAIT" if blocked else (
         "BUY" if combined >= 0.12 else "SELL" if combined <= -0.12 else "WAIT"
     )
+    if recommendation == "BUY" and (predictive_score is None or predictive_score < 0.08):
+        recommendation = "WAIT"
+    elif recommendation == "SELL" and (predictive_score is None or predictive_score > -0.08):
+        recommendation = "WAIT"
     labels = {
         "BUY": "تمایل صعودی · تحلیل شواهد موجود",
         "SELL": "تمایل نزولی · تحلیل شواهد موجود",
@@ -601,6 +618,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "signal_scope": signal_scope,
         "is_probability": False,
         "chart_score": None if chart_score is None else round(float(chart_score), 4),
+        "predictive_score": None if predictive_score is None else round(float(predictive_score), 4),
+        "predictive_factor_count": len(predictive_values),
         "news_score": None if news_score is None else round(float(news_score), 4),
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),
@@ -608,6 +627,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "full_context_coverage_target": minimum_coverage,
         "minimum_component_quality": minimum_component_quality,
         "data_quality": round(max(0.0, min(1.0, quality)), 3),
+        "price_freshness_limit_hours": freshness_limit_hours,
         "limitations": limitations,
         "method": "chart 60% · news 25% · asset-specific web 15%; components below quality 0.35 excluded; available evidence renormalized; a valid chart can produce a qualified directional stance when optional sources are missing; 75% is the full-context target, not a hard gate",
         "evidence_components": evidence_components,
@@ -617,16 +637,15 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
 
 
 def _attach_source_quality(report, market=None, **sources):
-    """Attach fail-closed source quality, including point-in-time timestamp validity."""
+    """Score only point-in-time-safe rows and expose every excluded future row."""
     import pandas as pd
     if getattr(report, "metadata", None) is None:
         report.metadata = {}
 
-    from market_quality import (
-        evaluate_ohlcv_quality,
-        FUTURE_TIMESTAMP_TOLERANCE_SECONDS,
-    )
+    from market_quality import evaluate_ohlcv_quality
+    from data_integrity import filter_point_in_time
     from runtime_config import MIN_DATA_QUALITY
+
     qualities = []
     quality_map = {}
     explicit_market = str(market).lower() if market else None
@@ -637,93 +656,111 @@ def _attach_source_quality(report, market=None, **sources):
         reference = pd.Timestamp.now(tz="UTC")
 
     for name, df in sources.items():
-        q = 1.0
+        q = 0.0
         last_ts = None
         age_seconds = None
         error = None
         timestamp_status = "not_timestamped"
         future_skew_seconds = 0.0
         ohlcv_quality = None
+        pit_diagnostics = {
+            "ok": False, "reason": "not_evaluated", "input_rows": 0,
+            "rows_retained": 0, "rows_rejected": 0,
+            "future_rows_rejected": 0, "invalid_timestamp_rows": 0,
+        }
         try:
             if df is None or len(df) == 0:
                 q = 0.0
                 error = "empty_source"
                 timestamp_status = "empty"
             else:
-                has_date = "date" in df.columns
-                ts = (
-                    pd.to_datetime(df["date"], utc=True, errors="coerce").dropna()
-                    if has_date else pd.Series(dtype="datetime64[ns, UTC]")
+                safe_df, pit_diagnostics = filter_point_in_time(
+                    df, as_of=reference
                 )
-                latest_ts = ts.max() if not ts.empty else None
-                if latest_ts is not None:
-                    last_ts = latest_ts.isoformat()
-                    future_skew_seconds = max(
-                        0.0, (latest_ts - reference).total_seconds()
-                    )
-                    if future_skew_seconds > FUTURE_TIMESTAMP_TOLERANCE_SECONDS:
-                        q = 0.0
+                future_rows = int(pit_diagnostics.get("future_rows_rejected", 0) or 0)
+                invalid_rows = int(pit_diagnostics.get("invalid_timestamp_rows", 0) or 0)
+                future_skew_seconds = float(pit_diagnostics.get("future_skew_seconds", 0.0) or 0.0)
+
+                if safe_df is None or safe_df.empty:
+                    q = 0.0
+                    if future_rows:
                         timestamp_status = "future_dated"
-                        error = "future_timestamp_after_reference"
-                    elif future_skew_seconds > 0:
-                        timestamp_status = "within_clock_skew_tolerance"
+                        error = "no_point_in_time_safe_rows"
+                    elif pit_diagnostics.get("reason") == "missing_date":
+                        timestamp_status = "missing_timestamp"
+                        error = "source_timestamp_missing"
+                    elif invalid_rows:
+                        timestamp_status = "invalid_timestamp"
+                        error = "no_valid_source_timestamp"
+                    else:
+                        timestamp_status = "empty"
+                        error = pit_diagnostics.get("reason") or "no_point_in_time_safe_rows"
+                else:
+                    last_ts = pit_diagnostics.get("latest_safe_timestamp")
+                    if future_rows:
+                        timestamp_status = "future_rows_excluded"
+                    elif invalid_rows:
+                        timestamp_status = "invalid_rows_excluded"
                     else:
                         timestamp_status = "valid"
-                elif has_date:
-                    q = 0.0
-                    timestamp_status = "invalid_timestamp"
-                    error = "no_valid_source_timestamp"
 
-                if all(c in df.columns for c in ["date", "open", "high", "low", "close", "volume"]):
-                    mkt = explicit_market or (
-                        "nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse"
-                    )
-                    evaluated = evaluate_ohlcv_quality(
-                        df, market=mkt, as_of=report.metadata.get("as_of")
-                    )
-                    ohlcv_quality = evaluated.as_dict()
-                    q = min(q, float(evaluated.score))
-                    if getattr(evaluated, "timestamp_status", None) == "future_dated":
+                    if last_ts:
+                        age_seconds = max(
+                            0.0,
+                            float((reference - pd.to_datetime(last_ts, utc=True)).total_seconds()),
+                        )
+
+                    if all(c in safe_df.columns for c in ["date", "open", "high", "low", "close", "volume"]):
+                        mkt = explicit_market or (
+                            "nobitex" if "irt" in name.lower() or "usdt" in name.lower() else "tse"
+                        )
+                        evaluated = evaluate_ohlcv_quality(
+                            safe_df, market=mkt, as_of=reference
+                        )
+                        ohlcv_quality = evaluated.as_dict()
+                        q = min(1.0, max(0.0, float(evaluated.score)))
+                    elif age_seconds is not None:
+                        q = 1.0
+                        age_hours = age_seconds / 3600.0
+                        if age_hours > 168:
+                            q = 0.7
+                        elif age_hours > 72:
+                            q = 0.85
+                    else:
                         q = 0.0
-                        timestamp_status = "future_dated"
-                        error = "future_timestamp_after_reference"
-                elif has_date and latest_ts is not None and timestamp_status != "future_dated":
-                    age_hours = max(
-                        0.0, (reference - latest_ts).total_seconds() / 3600.0
-                    )
-                    if age_hours > 168:
-                        q = min(q, 0.7)
-                    elif age_hours > 72:
-                        q = min(q, 0.85)
-
-                if last_ts and timestamp_status != "future_dated":
-                    age_seconds = max(
-                        0.0,
-                        (reference - pd.to_datetime(last_ts, utc=True)).total_seconds(),
-                    )
+                        timestamp_status = "missing_timestamp"
+                        error = "source_timestamp_missing"
         except Exception as exc:
             q = 0.0
             error = f"{type(exc).__name__}: {exc}"
+            timestamp_status = "quality_error"
 
         freshness_score = (
-            0.0 if timestamp_status == "future_dated"
-            else max(0.0, min(1.0, 1.0 - (
+            max(0.0, min(1.0, 1.0 - (
                 age_seconds / 604800.0 if age_seconds is not None else 1.0
             )))
+            if timestamp_status not in {"future_dated", "missing_timestamp", "invalid_timestamp", "empty", "quality_error"}
+            else 0.0
         )
         quality_map[name] = {
             "quality": round(max(0.0, min(1.0, q)), 3),
             "quality_method": (
                 "ohlcv_quality_components" if ohlcv_quality is not None
                 else "timestamp_age_heuristic" if last_ts is not None
-                else "non_timestamped_source"
+                else "unverified_source"
             ),
             "last_timestamp": last_ts,
             "age_seconds": age_seconds,
             "timestamp_status": timestamp_status,
             "future_skew_seconds": round(future_skew_seconds, 3),
+            "future_rows_rejected": int(pit_diagnostics.get("future_rows_rejected", 0) or 0),
+            "invalid_timestamp_rows": int(pit_diagnostics.get("invalid_timestamp_rows", 0) or 0),
+            "rows_received": int(pit_diagnostics.get("input_rows", 0) or 0),
+            "rows_retained": int(pit_diagnostics.get("rows_retained", 0) or 0),
+            "future_latest_timestamp": pit_diagnostics.get("latest_future_timestamp"),
             "freshness_score": round(freshness_score, 3),
             "ohlcv_quality": ohlcv_quality,
+            "point_in_time_filter": pit_diagnostics,
             "error": error,
         }
         qualities.append(max(0.0, min(1.0, q)))
@@ -749,11 +786,20 @@ def _attach_source_quality(report, market=None, **sources):
             name for name, item in quality_map.items()
             if item.get("timestamp_status") == "future_dated"
         ],
+        "future_rows_excluded_sources": [
+            name for name, item in quality_map.items()
+            if int(item.get("future_rows_rejected", 0) or 0) > 0
+            and int(item.get("rows_retained", 0) or 0) > 0
+        ],
+        "invalid_timestamp_sources": [
+            name for name, item in quality_map.items()
+            if int(item.get("invalid_timestamp_rows", 0) or 0) > 0
+        ],
         "empty_sources": [
             name for name, item in quality_map.items()
             if item.get("timestamp_status") == "empty"
         ],
-        "quality_aggregation": "unweighted_mean_of_configured_sources",
+        "quality_aggregation": "unweighted_mean_of_point_in_time_safe_sources",
     }
     report.metadata["source_quality"] = quality_map
     report.metadata["source_quality_summary"] = summary
@@ -1470,6 +1516,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 and float(source_summary.get("mean_source_quality", 0.0) or 0.0) >= 0.50
                 and len(eligible_factors) >= 3
                 and "quote_timestamp_unverified" not in limitations
+                and "market_price_stale_for_market_session" not in limitations
                 and "market_price_older_than_24_hours" not in limitations
             )
             if observation_ready:

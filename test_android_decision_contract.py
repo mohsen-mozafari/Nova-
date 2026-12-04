@@ -34,7 +34,7 @@ def test_unfitted_model_can_use_strong_multifactor_direction_without_fake_probab
     })
     monkeypatch.setattr(engine, "_market_gate", lambda report, mode: (True, "research"))
     factors = [
-        SimpleNamespace(weight=1.0, score=0.80, metadata={"quality": 0.90}),
+        SimpleNamespace(weight=1.0, score=0.80, metadata={"quality": 0.90, "predictive_signal": True}),
         SimpleNamespace(weight=0.8, score=0.72, metadata={"quality": 0.85}),
         SimpleNamespace(weight=0.7, score=0.65, metadata={"quality": 0.80}),
         SimpleNamespace(weight=0.6, score=0.60, metadata={"quality": 0.75}),

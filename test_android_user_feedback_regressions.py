@@ -198,3 +198,18 @@ def test_directional_fallback_requires_a_predictive_factor_not_only_lagging_fact
     source = (ANDROID_PYTHON / "decision_engine.py").read_text(encoding="utf-8")
     assert 'factor_meta.get("predictive_signal")' in source
     assert "predictive_factor_count" in source
+
+def test_ci_uses_release_only_and_never_assembles_debug_apks():
+    workflows = list((ROOT / ".github" / "workflows").glob("*.yml"))
+    workflows += list((ROOT / ".github" / "workflows").glob("*.yaml"))
+    assert workflows, "GitHub Actions workflow files must be present"
+    combined = "\n".join(path.read_text(encoding="utf-8") for path in workflows)
+
+    assert "assembleDebug" not in combined
+    assert "packageDebug" not in combined
+    assert "android-debug-build" not in combined
+    assert "NOVA-Android-debug" not in combined
+    assert "assembleRelease" in combined
+    main_ci = (ROOT / ".github" / "workflows" / "nova-pr-validation.yml").read_text(encoding="utf-8")
+    assert "cancel-in-progress: true" in main_ci
+    assert "android-signed-release:" in main_ci

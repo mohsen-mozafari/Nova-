@@ -7,6 +7,14 @@ PR: https://github.com/mohsen-mozafari/Nova-/pull/14
 Product: read-only research and BUY / SELL / WAIT assessment for four instruments: عیار (gold fund), سیلور (silver fund), BTC/Nobitex, ETH/Nobitex.
 Safety boundary: PAPER_ONLY. NOVA does not place orders or guarantee returns.
 
+## دستور دائمی صاحب پروژه — فقط Release، هرگز Debug
+
+- به درخواست صریح صاحب پروژه در ۴ دسامبر ۲۰۲۶، ساخت APK دیباگ در تمام مسیرها ممنوع است؛ نه در CI، نه در اسکریپت محلی و نه توسط agent.
+- تنها APK مجاز، نسخهٔ نهایی Release امضاشده با کلید دائمی NOVA است.
+- Workflow اصلی فقط تست/اعتبارسنجی و Release امضاشده را اجرا می‌کند؛ Job ساخت Debug حذف شده است.
+- Workflowهای هم‌زمان قدیمی همان PR با شروع اجرای تازه لغو می‌شوند.
+- جزئیات الزام در `NOVA_BUILD_POLICY.md` ثبت شده است.
+
 ## Current checkpoint
 
 - Latest code commit: `20a42a5ff4876ea000d666daf8db0d9fc767bda7`

@@ -1,5 +1,8 @@
 # NOVA V15.18.0 — Predictive Research Engine + Reliable Android Analysis
 
+## سیاست قطعی ساخت APK: فقط Release، هرگز Debug
+
+به درخواست صریح صاحب پروژه، در هیچ شرایطی APK دیباگ نسازید. اجرای `:app:assembleDebug`، ایجاد Job ساخت Debug و آپلود Artifact دیباگ ممنوع است. CI فقط تست‌ها و اعتبارسنجی‌ها را اجرا می‌کند و در صورت ساخت APK، تنها نسخهٔ Release امضاشده با کلید دائمی NOVA را تولید و بررسی می‌کند. اجرای قدیمی همان PR با شروع اجرای جدید لغو می‌شود. جزئیات در `NOVA_BUILD_POLICY.md` ثبت شده است.
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)
 

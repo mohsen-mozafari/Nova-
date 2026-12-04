@@ -25,6 +25,7 @@ multi_factor.py
 هیچ‌کدام از این عوامل قطعیت ندارد.
 """
 
+import math
 import pandas as pd
 import numpy as np
 from dataclasses import dataclass, field
@@ -142,7 +143,7 @@ class AnalysisReport:
         risk_factor = next((f for f in self.factors if f.name == "زمینهٔ نوسان و افت قیمت"), None)
         if risk_factor is not None:
             self.metadata["risk_context"] = dict(getattr(risk_factor, "metadata", {}) or {})
-        self.metadata["factor_engine_version"] = "2.0"
+        self.metadata["factor_engine_version"] = "2.1"
         return self
 
     def print_report(self):

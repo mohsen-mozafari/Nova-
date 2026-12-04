@@ -541,7 +541,7 @@ def test_internal_research_signal_combines_chart_news_and_web(monkeypatch):
     )
     report = factors.AnalysisReport(symbol="BTC/Nobitex")
     report.add(factors.FactorResult(
-        "روند تکنیکال", 0.65, 1.0, "روند و مومنتوم صعودی", {"quality": 0.95}
+        "روند تکنیکال", 0.65, 1.0, "روند و مومنتوم صعودی", {"quality": 0.95, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار/احساسات بازار", 0.55, 0.8, "خبرهای مثبت", {
@@ -582,7 +582,7 @@ def test_internal_research_signal_keeps_available_sources_when_web_is_missing(mo
     )
     report = factors.AnalysisReport(symbol="عیار (طلا)")
     report.add(factors.FactorResult(
-        "تکنیکال و روند", 0.58, 1.2, "روند صعودی", {"quality": 0.9}
+        "تکنیکال و روند", 0.58, 1.2, "روند صعودی", {"quality": 0.9, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار طلا/نقره و کلان", 0.35, 0.6, "اخبار نسبتاً مثبت", {
@@ -895,7 +895,7 @@ def test_internal_research_signal_allows_qualified_chart_direction_with_partial_
     chart_only.data_quality = 0.95
     chart_only.add(factors.FactorResult(
         "روند تکنیکال", 0.9, 1.0, "trend",
-        {"quality": 1.0, "source": "Nobitex OHLCV", "provider": "Nobitex"}
+        {"quality": 1.0, "source": "Nobitex OHLCV", "provider": "Nobitex", "predictive_signal": True}
     ))
     result = watchlist._build_internal_research_signal(
         chart_only, {"results": [], "count": 0},
@@ -926,7 +926,7 @@ def test_internal_research_signal_excludes_low_quality_news_from_coverage():
     report = factors.AnalysisReport(symbol="BTC/Nobitex")
     report.data_quality = 0.95
     report.add(factors.FactorResult(
-        "روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}
+        "روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0, "predictive_signal": True}
     ))
     report.add(factors.FactorResult(
         "اخبار/احساسات بازار", 0.9, 1.0, "news",
@@ -1202,7 +1202,7 @@ def test_internal_research_signal_combines_chart_news_and_web_without_claiming_p
     report = SimpleNamespace(
         symbol="BTC",
         factors=[
-            FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0}),
+            FactorResult("روند تکنیکال", 0.8, 1.0, "trend", {"quality": 1.0, "predictive_signal": True}),
             FactorResult("اخبار طلا", 0.7, 1.0, "news", {"quality": 1.0}),
         ],
         data_quality=0.95,
@@ -1382,7 +1382,7 @@ def test_missing_optional_web_and_news_does_not_silence_chart_direction():
     from types import SimpleNamespace
     report = SimpleNamespace(symbol="BTC", factors=[
         SimpleNamespace(name="Trend",score=0.5,weight=2.0,detail="trend up",
-                       metadata={"quality":0.9,"provider":"chart"}),
+                       metadata={"quality":0.9,"provider":"chart","predictive_signal":True}),
     ],data_quality=0.9,metadata={})
     signal=watchlist._build_internal_research_signal(report,{"asset":"BTC","results":[]},
         data_quality=0.9,price_age_seconds=30,price_timestamp_status="verified")

@@ -186,9 +186,9 @@ def test_all_four_asset_engines_include_the_leading_momentum_factor():
     source = (ANDROID_PYTHON / "multi_factor.py").read_text(encoding="utf-8")
     gold_start = source.index("def analyze_gold_silver_fund(")
     crypto_start = source.index("def analyze_crypto(", gold_start)
-    crypto_end = source.index("\ndef ", crypto_start + 5)
+    crypto_end = source.find("\ndef ", crypto_start + 5)
     gold = source[gold_start:crypto_start]
-    crypto = source[crypto_start:crypto_end]
+    crypto = source[crypto_start:crypto_end if crypto_end >= 0 else None]
 
     assert "leading_momentum_factor(" in gold
     assert "leading_momentum_factor(" in crypto

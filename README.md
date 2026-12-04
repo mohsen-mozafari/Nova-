@@ -1,4 +1,4 @@
-# NOVA V15.17.0 — Research Engine + Ranked Android Opportunities
+# NOVA V15.18.0 — Predictive Research Engine + Reliable Android Analysis
 
 
 ## اجرای گرافیکی در Windows 11 (GUI Patch 1)

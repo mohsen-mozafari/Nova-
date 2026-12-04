@@ -447,7 +447,7 @@ def _web_result_sentiment(item):
 def _build_internal_research_signal(report, web_research=None, *, data_quality=None,
                                   price_age_seconds=None, price_timestamp_status=None):
     """Build a source-attributed research stance; this is not a calibrated probability."""
-    chart_values, news_values, evidence_components = [], [], []
+    chart_values, news_values, evidence_components, predictive_values = [], [], [], []
     minimum_component_quality = 0.35
     for factor in list(getattr(report, "factors", []) or []):
         name = str(getattr(factor, "name", "عامل"))
@@ -463,6 +463,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         eligible = quality >= minimum_component_quality and effective_weight > 0
         if eligible:
             (news_values if is_news else chart_values).append((score, effective_weight))
+            if meta.get("predictive_signal") is True:
+                predictive_values.append((score, effective_weight))
 
         report_meta = getattr(report, "metadata", {}) or {}
         source_map = report_meta.get("data_sources") or {}
@@ -507,6 +509,7 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         return sum(score * weight for score, weight in items) / total if total else None
 
     chart_score, news_score = weighted(chart_values), weighted(news_values)
+    predictive_score = weighted(predictive_values)
     research = web_research if isinstance(web_research, dict) else {}
     requested_asset = str(getattr(report, "symbol", "") or "")
     web_asset = str(research.get("asset") or "")
@@ -586,6 +589,10 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
     recommendation = "WAIT" if blocked else (
         "BUY" if combined >= 0.12 else "SELL" if combined <= -0.12 else "WAIT"
     )
+    if recommendation == "BUY" and (predictive_score is None or predictive_score < 0.08):
+        recommendation = "WAIT"
+    elif recommendation == "SELL" and (predictive_score is None or predictive_score > -0.08):
+        recommendation = "WAIT"
     labels = {
         "BUY": "تمایل صعودی · تحلیل شواهد موجود",
         "SELL": "تمایل نزولی · تحلیل شواهد موجود",
@@ -611,6 +618,8 @@ def _build_internal_research_signal(report, web_research=None, *, data_quality=N
         "signal_scope": signal_scope,
         "is_probability": False,
         "chart_score": None if chart_score is None else round(float(chart_score), 4),
+        "predictive_score": None if predictive_score is None else round(float(predictive_score), 4),
+        "predictive_factor_count": len(predictive_values),
         "news_score": None if news_score is None else round(float(news_score), 4),
         "web_score": None if web_score is None else round(float(web_score), 4),
         "evidence_coverage": round(coverage, 2),

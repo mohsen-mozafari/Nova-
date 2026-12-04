@@ -67,6 +67,7 @@ def _report(*, status: str = "verified"):
         "volatility_context": "normal",
         "directional_factor_count": 4,
         "directional_factor_support_pct": 85.0,
+        "predictive_factor_count": 1,
     }
     return report, research, decision
 

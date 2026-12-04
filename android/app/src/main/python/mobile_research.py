@@ -759,58 +759,114 @@ def _release_version_key(value: str) -> tuple[int, ...]:
     return tuple(parts + [0] * (4 - len(parts)))
 
 
-def latest_app_release() -> dict:
-    """Discover the newest stable APK release and compare it with this install."""
-    from VERSION import __version__ as current_version
-
+def _latest_release_html_fallback(current_version: str) -> dict:
+    """Resolve the stable GitHub Releases page when the JSON API is unavailable."""
+    page_url = "https://github.com/mohsen-mozafari/Nova-/releases/latest"
     response = requests.get(
-        GITHUB_RELEASES_URL,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "NOVA-Android-Updater"},
-        timeout=15,
+        page_url,
+        headers={"User-Agent": "NOVA-Android-Updater"},
+        allow_redirects=True,
+        timeout=10,
     )
     response.raise_for_status()
-    payload = response.json()
-    if not isinstance(payload, list):
-        raise ValueError("ساختار پاسخ GitHub Releases معتبر نیست.")
-    stable = [
-        item for item in payload
-        if isinstance(item, dict) and not item.get("draft") and not item.get("prerelease")
-        and _release_version_key(item.get("tag_name") or item.get("name"))
-    ]
-    stable.sort(key=lambda item: _release_version_key(item.get("tag_name") or item.get("name")), reverse=True)
-    if not stable:
+    html = str(getattr(response, "text", "") or "")
+    final_url = str(getattr(response, "url", "") or page_url)
+    tag_match = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not tag_match:
+        tag_match = re.search(r"/releases/tag/([^\"'/?#<]+)", html)
+    if not tag_match:
+        raise ValueError("صفحهٔ آخرین انتشار، شناسهٔ نسخهٔ پایدار را برنگرداند.")
+    tag = tag_match.group(1)
+    latest_version = tag.lstrip("vV")
+    asset_pattern = (
+        r'href=["\']([^"\']*/releases/download/'
+        + re.escape(tag)
+        + r'/[^"\']+\.apk(?:\?[^"\']*)?)["\']'
+    )
+    apk_match = re.search(asset_pattern, html, re.IGNORECASE)
+    apk_url = urljoin("https://github.com", apk_match.group(1).replace("&amp;", "&")) if apk_match else None
+    release_url = f"https://github.com/mohsen-mozafari/Nova-/releases/tag/{tag}"
+    current_key = _release_version_key(current_version)
+    latest_key = _release_version_key(latest_version)
+    newer = bool(apk_url and current_key and latest_key and latest_key > current_key)
+    message = (
+        f"نسخهٔ {latest_version} از صفحهٔ انتشار GitHub بازیابی شد و آمادهٔ دریافت است."
+        if newer else
+        "صفحهٔ انتشار GitHub بازیابی شد، اما APK جدیدتری از نسخهٔ نصب‌شده پیدا نشد."
+    )
+    return {
+        "available": bool(apk_url), "update_available": newer,
+        "current_version": current_version, "latest_version": latest_version,
+        "tag": tag, "name": f"NOVA {tag}", "published_at": None,
+        "release_url": release_url, "apk_url": apk_url,
+        "check_status": "fallback", "error_message": None, "message": message,
+    }
+
+
+def latest_app_release() -> dict:
+    """Discover the newest stable APK; fall back to the public HTML page on API failures."""
+    from VERSION import __version__ as current_version
+
+    api_error = None
+    try:
+        response = requests.get(
+            GITHUB_RELEASES_URL,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "NOVA-Android-Updater"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, list):
+            raise ValueError("ساختار پاسخ GitHub Releases معتبر نیست.")
+        stable = [
+            item for item in payload
+            if isinstance(item, dict) and not item.get("draft") and not item.get("prerelease")
+            and _release_version_key(item.get("tag_name") or item.get("name"))
+        ]
+        stable.sort(key=lambda item: _release_version_key(item.get("tag_name") or item.get("name")), reverse=True)
+        if not stable:
+            return {
+                "available": False, "update_available": False,
+                "current_version": current_version, "latest_version": None,
+                "check_status": "ok", "error_message": None,
+                "message": "هنوز هیچ GitHub Release پایدار برای NOVA منتشر نشده است؛ بیلدهای آزمایشی Actions به‌عنوان Release معرفی نمی‌شوند.",
+            }
+        release = stable[0]
+        tag = str(release.get("tag_name") or "")
+        latest_version = tag.lstrip("vV")
+        apk = next((asset for asset in (release.get("assets") or [])
+                    if isinstance(asset, dict) and str(asset.get("name", "")).lower().endswith(".apk")), None)
+        has_apk = bool(apk and str(apk.get("browser_download_url") or "").startswith("https://"))
+        current_key = _release_version_key(current_version)
+        latest_key = _release_version_key(latest_version)
+        is_newer = bool(current_key and latest_key and latest_key > current_key)
+        update_available = bool(has_apk and is_newer)
+        if not has_apk:
+            message = "نسخهٔ Release پیدا شد، اما فایل APK قابل نصب به آن پیوست نشده است."
+        elif update_available:
+            message = f"نسخهٔ {latest_version} جدیدتر از نسخهٔ نصب‌شدهٔ {current_version} است و آمادهٔ دریافت است."
+        elif latest_key == current_key:
+            message = "این نسخهٔ Release روی برنامه نصب است؛ به‌روزرسانی جدیدتری وجود ندارد."
+        else:
+            message = "نسخهٔ نصب‌شده از آخرین Release جدیدتر است؛ فایل قدیمی‌تر پیشنهاد نمی‌شود."
+        return {
+            "available": has_apk, "update_available": update_available,
+            "current_version": current_version, "latest_version": latest_version,
+            "tag": tag, "name": release.get("name") or tag,
+            "published_at": release.get("published_at"), "release_url": release.get("html_url"),
+            "apk_url": apk.get("browser_download_url") if has_apk else None,
+            "check_status": "ok", "error_message": None, "message": message,
+        }
+    except Exception as exc:
+        api_error = exc
+
+    try:
+        return _latest_release_html_fallback(current_version)
+    except Exception as fallback_error:
         return {
             "available": False, "update_available": False,
             "current_version": current_version, "latest_version": None,
-            "message": "هنوز هیچ GitHub Release پایدار برای NOVA منتشر نشده است؛ فایل‌های آزمایشی Actions به‌عنوان Release معرفی نمی‌شوند.",
+            "check_status": "failed",
+            "error_message": f"{type(api_error).__name__}: {api_error}; fallback: {type(fallback_error).__name__}: {fallback_error}"[:320],
+            "message": "بررسی نسخه از API و صفحهٔ انتشار GitHub ناموفق بود؛ اتصال شبکه را بررسی کن و دوباره تلاش کن.",
         }
-    release = stable[0]
-    tag = str(release.get("tag_name") or "")
-    latest_version = tag.lstrip("vV")
-    apk = next((asset for asset in (release.get("assets") or [])
-                if isinstance(asset, dict) and str(asset.get("name", "")).lower().endswith(".apk")), None)
-    has_apk = bool(apk and str(apk.get("browser_download_url") or "").startswith("https://"))
-    current_key = _release_version_key(current_version)
-    latest_key = _release_version_key(latest_version)
-    is_newer = bool(current_key and latest_key and latest_key > current_key)
-    update_available = bool(has_apk and is_newer)
-    if not has_apk:
-        message = "نسخهٔ Release پیدا شد، اما فایل APK قابل نصب به آن پیوست نشده است."
-    elif update_available:
-        message = f"نسخهٔ {latest_version} جدیدتر از نسخهٔ نصب‌شدهٔ {current_version} است و آمادهٔ دریافت است."
-    elif latest_key == current_key:
-        message = "این نسخهٔ Release روی برنامه نصب است؛ به‌روزرسانی جدیدتری وجود ندارد."
-    else:
-        message = "نسخهٔ نصب‌شده از آخرین Release جدیدتر است؛ فایل قدیمی‌تر پیشنهاد نمی‌شود."
-    return {
-        "available": has_apk,
-        "update_available": update_available,
-        "current_version": current_version,
-        "latest_version": latest_version,
-        "tag": tag,
-        "name": release.get("name") or tag,
-        "published_at": release.get("published_at"),
-        "release_url": release.get("html_url"),
-        "apk_url": apk.get("browser_download_url") if has_apk else None,
-        "message": message,
-    }

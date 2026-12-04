@@ -60,6 +60,7 @@ class FinalDecision:
     decision_basis: str = "unavailable"
     directional_factor_count: int = 0
     directional_factor_support_pct: float = 0.0
+    predictive_factor_count: int = 0
 
     @property
     def agreement_bool(self):
@@ -426,12 +427,32 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     aligned_factor_count, factor_support_pct, eligible_factor_count = _directional_factor_support(
         factor_rows, direction
     )
+    predictive_factor_count = 0
+    for factor in factor_rows:
+        try:
+            factor_meta = getattr(factor, "metadata", {}) or {}
+            factor_weight = float(getattr(factor, "weight", 0.0) or 0.0)
+            factor_quality = float(factor_meta.get("quality", 0.75) or 0.0)
+            factor_directional_score = float(getattr(factor, "score", 0.0) or 0.0)
+            aligned_predictive = (
+                factor_directional_score >= 0.12 if direction == "up"
+                else factor_directional_score <= -0.12
+            )
+            if (
+                factor_meta.get("predictive_signal") is True
+                and factor_weight > 0.0 and factor_quality >= 0.45
+                and aligned_predictive
+            ):
+                predictive_factor_count += 1
+        except (TypeError, ValueError, OverflowError):
+            continue
     factor_evidence_ready = bool(
         direction in {"up", "down"}
         and eligible_factor_count >= 3
         and aligned_factor_count >= 2
         and factor_support_pct >= 67.0
         and abs(factor_score) >= 0.30
+        and predictive_factor_count >= 1
     )
     directional_fallback = bool(
         (model_can_be_advisory or profit_can_be_advisory)
@@ -550,7 +571,8 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
         decision_mode=effective_mode, action_type=action_type,
         decision_basis=decision_basis,
         directional_factor_count=eligible_factor_count,
-        directional_factor_support_pct=factor_support_pct
+        directional_factor_support_pct=factor_support_pct,
+        predictive_factor_count=predictive_factor_count
     )
 
 

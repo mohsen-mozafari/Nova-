@@ -319,8 +319,9 @@ def _build_research_opportunity(
     try:
         factor_count = int(decision.get("directional_factor_count", 0) or 0)
         support_pct = float(decision.get("directional_factor_support_pct", 0.0) or 0.0)
+        predictive_factor_count = int(decision.get("predictive_factor_count", 0) or 0)
     except (TypeError, ValueError, OverflowError):
-        factor_count, support_pct = 0, 0.0
+        factor_count, support_pct, predictive_factor_count = 0, 0.0, 0
     if factor_count <= 0 or support_pct <= 0:
         factor_rows = []
         total_weight = aligned_weight = 0.0
@@ -346,7 +347,7 @@ def _build_research_opportunity(
     trend_confirmed = bool(last_close > ema20 > ema50 and ema_rising)
     momentum_confirmed = 48.0 <= rsi14 <= 72.0
     quality_ok = quality >= 0.70
-    factor_confirmation = factor_count >= 3 and support_pct >= 67.0
+    factor_confirmation = factor_count >= 3 and support_pct >= 67.0 and predictive_factor_count >= 1
     hard_blockers = []
     if not quality_ok:
         hard_blockers.append("کیفیت داده ناکافی")
@@ -423,6 +424,7 @@ def _build_research_opportunity(
         "data_quality_pct": round(quality * 100.0, 1),
         "factor_count": factor_count,
         "factor_support_pct": round(support_pct, 1),
+        "predictive_factor_count": predictive_factor_count,
         "trend_confirmed": trend_confirmed,
         "rsi_14": round(rsi14, 1),
         "ema_20": round(ema20, 8),
@@ -575,6 +577,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
     try:
         factor_count = int(decision_payload.get("directional_factor_count", 0) or 0)
         support_pct = float(decision_payload.get("directional_factor_support_pct", 0.0) or 0.0)
+        predictive_factor_count = int(decision_payload.get("predictive_factor_count", 0) or 0)
         factor_strength = abs(float(decision_payload.get("factor_score", 0.0) or 0.0))
         trade_quality = float(decision_payload.get("trade_quality_score", 0.0) or 0.0)
         report_quality = float(getattr(report, "data_quality", 0.0) or 0.0)
@@ -582,7 +585,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
             support_pct, factor_strength, trade_quality, report_quality
         ))
     except (TypeError, ValueError, OverflowError):
-        factor_count, support_pct = 0, 0.0
+        factor_count, support_pct, predictive_factor_count = 0, 0.0, 0
         factor_strength = trade_quality = report_quality = 0.0
         finite_metrics = False
     directional_fallback_eligible = bool(
@@ -591,6 +594,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         and finite_metrics
         and factor_count >= 3
         and support_pct >= 67.0
+        and predictive_factor_count >= 1
         and factor_strength >= 0.30
         and trade_quality >= float(MIN_META_TRADE_QUALITY)
         and report_quality >= float(MIN_DATA_QUALITY)
@@ -843,6 +847,25 @@ def run_watchlist_analysis(
     calibrated_models = sum(1 for item in serialized if (item.get("probability_model") or {}).get("calibrated"))
     decision_ready = sum(1 for item in serialized if (item.get("final_decision") or {}).get("risk_gate") == "passed")
     blocked = sum(1 for item in serialized if str((item.get("final_decision") or {}).get("risk_gate", "")).startswith("blocked"))
+    research_signals = [
+        item.get("internal_research_signal") if isinstance(item.get("internal_research_signal"), dict) else {}
+        for item in serialized
+    ]
+    web_packets = [
+        item.get("web_research") if isinstance(item.get("web_research"), dict) else {}
+        for item in serialized
+    ]
+    assets_with_news_evidence = sum(1 for signal in research_signals if signal.get("news_score") is not None)
+    assets_with_web_evidence = sum(1 for signal in research_signals if signal.get("web_score") is not None)
+    web_results_used = sum(
+        len(signal.get("web_evidence") or []) for signal in research_signals
+        if isinstance(signal.get("web_evidence"), list)
+    )
+    web_searches_attempted = sum(1 for packet in web_packets if str(packet.get("query") or "").strip())
+    web_searches_succeeded = sum(
+        1 for packet in web_packets
+        if str(packet.get("status") or "").lower() == "success"
+    )
     if complete and calibrated_models == 0 and not synthetic:
         note += " مدل احتمال کالیبره‌شدهٔ آماده برای هیچ‌کدام از دارایی‌ها پیدا نشد؛ امتیاز عوامل را نباید با احتمال موفقیت اشتباه گرفت."
     analysis_summary = {
@@ -856,7 +879,12 @@ def run_watchlist_analysis(
         "decisions_passed_risk_gates": decision_ready,
         "decisions_blocked": blocked,
         "assets_with_ai_opinion": sum(1 for item in serialized if item.get("ai_second_opinion")),
-        "factor_engine_version": "2.0",
+        "assets_with_news_evidence": assets_with_news_evidence,
+        "assets_with_web_evidence": assets_with_web_evidence,
+        "web_results_used": web_results_used,
+        "web_searches_attempted": web_searches_attempted,
+        "web_searches_succeeded": web_searches_succeeded,
+        "factor_engine_version": "2.1",
     }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -915,7 +943,7 @@ def run_backtest_job(
     }
 
 
-def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
+def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 40) -> dict[str, Any]:
     """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
 
@@ -951,7 +979,7 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             eligible_symbol_horizon_counts[pooled_key] = (
                 eligible_symbol_horizon_counts.get(pooled_key, 0) + 1
             )
-    minimum_per_context = int(min_samples)
+    minimum_per_context = max(40, int(min_samples))
     contexts_ready = sum(
         1 for count in eligible_context_counts.values()
         if count >= minimum_per_context
@@ -965,6 +993,25 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
         source_trust = trade_journal.learn_source_trust()
     except Exception as exc:
         source_trust = {"error": f"{type(exc).__name__}: {exc}"}
+    learner_status = str((learning or {}).get("status") or "collecting")
+    progress_state = (
+        "COLLECTING" if learner_status in {"insufficient_data", "insufficient_context_data"}
+        else "VALIDATING" if learner_status in {"insufficient_validation", "rejected_challenger"}
+        else "PROMOTED" if learner_status == "updated"
+        else "EVALUATING"
+    )
+    learning_progress = {
+        "state": progress_state,
+        "resolved_real_outcomes": len(resolved),
+        "unresolved_observations": len(unresolved),
+        "minimum_per_symbol_horizon": minimum_per_context,
+        "pooled_groups_ready": pooled_contexts_ready,
+        "message": (
+            "مرحلهٔ جمع‌آوری نتیجه‌های واقعی؛ تحلیل و ثبت مشاهده از اولین اجرا فعال است."
+            if progress_state == "COLLECTING"
+            else "نتایج واقعی به ارزیابی زمانی و آزمون هزینه‌محور وارد شده‌اند؛ احتمال فقط پس از کالیبراسیون نمایش داده می‌شود."
+        ),
+    }
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "outcomes_updated": updated,
@@ -987,6 +1034,7 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             "eligible_for_outcome_learning": sum(eligible_symbol_horizon_counts.values()),
         },
         "learning": _safe_json(learning),
+        "learning_progress": _safe_json(learning_progress),
         "source_trust": _safe_json(source_trust),
     }
 

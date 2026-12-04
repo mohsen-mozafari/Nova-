@@ -215,7 +215,7 @@ private fun NovaApp() {
     var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
     var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
     var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", true)) }
-    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "100")) }
+    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "40")) }
 
     var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
     var healthTimeout by remember { mutableStateOf(NovaLocalStorage.string(context, "health_timeout", "5")) }
@@ -282,7 +282,8 @@ private fun NovaApp() {
         (cloudflareToken.isNotBlank() && cloudflareAccount.isNotBlank()) || openRouterKey.isNotBlank()
 
     LaunchedEffect(aiConfigured) {
-        useAi = aiConfigured
+        // Keep the user's choice. A configured provider is available, not mandatory.
+        if (!aiConfigured) useAi = false
     }
 
     LaunchedEffect(
@@ -478,10 +479,7 @@ private fun NovaApp() {
                             refresh = ::refreshStatus,
                             onAnalyze = {
                                 task({
-                                    val report = PythonBridge.call("analysis_json", false, true, aiConfigured, true, true)
-                                    val prices = PythonBridge.call("market_sources_json")
-                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
-                                    report
+                                    PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
                                 }) { analysisJson = it }
                             },
                             onOpenTools = { page = NovaPage.TOOLS }
@@ -497,10 +495,7 @@ private fun NovaApp() {
                             aiConfigured, busy, analysisJson,
                             onRun = {
                                 task({
-                                    val report = PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
-                                    val prices = PythonBridge.call("market_sources_json")
-                                    withContext(Dispatchers.Main) { marketSourcesJson = prices }
-                                    report
+                                    PythonBridge.call("analysis_json", false, useNews, useAi, useOrderbook, record)
                                 }) {
                                     analysisJson = it
                                 }
@@ -955,13 +950,10 @@ private fun MarketSessionStrip(raw: String) {
                     val reason = session.optString("reason")
                     val sessionName = session.optString("session")
                     val hoursApproximate = session.optBoolean("hours_are_approximate")
-                    val holidayUnknown = !session.has("holiday") || session.isNull("holiday")
-                    val scheduleUnconfirmed = isOpen == true && hoursApproximate && holidayUnknown && reason != "24x7"
-                    val tint = when {
-                        isOpen == false -> Color(0xFFFF858D)
-                        scheduleUnconfirmed -> Color(0xFFE6C36A)
-                        isOpen == true -> Color(0xFF70D6AC)
-                        else -> Color(0xFFE6C36A)
+                    val tint = when (isOpen) {
+                        false -> Color(0xFFFF858D)
+                        true -> Color(0xFF70D6AC)
+                        null -> Color(0xFFE6C36A)
                     }
                     val stateLabel = when {
                         reason == "24x7" -> "باز · ۲۴ ساعته"
@@ -971,7 +963,6 @@ private fun MarketSessionStrip(raw: String) {
                         sessionName == "POST_CLOSE" -> "بسته · پایان معاملات"
                         sessionName == "CLOSED" || sessionName == "CLOSED_WEEKEND" -> "بسته · خارج از ساعت"
                         isOpen == false -> "بسته · خارج از ساعت"
-                        scheduleUnconfirmed -> "احتمالاً باز · ساعت تخمینی"
                         isOpen == true -> "باز · در حال معامله"
                         else -> "وضعیت نامشخص"
                     }
@@ -1551,6 +1542,20 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
                     MetricCard("عامل‌های دارای داده", summary.optString("factors_active", "۰"), Modifier.weight(1f))
                     MetricCard("گیت‌های عبورکرده", summary.optString("decisions_passed_risk_gates", "۰"), Modifier.weight(1f))
                 }
+                Text(
+                    "پوشش خبر و وب · خبر: " + summary.optInt("assets_with_news_evidence", 0) +
+                        "/۴ · وب: " + summary.optInt("assets_with_web_evidence", 0) +
+                        "/۴ · نتایج وب استفاده‌شده: " + summary.optInt("web_results_used", 0),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    "جست‌وجوی وب موفق: " + summary.optInt("web_searches_succeeded", 0) +
+                        " از " + summary.optInt("web_searches_attempted", 0) +
+                        " · جست‌وجوی وب به کلید Firecrawl نیاز دارد؛ خبرخوان RSS مستقل است.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (summary.optInt("calibrated_probability_models", 0) == 0) {
                     Text(
                         "هنوز مدل احتمالاتی با آزمون مستقل و کالیبراسیون قابل‌قبول تأیید نشده است؛ قیمت و شواهد مستقل همچنان جداگانه تحلیل می‌شوند.",
@@ -3059,14 +3064,14 @@ private fun JournalPage(
     val total = stats.optInt("total_observations", entries.length())
     val resolved = stats.optInt("resolved_observations", summary.optInt("resolved", 0))
     val unresolvedCount = stats.optInt("unresolved_observations", (total - resolved).coerceAtLeast(0))
-    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 100)
+    val needed = stats.optInt("minimum_resolved_per_context", minSamples.toIntOrNull() ?: 40)
     val pooledReady = stats.optInt("pooled_contexts_ready_for_training", 0)
     val pooledCounts = stats.optJSONObject("eligible_symbol_horizon_counts")
         ?: (stats.optJSONObject("resolved_symbol_horizon_counts") ?: JSONObject())
     val contextCounts = stats.optJSONObject("eligible_context_counts")
         ?: (stats.optJSONObject("resolved_context_counts") ?: JSONObject())
     val learnerStatus = learner.optString("status", "")
-    val targetSamples = (minSamples.toIntOrNull() ?: 100).coerceAtLeast(100)
+    val targetSamples = (minSamples.toIntOrNull() ?: 40).coerceAtLeast(40)
     val readinessRows = pooledCounts.keys().asSequence().map { key ->
         key to pooledCounts.optInt(key, 0)
     }.sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first }).toList()
@@ -3078,7 +3083,7 @@ private fun JournalPage(
         }
     }
     val statusText = when (learnerStatus) {
-        "insufficient_data" -> "هنوز ${learner.optInt("have", resolved)} نتیجهٔ واقعی resolve شده؛ برای شروع آموزش معتبر حداقل $needed نتیجهٔ مستقل لازم است."
+        "insufficient_data" -> "مرحلهٔ جمع‌آوری نتیجه‌های واقعی: ${learner.optInt("have", resolved)} نتیجهٔ معتبر resolve شده؛ حداقل $needed نتیجه برای ورود به ارزیابی اولیه لازم است."
         "insufficient_context_data" -> "نمونه‌ها بین چند دارایی/افق تقسیم شده‌اند. مدل تجمیعیِ همان نماد و افق هم بررسی شد، اما هنوز به حدنصاب یا آزمون زمانی لازم نرسیده است."
         "insufficient_validation" -> "داده به حدنصاب رسیده، اما تفکیک زمانی مستقل یا برتری نسبت به baseline کافی نبود؛ Champion قبلی حفظ شد."
         "updated" -> "حداقل یک مدل پس از عبور از اعتبارسنجی زمانی و هزینهٔ معامله ارتقا یافت."
@@ -3277,17 +3282,17 @@ private fun JournalPage(
                 )
                 OutlinedTextField(
                     minSamples, setMinSamples,
-                    label = { Text("حداقل نتیجهٔ واقعی برای هر نماد و افق (پیشنهاد: ۱۰۰)") },
+                    label = { Text("حداقل نتیجهٔ واقعی برای هر نماد و افق (پیشنهاد: ۴۰)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
                 Button(
                     onClick = onLearn,
-                    enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 100,
+                    enabled = !busy && (minSamples.toIntOrNull() ?: 0) >= 40,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("ارزیابی نتایج و اجرای یادگیری") }
                 Text(
-                    "یادگیری با شمارش روز تقویمی فعال نمی‌شود: فقط نتیجه‌هایی وارد آموزش می‌شوند که افقشان گذشته و با دادهٔ واقعی بازار resolve شده باشد. حدنصاب ۱۰۰ نمونه برای هر نماد/افق است؛ مدل تجمیعی می‌تواند رژیم‌های متفاوت را کنار هم ببیند، اما باید در بخش‌های زمانی مستقل، پس از کسر هزینه و در برابر baseline برتری نشان دهد. دادهٔ مصنوعی یا نتیجهٔ حدس‌زده‌شده وارد آموزش نمی‌شود.",
+                    "یادگیری از اولین تحلیل واقعی، با ثبت مشاهده‌های خام شروع می‌شود؛ فقط نتیجه‌هایی که افقشان گذشته و با قیمت واقعی resolve شده‌اند وارد ارزیابی می‌شوند. حدنصاب اولیه ۴۰ نتیجه برای هر نماد/افق است. مدل تجمیعی همچنان باید در بخش‌های زمانی مستقل، پس از کسر هزینه و در برابر baseline اعتبارسنجی شود. تا آن زمان جهت‌گیری پژوهشیِ عامل‌های پیش‌نگر جدا از احتمال کالیبره نمایش داده می‌شود؛ دادهٔ مصنوعی یا نتیجهٔ حدس‌زده‌شده وارد آموزش نمی‌شود.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -4034,6 +4039,20 @@ private fun UpdatesPage(
         val latest = result.optString("latest_version", result.optString("tag", ""))
         val updateAvailable = result.optBoolean("update_available", false)
         val available = result.optBoolean("available", false)
+        val checkStatus = result.optString("check_status", "ok")
+        if (checkStatus == "failed") {
+            Text(
+                "خطا در بررسی نسخه: " + result.optString("error_message", "اتصال به مخزن نسخه‌ها برقرار نشد."),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        } else if (checkStatus == "fallback") {
+            Text(
+                "وضعیت نسخه از صفحهٔ انتشار GitHub بازیابی شد.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
         Text(
             if (latest.isNotBlank()) "آخرین نسخهٔ پایدار: $latest" else "وضعیت انتشار",
             style = MaterialTheme.typography.titleMedium

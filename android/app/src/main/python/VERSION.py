@@ -1,2 +1,2 @@
-__version__ = "15.17.0"
-RELEASE_CODENAME = "NOVA 15.17.0 · Actionable Opportunity Board"
+__version__ = "15.18.0"
+RELEASE_CODENAME = "NOVA 15.18.0 · Predictive Signals and Research Reliability"

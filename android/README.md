@@ -1,4 +1,4 @@
-# NOVA Android 15.17.0 — ranked research opportunities and conditional setups
+# NOVA Android 15.18.0 — predictive signals and research reliability
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 

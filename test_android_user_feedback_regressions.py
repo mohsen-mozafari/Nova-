@@ -108,8 +108,9 @@ def test_update_check_returns_a_renderable_status_instead_of_an_empty_error_page
 
 def test_update_check_has_a_bounded_github_release_page_fallback():
     mobile = (ANDROID_PYTHON / "mobile_research.py").read_text(encoding="utf-8")
-    start = mobile.index("def latest_app_release()")
-    block = mobile[start:]
+    start = mobile.index("def _latest_release_html_fallback(")
+    end = mobile.index("def latest_app_release()", start)
+    block = mobile[start:end]
 
     assert "releases/latest" in block
     assert "fallback" in block.lower()
@@ -124,7 +125,9 @@ def test_learning_uses_40_resolved_real_outcomes_as_early_evaluation_threshold()
 
     assert "min_samples: int = 40" in services
     assert 'learning_json", true, 40' in worker
-    assert 'string(context, "min_samples", "40")' in ui
+    assert "learningSampleThreshold(context)" in ui
+    assert 'stored == "100"' in ui
+    assert "learning_threshold_15_18_migrated" in ui
     assert "coerceAtLeast(40)" in ui
     assert ">= 40" in ui
     # The model still only learns from resolved, real observations.
@@ -193,5 +196,5 @@ def test_all_four_asset_engines_include_the_leading_momentum_factor():
 
 def test_directional_fallback_requires_a_predictive_factor_not_only_lagging_factors():
     source = (ANDROID_PYTHON / "decision_engine.py").read_text(encoding="utf-8")
-    assert 'metadata.get("predictive_signal")' in source
+    assert 'factor_meta.get("predictive_signal")' in source
     assert "predictive_factor_count" in source

@@ -95,6 +95,28 @@ private object NovaLocalStorage {
         preferences(context).getString(key, fallback) ?: fallback
     fun bool(context: android.content.Context, key: String, fallback: Boolean) =
         preferences(context).getBoolean(key, fallback)
+
+    fun learningSampleThreshold(context: android.content.Context): String {
+        val prefs = preferences(context)
+        val migrationKey = "learning_threshold_15_18_migrated"
+        val alreadyMigrated = prefs.getBoolean(migrationKey, false)
+        val stored = prefs.getString("min_samples", null)
+        // The previous default of 100 kept existing installations on the old
+        // threshold after updating. Migrate that untouched default once, while
+        // preserving any custom threshold explicitly chosen by the user.
+        val selected = when {
+            stored.isNullOrBlank() -> "40"
+            !alreadyMigrated && stored == "100" -> "40"
+            else -> stored
+        }
+        if (!alreadyMigrated) {
+            prefs.edit()
+                .putString("min_samples", selected)
+                .putBoolean(migrationKey, true)
+                .apply()
+        }
+        return selected
+    }
     private fun snapshotFile(context: android.content.Context, name: String): java.io.File {
         val directory = java.io.File(context.filesDir, "nova_state/ui_cache")
         if (!directory.exists()) directory.mkdirs()
@@ -215,7 +237,7 @@ private fun NovaApp() {
     var manualValue by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_value", "")) }
     var manualFeedback by remember { mutableStateOf(NovaLocalStorage.string(context, "manual_feedback", "")) }
     var updateOutcomes by remember { mutableStateOf(NovaLocalStorage.bool(context, "update_outcomes", true)) }
-    var minSamples by remember { mutableStateOf(NovaLocalStorage.string(context, "min_samples", "40")) }
+    var minSamples by remember { mutableStateOf(NovaLocalStorage.learningSampleThreshold(context)) }
 
     var includeGeminiHealth by remember { mutableStateOf(NovaLocalStorage.bool(context, "include_gemini_health", false)) }
     var healthTimeout by remember { mutableStateOf(NovaLocalStorage.string(context, "health_timeout", "5")) }

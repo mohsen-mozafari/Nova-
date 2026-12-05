@@ -9,6 +9,7 @@ on:
       - "scripts/**"
       - "test_*.py"
       - "requirements.txt"
+      - "MISSION_STATUS.md"
       - "multi_factor.py"
       - "decision_engine.py"
       - "probability_scorer.py"
@@ -46,6 +47,11 @@ jobs:
 
       - name: Compile bundled Android Python
         run: python -m compileall -q android/app/src/main/python
+
+      - name: Run point-in-time alignment regression gate
+        env:
+          PYTHONPATH: android/app/src/main/python
+        run: pytest -q test_android_point_in_time_alignment.py
 
       - name: Run full regression suite
         env:

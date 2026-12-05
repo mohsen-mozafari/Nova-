@@ -353,6 +353,7 @@ def _serialize_report(report: Any, price: float, decision_ids: dict[str, str]) -
         "source_quality": _safe_json(metadata.get("source_quality", {})),
         "source_quality_summary": _safe_json(metadata.get("source_quality_summary", {})),
         "data_quality_gate": _safe_json(metadata.get("data_quality_gate", {})),
+        "point_in_time_alignment": _safe_json(metadata.get("point_in_time_alignment", {})),
         "quotes": _safe_json(metadata.get("quotes", {})),
         "currency_context": _safe_json(metadata.get("currency_context", {})),
         "dual_quote_alignment": _safe_json(metadata.get("dual_quote_alignment", {})),

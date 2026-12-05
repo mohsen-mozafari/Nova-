@@ -1,6 +1,18 @@
 # NOVA autonomous engineering mission
 
-Updated: 2026-11-29 (Asia/Baku)
+## Active checkpoint — December 6, 2026
+
+- Mission remains active. The requested 20 hours are not claimed; elapsed session time is not a work-hour measure.
+- Latest verified baseline before this change: commit `4d67ce8bb94adf59ecacde6e91518d82a09aacdc`, Bootstrap workflow run `46331373681` (#233).
+- Baseline verification: 530 tests passed, 2 warnings; Android factor smoke, bundled-bridge synthetic smoke and live four-asset/provider/news/provenance checks completed. Signed Release APK `com.mohsen.nova`, version `15.16.0`, versionCode `199`; artifact `15337454164` (`NOVA-Android-signed-release`) downloaded and inspected. APK size 96,228,021 bytes; SHA-256 `74c41456ad2acbc23122abfe43e4402fc7e5f2bec9811774a327cbfd937632a7`. CI verified the permanent release certificate and package/version.
+- Live four-asset status at baseline: the exact watchlist and provider provenance were valid, but all four final decisions were WAIT. AYAR and SILVER were blocked by data quality 56.4%; their primary TSETMC/global-metal/USD histories scored about 0.94, while FX daily rows dated after the fund's point-in-time cutoff were marked future-dated and collapsed the unweighted source average. BTC and ETH both had valid fresh market data but no fitted/calibrated champion model; their WAIT result was not an actionable signal. This is a genuine engine limitation, not a reason to weaken gates.
+- Current engineering cycle 19: implement strict event-time point-in-time slicing for Android fund and macro inputs before factor calculation, model inference, source-quality scoring, AI packet creation and evidence snapshots. Use TSETMC last_trade_at when supplied instead of trusting the daily row's midnight date; exclude post-cutoff FX/macro observations; preserve per-source removal diagnostics through the Android serializer; add focused regressions; bump APK to 15.16.1 / versionCode 200. Not counted until all tests, live checks, signed APK verification and artifact inspection pass.
+- Remaining cycle 20 priority: investigate per-asset/horizon champion-model coverage for BTC/ETH using only resolved point-in-time observations; retain WAIT if the minimum sample/calibration gates are not met. Then re-run authenticated read-only provider and economic-news/Firecrawl provenance checks where credentials are available.
+- The previous checkpoint recorded 17 qualified cycles. Bootstrap #233 is the next fully verified APK run and reconciles the tracker to 18/20. Failed-run totals still require a complete Actions history reconciliation; do not infer them from commit counts.
+- Last verified artifact: `15337454164`; next artifact pending cycle 19.
+
+
+Updated: 2026-12-06 (Europe/Berlin)
 
 ## Current checkpoint — Cycle 17 verified; Cycle 18 remediation committed, validation pending
 

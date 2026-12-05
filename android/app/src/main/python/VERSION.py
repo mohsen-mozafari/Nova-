@@ -1,2 +1,2 @@
-__version__ = "15.16.0"
-RELEASE_CODENAME = "NOVA 15.16.0 · Shared Market News and Adaptive Learning"
+__version__ = "15.16.1"
+RELEASE_CODENAME = "NOVA 15.16.1 · Point-in-Time Market Alignment"

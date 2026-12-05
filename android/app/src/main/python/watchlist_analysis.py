@@ -429,6 +429,96 @@ def _fund_analysis_reference(fund_frame, price_quote=None, *, now=None):
     raise ValueError("No valid non-future TSETMC timestamp is available")
 
 
+
+def _point_in_time_frame(frame, as_of, *, source_name="source"):
+    """Keep only observations knowable at the asset's decision cutoff.
+
+    Prefer a TSETMC last-trade event timestamp when present. Its daily candle
+    date is midnight and is not precise enough to determine whether the trade
+    was known at an intraday decision cutoff.
+    """
+    import pandas as pd
+
+    if frame is None:
+        return None, {
+            "source": source_name, "status": "unavailable",
+            "source_rows": 0, "included_rows": 0,
+            "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": 0,
+        }
+    if not isinstance(frame, pd.DataFrame):
+        raise TypeError(f"{source_name} must be a pandas DataFrame or None")
+
+    source_rows = int(len(frame))
+    cutoff = pd.to_datetime(as_of, utc=True, errors="coerce")
+    if pd.isna(cutoff):
+        raise ValueError(f"{source_name} cannot be aligned without a valid UTC as_of")
+    if frame.empty:
+        return frame.copy(), {
+            "source": source_name, "status": "empty_source",
+            "reference_timestamp": cutoff.isoformat(),
+            "source_rows": 0, "included_rows": 0,
+            "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": 0,
+        }
+    if "date" not in frame.columns:
+        return None, {
+            "source": source_name, "status": "rejected_missing_timestamp",
+            "reference_timestamp": cutoff.isoformat(),
+            "source_rows": source_rows, "included_rows": 0,
+            "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": source_rows,
+        }
+
+    date_times = pd.to_datetime(frame["date"], utc=True, errors="coerce")
+    event_times = date_times.copy()
+    timestamp_column = "date"
+    if "last_trade_at" in frame.columns:
+        raw_trade_times = frame["last_trade_at"]
+        has_reported_trade_time = (
+            raw_trade_times.notna()
+            & raw_trade_times.astype(str).str.strip().ne("")
+        )
+        parsed_trade_times = pd.to_datetime(raw_trade_times, utc=True, errors="coerce")
+        # A malformed explicit event timestamp is invalid; do not silently use midnight.
+        event_times.loc[has_reported_trade_time] = parsed_trade_times.loc[
+            has_reported_trade_time
+        ]
+        timestamp_column = "last_trade_at_or_date"
+
+    valid = event_times.notna()
+    future = valid & (event_times > cutoff)
+    keep = valid & ~future
+    aligned = frame.loc[keep].copy()
+    aligned.attrs = dict(getattr(frame, "attrs", {}) or {})
+    included_times = event_times.loc[keep]
+    diagnostic = {
+        "source": source_name,
+        "status": "aligned" if not aligned.empty else "empty_after_cutoff",
+        "reference_timestamp": cutoff.isoformat(),
+        "timestamp_column": timestamp_column,
+        "source_rows": source_rows,
+        "included_rows": int(len(aligned)),
+        "future_rows_excluded": int(future.sum()),
+        "invalid_timestamp_rows_excluded": int((~valid).sum()),
+        "latest_included_timestamp": (
+            included_times.max().isoformat() if not included_times.empty else None
+        ),
+    }
+    aligned.attrs["point_in_time_alignment"] = diagnostic
+    return (aligned if not aligned.empty else None), diagnostic
+
+
+def _point_in_time_sources(as_of, **sources):
+    """Align independently fetched frames to one immutable decision time."""
+    aligned, diagnostics = {}, {}
+    for name, frame in sources.items():
+        aligned[name], diagnostics[name] = _point_in_time_frame(
+            frame, as_of, source_name=name
+        )
+    return aligned, {
+        "reference_timestamp": pd.to_datetime(as_of, utc=True, errors="coerce").isoformat(),
+        "sources": diagnostics,
+        "policy": "strict_event_timestamp_at_or_before_decision_cutoff",
+    }
+
 def _web_result_sentiment(item):
     from news_analyzer import score_text_sentiment
     score=float(score_text_sentiment(f"{item.get('title','')} {item.get('description','')}"))
@@ -1049,6 +1139,17 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             analysis_as_of, analysis_as_of_source = _fund_analysis_reference(
                 fund, None if use_synthetic else price_quote
             )
+            aligned_inputs, point_in_time = _point_in_time_sources(
+                analysis_as_of, fund=fund, global_metal=metal,
+                usd_index=usd, usdt_irt=fx, usd_free_market_irt=usd_irr,
+            )
+            fund = aligned_inputs["fund"]
+            metal = aligned_inputs["global_metal"]
+            usd = aligned_inputs["usd_index"]
+            fx = aligned_inputs["usdt_irt"]
+            usd_irr = aligned_inputs["usd_free_market_irt"]
+            if fund is None or fund.empty:
+                raise ValueError("هیچ دادهٔ صندوق طلا در زمان تصمیم یا قبل از آن وجود ندارد.")
             r = _analyze_fund_with_macro_context(
                 "عیار (طلا)", fund, metal, usd, fx, use_news,
                 as_of=analysis_as_of,
@@ -1059,6 +1160,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 research_fit=False, as_of=analysis_as_of,
             )
             r.metadata["as_of_source"] = analysis_as_of_source
+            r.metadata["point_in_time_alignment"] = point_in_time
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd
@@ -1090,6 +1192,17 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
             analysis_as_of, analysis_as_of_source = _fund_analysis_reference(
                 fund, None if use_synthetic else price_quote
             )
+            aligned_inputs, point_in_time = _point_in_time_sources(
+                analysis_as_of, fund=fund, global_metal=metal,
+                usd_index=usd, usdt_irt=fx, usd_free_market_irt=usd_irr,
+            )
+            fund = aligned_inputs["fund"]
+            metal = aligned_inputs["global_metal"]
+            usd = aligned_inputs["usd_index"]
+            fx = aligned_inputs["usdt_irt"]
+            usd_irr = aligned_inputs["usd_free_market_irt"]
+            if fund is None or fund.empty:
+                raise ValueError("هیچ دادهٔ صندوق نقره در زمان تصمیم یا قبل از آن وجود ندارد.")
             report = _analyze_fund_with_macro_context(
                 f"{silver_fund_symbol} (نقره)", fund, metal, usd, fx, use_news,
                 as_of=analysis_as_of,
@@ -1100,6 +1213,7 @@ def analyze_watchlist(use_synthetic=False,use_news=False,use_ai=False,silver_fun
                 research_fit=False, as_of=analysis_as_of,
             )
             report.metadata["as_of_source"] = analysis_as_of_source
+            report.metadata["point_in_time_alignment"] = point_in_time
             sources={"fund":fund}
             if metal is not None: sources["global_metal"]=metal
             if usd is not None: sources["usd"]=usd

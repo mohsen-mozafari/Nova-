@@ -1,7 +1,21 @@
-# NOVA Android 15.16.0 — shared market news and adaptive learning
+# NOVA Android 15.16.2 — point-in-time analysis hardening
 
 NOVA embeds the Python research core inside the APK using Chaquopy. The UI is native Jetpack Compose. Calculations and local state run on the phone; no NOVA server is required.
 
+
+## 15.16.2 — strict daily-bar cutoff and regression hardening
+
+- Date-only daily OHLCV bars for the decision day are withheld unless the feed provides an explicit event/trade timestamp proving availability before the cutoff.
+- Invalid input objects are rejected with source diagnostics instead of aborting the entire multi-source alignment pass.
+- Android and desktop Python release metadata are synchronized at versionCode 201 / versionName 15.16.2.
+
+## 15.16.1 — point-in-time market alignment
+
+- Before Iranian gold/silver analysis, every fund and macro input is sliced to the same decision cutoff; a TSETMC row with an explicit last-trade time is evaluated by that event time, not its midnight date.
+- Post-cutoff FX and macro observations are excluded before factor calculation, model inference, source-quality scoring, evidence snapshots and the optional independent AI packet.
+- The report stores per-source included/future/invalid row counts so excluded future context is visible without being allowed to influence a result.
+- Added Android-specific regression cases for future same-day TSETMC trades, future-dated macro candles, empty post-cutoff sources and fail-closed missing timestamps.
+- Android package metadata: versionCode 200 / versionName 15.16.1.
 
 ## 15.16.0 — shared market news, adaptive learning and journal redesign
 

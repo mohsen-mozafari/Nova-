@@ -73,7 +73,7 @@ def test_gemini_model_is_configuration_driven(monkeypatch):
     import importlib, runtime_config
     monkeypatch.delenv('GEMINI_MODEL', raising=False)
     importlib.reload(runtime_config)
-    assert runtime_config.GEMINI_MODEL == 'gemini-3.7-flash'
+    assert runtime_config.GEMINI_MODEL == 'gemini-3.8-flash'
     monkeypatch.setenv('GEMINI_MODEL', 'custom-model-pin')
     importlib.reload(runtime_config)
     assert runtime_config.GEMINI_MODEL == 'custom-model-pin'

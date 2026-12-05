@@ -7,6 +7,8 @@ on:
       - "NOVA_V15_5_0_ANDROID_GITHUB_REPO.zip"
       - ".github/workflows/bootstrap-android.yml"
       - "requirements.txt"
+      - "MISSION_STATUS.md"
+      - "VERSION.py"
       - "android/**"
       - "test_android_ml_compat.py"
       - "test_nova_engine_upgrades.py"

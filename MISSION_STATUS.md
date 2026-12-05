@@ -14,6 +14,15 @@
 
 Updated: 2026-12-06 (Europe/Berlin)
 
+
+
+## Latest validation — December 6, 2026
+
+- Run #235 (GitHub Actions `47581786670`) built and uploaded signed APK version 15.16.1 / versionCode 200. Package, version and permanent certificate verification passed. Artifact `15958163966`, ZIP size 74,945,924 bytes; APK payload 96,239,949 bytes; APK SHA-256 `1e5a14d29e29c7ca2e1641166e93215baea6013a38e7050587568cc8cc1e4554`. APK inspection confirmed arm64-v8a and x86_64 native libraries.
+- Run #235 is **failed**, not qualified: Python test job ended `4 failed, 533 passed, 2 warnings`; subsequent factor, bridge and live smoke steps were skipped. Failures: malformed optional source type in new PIT test; stale release metadata assertions (still fixed to 15.16.0/199); stale Gemini default assertion (still 3.7 while runtime is 3.8); ai_router test held an import-time state path across a runtime_config reload. The live smoke module also had import-time environment side effects discovered while isolating this test and is being corrected.
+- Cycle 19 remediation: reject invalid optional provider objects with structured diagnostics rather than abort the alignment pass; conservatively exclude date-only same-day daily bars without a verified event time; make the live smoke module safe to import without mutating test environment; add regression tests for no-lookahead and environment isolation; synchronize desktop/Android/Gradle release metadata and correct stale assertions.
+- New retry release target: 15.16.2 / versionCode 201. This cycle remains **pending** until full tests, Android bridge checks, live four-asset PIT assertions, signed APK verification and artifact inspection pass.
+
 ## Current checkpoint — Cycle 17 verified; Cycle 18 remediation committed, validation pending
 
 - Mission state: active; target remains 20 qualified engineering cycles. Work hours are not measured and are not claimed.

@@ -2048,12 +2048,12 @@ def test_android_package_and_python_runtime_versions_stay_synchronized():
 
     version_code = re.search(r"versionCode\s*=\s*(\d+)", gradle)
     version_name = re.search(r'versionName\s*=\s*"([^"]+)"', gradle)
-    assert version_code and version_code.group(1) == "199"
-    assert version_name and version_name.group(1) == "15.16.0"
-    assert '__version__ = "15.16.0"' in desktop_version
-    assert '__version__ = "15.16.0"' in android_version
-    assert "NOVA 15.16.0" in desktop_version
-    assert "NOVA 15.16.0" in android_version
+    assert version_code and version_code.group(1) == "201"
+    assert version_name and version_name.group(1) == "15.16.2"
+    assert '__version__ = "15.16.2"' in desktop_version
+    assert '__version__ = "15.16.2"' in android_version
+    assert "NOVA 15.16.2" in desktop_version
+    assert "NOVA 15.16.2" in android_version
 
 
 def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):

@@ -14,6 +14,7 @@ on:
       - "test_android_tse_adapter.py"
       - "test_android_source_quality_diagnostics.py"
       - "test_android_point_in_time_alignment.py"
+      - "scripts/live_android_market_smoke.py"
       - "test_android_background_signal_payload.py"
       - "test_iran_fx_provider.py"
       - "test_iran_fx_analysis_integration.py"

@@ -129,3 +129,88 @@ def test_android_report_serializer_preserves_point_in_time_audit():
     )
     serialized = services._serialize_report(report, 100.0, {})
     assert serialized["point_in_time_alignment"] == audit
+
+
+def _load_live_smoke_module():
+    path = ROOT / "scripts" / "live_android_market_smoke.py"
+    spec = importlib.util.spec_from_file_location(
+        "nova_live_android_smoke_pit_test", path
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_live_smoke_rejects_any_retained_future_source_row():
+    smoke = _load_live_smoke_module()
+    assets = [
+        {
+            "symbol": "عیار (طلا)",
+            "as_of": "2026-11-29T14:30:00+00:00",
+            "point_in_time_alignment": {
+                "reference_timestamp": "2026-11-29T14:30:00+00:00",
+                "sources": {
+                    "fund": {"status": "aligned", "included_rows": 100,
+                             "future_rows_excluded": 1,
+                             "latest_included_timestamp": "2026-11-29T14:20:00+00:00"},
+                    "fx": {"status": "aligned", "included_rows": 150,
+                           "future_rows_excluded": 1,
+                           "latest_included_timestamp": "2026-11-29T15:00:00+00:00"},
+                },
+            },
+        },
+        {
+            "symbol": "سیلور (نقره)",
+            "as_of": "2026-11-29T14:30:00+00:00",
+            "point_in_time_alignment": {
+                "reference_timestamp": "2026-11-29T14:30:00+00:00",
+                "sources": {
+                    "fund": {"status": "aligned", "included_rows": 90,
+                             "future_rows_excluded": 0,
+                             "latest_included_timestamp": "2026-11-29T14:10:00+00:00"},
+                },
+            },
+        },
+    ]
+    result = smoke.validate_point_in_time_alignment(assets)
+    assert result["ok"] is False
+    assert "عیار (طلا):fx:future_observation_retained" in result["errors"]
+    assert result["excluded_future_rows"] == 2
+
+
+def test_live_smoke_accepts_fully_aligned_fund_and_macro_sources():
+    smoke = _load_live_smoke_module()
+    assets = [
+        {
+            "symbol": "عیار (طلا)", "as_of": "2026-11-29T14:30:00+00:00",
+            "point_in_time_alignment": {
+                "reference_timestamp": "2026-11-29T14:30:00+00:00",
+                "sources": {
+                    "fund": {"status": "aligned", "included_rows": 100,
+                             "future_rows_excluded": 1,
+                             "latest_included_timestamp": "2026-11-29T14:20:00+00:00"},
+                    "fx": {"status": "aligned", "included_rows": 150,
+                           "future_rows_excluded": 1,
+                           "latest_included_timestamp": "2026-11-29T14:25:00+00:00"},
+                },
+            },
+        },
+        {
+            "symbol": "سیلور (نقره)", "as_of": "2026-11-29T14:30:00+00:00",
+            "point_in_time_alignment": {
+                "reference_timestamp": "2026-11-29T14:30:00+00:00",
+                "sources": {
+                    "fund": {"status": "aligned", "included_rows": 90,
+                             "future_rows_excluded": 0,
+                             "latest_included_timestamp": "2026-11-29T14:10:00+00:00"},
+                    "global_metal": {"status": "unavailable", "included_rows": 0,
+                                     "future_rows_excluded": 0},
+                },
+            },
+        },
+    ]
+    result = smoke.validate_point_in_time_alignment(assets)
+    assert result["ok"] is True
+    assert result["excluded_future_rows"] == 2

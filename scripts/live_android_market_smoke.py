@@ -31,6 +31,68 @@ os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
 from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json, news_json  # noqa: E402
 
 
+
+
+def _parse_utc(value):
+    from datetime import datetime, timezone
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def validate_point_in_time_alignment(assets):
+    """Fail the live smoke if either fund or any retained source leaks past as_of."""
+    checked_assets = 0
+    excluded_future_rows = 0
+    errors = []
+    for item in assets or []:
+        symbol = str(item.get("symbol", ""))
+        if not any(token in symbol for token in ("عیار", "سیلور", "نقره")):
+            continue
+        checked_assets += 1
+        cutoff = _parse_utc(item.get("as_of"))
+        audit = item.get("point_in_time_alignment")
+        if cutoff is None:
+            errors.append(symbol + ":missing_cutoff")
+        if not isinstance(audit, dict):
+            errors.append(symbol + ":missing_point_in_time_audit")
+            continue
+        reference = _parse_utc(audit.get("reference_timestamp"))
+        if cutoff is None or reference is None or abs((reference - cutoff).total_seconds()) > 1:
+            errors.append(symbol + ":audit_cutoff_mismatch")
+        sources = audit.get("sources") if isinstance(audit.get("sources"), dict) else {}
+        fund = sources.get("fund") if isinstance(sources.get("fund"), dict) else {}
+        if fund.get("status") != "aligned" or int(fund.get("included_rows", 0) or 0) < 1:
+            errors.append(symbol + ":fund_history_not_aligned")
+        for source_name, source in sources.items():
+            if not isinstance(source, dict):
+                errors.append(symbol + ":" + str(source_name) + ":invalid_audit")
+                continue
+            try:
+                excluded_future_rows += max(0, int(source.get("future_rows_excluded", 0) or 0))
+            except (TypeError, ValueError):
+                errors.append(symbol + ":" + str(source_name) + ":invalid_future_count")
+            if source.get("status") != "aligned":
+                continue
+            latest = _parse_utc(source.get("latest_included_timestamp"))
+            if latest is None:
+                errors.append(symbol + ":" + str(source_name) + ":missing_latest_timestamp")
+            elif cutoff is not None and latest > cutoff:
+                errors.append(symbol + ":" + str(source_name) + ":future_observation_retained")
+    if checked_assets != 2:
+        errors.append(f"expected_two_fund_assets:found_{checked_assets}")
+    return {
+        "ok": checked_assets == 2 and not errors,
+        "checked_assets": checked_assets,
+        "excluded_future_rows": excluded_future_rows,
+        "errors": errors,
+    }
+
+
 def main() -> int:
     # Probe the exact Android silver adapter separately so the provider wrapper
     # cannot hide the underlying exception behind its generic user-facing error.
@@ -166,6 +228,7 @@ def main() -> int:
                 "data_quality": item.get("data_quality"),
                 "source_quality": item.get("source_quality"),
                 "source_quality_summary": item.get("source_quality_summary"),
+                "point_in_time_alignment": item.get("point_in_time_alignment"),
                 "data_quality_gate": item.get("data_quality_gate"),
                 "data_source": item.get("data_source"),
                 "data_sources": item.get("data_sources"),
@@ -341,15 +404,7 @@ def main() -> int:
         or "minimum_required" not in item.get("data_quality_gate", {})
     ]
 
-    def parse_utc(value):
-        from datetime import datetime, timezone
-        try:
-            stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-            if stamp.tzinfo is None:
-                stamp = stamp.replace(tzinfo=timezone.utc)
-            return stamp.astimezone(timezone.utc)
-        except (TypeError, ValueError):
-            return None
+    parse_utc = _parse_utc
 
     fund_cutoff_errors = []
     for item in assets:
@@ -382,6 +437,12 @@ def main() -> int:
         "missing_assets": quality_diagnostics_missing,
         "four_assets_have_per_source_quality_and_gate_details": len(assets) == 4 and not quality_diagnostics_missing,
     }, ensure_ascii=False))
+    pit_alignment = validate_point_in_time_alignment(assets)
+    print(json.dumps({
+        "stage": "point_in_time_alignment_validation",
+        **pit_alignment,
+        "no_future_fund_or_macro_observation_reaches_decision_engine": pit_alignment["ok"],
+    }, ensure_ascii=False))
     print(json.dumps({
         "stage": "fund_analysis_cutoff_validation",
         "ok": len(assets) == 4 and not fund_cutoff_errors,
@@ -396,6 +457,7 @@ def main() -> int:
         and not provenance_missing
         and not quality_diagnostics_missing
         and not fund_cutoff_errors
+        and pit_alignment["ok"]
         and fx_quotes_ok
         and not journal_missing
         and learning_cycle_ok

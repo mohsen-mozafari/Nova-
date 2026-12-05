@@ -18,21 +18,6 @@ ROOT = Path(__file__).resolve().parents[1]
 ANDROID_PYTHON = ROOT / "android" / "app" / "src" / "main" / "python"
 sys.path.insert(0, str(ANDROID_PYTHON))
 
-# The test is strictly read-only and must not depend on private API credentials.
-for name in (
-    "GEMINI_API_KEY", "XAI_API_KEY", "CLOUDFLARE_API_TOKEN",
-    "CLOUDFLARE_ACCOUNT_ID", "OPENROUTER_API_KEY", "FIRECRAWL_API_KEY",
-):
-    os.environ[name] = ""
-
-state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
-os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
-
-from android_bridge import initialize, analysis_json, market_sources_json, journal_json, learning_json, news_json  # noqa: E402
-
-
-
-
 def _parse_utc(value):
     from datetime import datetime, timezone
     try:
@@ -94,6 +79,21 @@ def validate_point_in_time_alignment(assets):
 
 
 def main() -> int:
+    # The live smoke is read-only and must not depend on private API credentials.
+    # Keep environment and Android bridge initialization inside main() so tests
+    # can import the validators without mutating global test state.
+    for name in (
+        "GEMINI_API_KEY", "XAI_API_KEY", "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID", "OPENROUTER_API_KEY", "FIRECRAWL_API_KEY",
+    ):
+        os.environ[name] = ""
+    state_dir = Path(tempfile.mkdtemp(prefix="nova-live-android-smoke-"))
+    os.environ["TRADINGBOT_STATE_DIR"] = str(state_dir)
+
+    from android_bridge import (
+        initialize, analysis_json, market_sources_json, journal_json,
+        learning_json, news_json,
+    )
     # Probe the exact Android silver adapter separately so the provider wrapper
     # cannot hide the underlying exception behind its generic user-facing error.
     try:

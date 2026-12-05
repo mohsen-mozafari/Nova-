@@ -435,7 +435,9 @@ def _point_in_time_frame(frame, as_of, *, source_name="source"):
 
     Prefer a TSETMC last-trade event timestamp when present. Its daily candle
     date is midnight and is not precise enough to determine whether the trade
-    was known at an intraday decision cutoff.
+    was known at an intraday decision cutoff. Daily bars without an event time
+    are conservatively withheld for the cutoff day because the date alone does
+    not say when that day's close became observable.
     """
     import pandas as pd
 
@@ -444,9 +446,20 @@ def _point_in_time_frame(frame, as_of, *, source_name="source"):
             "source": source_name, "status": "unavailable",
             "source_rows": 0, "included_rows": 0,
             "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": 0,
+            "unverified_same_day_rows_excluded": 0,
         }
     if not isinstance(frame, pd.DataFrame):
-        raise TypeError(f"{source_name} must be a pandas DataFrame or None")
+        try:
+            source_rows = int(len(frame))
+        except Exception:
+            source_rows = 0
+        return None, {
+            "source": source_name, "status": "rejected_invalid_frame_type",
+            "source_rows": source_rows, "included_rows": 0,
+            "future_rows_excluded": 0,
+            "invalid_timestamp_rows_excluded": source_rows,
+            "unverified_same_day_rows_excluded": 0,
+        }
 
     source_rows = int(len(frame))
     cutoff = pd.to_datetime(as_of, utc=True, errors="coerce")
@@ -458,17 +471,21 @@ def _point_in_time_frame(frame, as_of, *, source_name="source"):
             "reference_timestamp": cutoff.isoformat(),
             "source_rows": 0, "included_rows": 0,
             "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": 0,
+            "unverified_same_day_rows_excluded": 0,
         }
     if "date" not in frame.columns:
         return None, {
             "source": source_name, "status": "rejected_missing_timestamp",
             "reference_timestamp": cutoff.isoformat(),
             "source_rows": source_rows, "included_rows": 0,
-            "future_rows_excluded": 0, "invalid_timestamp_rows_excluded": source_rows,
+            "future_rows_excluded": 0,
+            "invalid_timestamp_rows_excluded": source_rows,
+            "unverified_same_day_rows_excluded": 0,
         }
 
     date_times = pd.to_datetime(frame["date"], utc=True, errors="coerce")
     event_times = date_times.copy()
+    has_reported_trade_time = pd.Series(False, index=frame.index, dtype=bool)
     timestamp_column = "date"
     if "last_trade_at" in frame.columns:
         raw_trade_times = frame["last_trade_at"]
@@ -483,9 +500,34 @@ def _point_in_time_frame(frame, as_of, *, source_name="source"):
         ]
         timestamp_column = "last_trade_at_or_date"
 
-    valid = event_times.notna()
-    future = valid & (event_times > cutoff)
-    keep = valid & ~future
+    # Provider daily OHLCV bars are commonly labelled at midnight even though
+    # their close is only known at the end of the session. A date-only bar from
+    # the current UTC day must therefore be excluded unless an explicit event
+    # timestamp proves that it was already available at the cutoff.
+    observed_dates = date_times.dropna().sort_values()
+    deltas = observed_dates.diff().dt.total_seconds().dropna()
+    median_interval = float(deltas.median()) if not deltas.empty else None
+    single_midnight_bar = bool(
+        len(observed_dates) == 1
+        and observed_dates.iloc[0].hour == 0
+        and observed_dates.iloc[0].minute == 0
+    )
+    daily_cadence = bool(
+        (median_interval is not None and median_interval >= 20 * 3600)
+        or single_midnight_bar
+    )
+    unverified_same_day = pd.Series(False, index=frame.index, dtype=bool)
+    if daily_cadence:
+        unverified_same_day = (
+            ~has_reported_trade_time
+            & date_times.notna()
+            & (date_times >= cutoff.normalize())
+            & (date_times < cutoff.normalize() + pd.Timedelta(days=1))
+        )
+
+    valid_timestamp = event_times.notna()
+    future = valid_timestamp & (event_times > cutoff)
+    keep = valid_timestamp & ~future & ~unverified_same_day
     aligned = frame.loc[keep].copy()
     aligned.attrs = dict(getattr(frame, "attrs", {}) or {})
     included_times = event_times.loc[keep]
@@ -494,17 +536,19 @@ def _point_in_time_frame(frame, as_of, *, source_name="source"):
         "status": "aligned" if not aligned.empty else "empty_after_cutoff",
         "reference_timestamp": cutoff.isoformat(),
         "timestamp_column": timestamp_column,
+        "daily_cadence_detected": daily_cadence,
+        "median_interval_seconds": median_interval,
         "source_rows": source_rows,
         "included_rows": int(len(aligned)),
         "future_rows_excluded": int(future.sum()),
-        "invalid_timestamp_rows_excluded": int((~valid).sum()),
+        "invalid_timestamp_rows_excluded": int((~valid_timestamp).sum()),
+        "unverified_same_day_rows_excluded": int(unverified_same_day.sum()),
         "latest_included_timestamp": (
             included_times.max().isoformat() if not included_times.empty else None
         ),
     }
     aligned.attrs["point_in_time_alignment"] = diagnostic
     return (aligned if not aligned.empty else None), diagnostic
-
 
 def _point_in_time_sources(as_of, **sources):
     """Align independently fetched frames to one immutable decision time."""

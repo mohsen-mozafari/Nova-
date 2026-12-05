@@ -94,6 +94,12 @@ def test_watchlist_strict_mode_blocks_partial_universe(monkeypatch):
 
 
 def test_ai_router_uses_runtime_state_dir():
+    # Earlier tests reload runtime_config with an isolated state directory.
+    # Reload the dependent module as well so this assertion checks the current
+    # configuration rather than a stale import-time path.
+    import importlib
+    import runtime_config
     import ai_router
-    from runtime_config import STATE_DIR
-    assert Path(ai_router.STATE).resolve().parent == Path(STATE_DIR).resolve()
+    importlib.reload(runtime_config)
+    importlib.reload(ai_router)
+    assert Path(ai_router.STATE).resolve().parent == Path(runtime_config.STATE_DIR).resolve()

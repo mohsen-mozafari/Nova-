@@ -96,7 +96,7 @@ def test_point_in_time_sources_align_each_optional_macro_independently():
     assert aligned["untrusted"] is None
     assert diag["policy"] == "strict_event_timestamp_at_or_before_decision_cutoff"
     assert diag["sources"]["usd_index"]["status"] == "unavailable"
-    assert diag["sources"]["untrusted"]["status"] == "rejected_missing_timestamp"
+    assert diag["sources"]["untrusted"]["status"] == "rejected_invalid_frame_type"
 
 
 def test_point_in_time_filter_fails_closed_when_every_observation_is_after_cutoff():
@@ -214,3 +214,24 @@ def test_live_smoke_accepts_fully_aligned_fund_and_macro_sources():
     result = smoke.validate_point_in_time_alignment(assets)
     assert result["ok"] is True
     assert result["excluded_future_rows"] == 2
+
+
+
+def test_daily_date_only_bar_for_cutoff_day_is_excluded_until_close_is_verifiable():
+    frame = pd.DataFrame({
+        "date": pd.to_datetime([
+            "2026-11-27T00:00:00Z",
+            "2026-11-28T00:00:00Z",
+            "2026-11-29T00:00:00Z",
+        ], utc=True),
+        "close": [100.0, 101.0, 102.0],
+    })
+    aligned, diag = WATCHLIST._point_in_time_frame(
+        frame, "2026-11-29T14:30:00Z", source_name="daily_macro"
+    )
+    assert aligned is not None
+    assert len(aligned) == 2
+    assert diag["daily_cadence_detected"] is True
+    assert diag["unverified_same_day_rows_excluded"] == 1
+    assert diag["future_rows_excluded"] == 0
+    assert diag["latest_included_timestamp"] == "2026-11-28T00:00:00+00:00"

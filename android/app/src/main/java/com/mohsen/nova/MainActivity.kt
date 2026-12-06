@@ -1597,7 +1597,7 @@ private fun humanRiskGate(raw: String): String {
         "blocked:model:" in value -> humanModelHealth(value.substringAfter("blocked:model:"))
         "blocked:evidence_gate" in value -> "کنترل کامل بودن گزارش چهار دارایی عبور نکرده است؛ نتیجهٔ این نوبت صبر است."
         "blocked:data_quality" in value -> "کیفیت یا تازگی دادهٔ این دارایی به حد لازم نرسیده است."
-        "blocked:directional_evidence_insufficient" in value -> "مدل در مسیر یادگیری است؛ تعداد یا هم‌جهتی عامل‌های معتبر برای پیشنهاد جهت‌دار کافی نیست."
+        "blocked:directional_evidence_insufficient" in value -> "مدل احتمالاتیِ تأییدشده در دسترس نیست یا پشتیبانی عوامل کافی نیست؛ شواهد چندعاملی مستقل برای خرید یا فروش کافی نیست."
         "blocked:market:" in value -> "وضعیت بازار یا زمان مجاز معامله تأیید نشده است."
         "blocked:extreme_volatility" in value -> "نوسان نسبت به خط پایهٔ اخیر غیرعادی است؛ فعلاً ورود نکن."
         "blocked:event_risk_unavailable" in value -> "ارزیابی ریسک خبرها و رویدادها در دسترس نیست؛ ورود متوقف است."
@@ -1644,7 +1644,7 @@ private fun readableDiagnosticError(raw: String): String {
         "four_asset_reports_incomplete" in value || "required_assets_missing" in value ->
             "گزارش یک یا چند دارایی اصلی کامل نیست؛ برای همهٔ نمادها فعلاً صبر ثبت می‌شود."
         "not_fitted" in value || "no champion model" in value ->
-            "مدل احتمالاتی هنوز در مسیر یادگیری و ثبت نسخهٔ منتخب است؛ فعلاً درصد احتمال معتبر منتشر نمی‌شود."
+            "مدل احتمالاتیِ تأییدشده ثبت نشده است؛ آموزش خودکار پس‌زمینه در تحلیل عادی اجرا نمی‌شود و درصد احتمال معتبر منتشر نمی‌شود."
         "uncalibrated" in value ->
             "مدل آموزش‌دیده است، اما ارزیابی کالیبراسیون مستقل را نگذرانده است."
         "insufficient_oos" in value ->
@@ -2273,7 +2273,7 @@ private fun DecisionReportCard(decision: JSONObject, gate: JSONObject) {
             Text(decisionLabel, style = MaterialTheme.typography.headlineSmall, color = decisionTint)
             if (decisionBasis == "multi_factor_directional_evidence") {
                 Text(
-                    "این پیشنهاد بر پایهٔ اجماع عوامل معتبر است. مسیر یادگیری مدل احتمالاتی ادامه دارد؛ بنابراین احتمال سود و بازده کالیبره‌شده نمایش داده نمی‌شود.",
+                    "این پیشنهاد بر پایهٔ اجماع عوامل معتبر است؛ مدل احتمالاتیِ تأییدشده ثبت نشده و احتمال سود یا بازده کالیبره‌شده نمایش داده نمی‌شود.",
                     style = MaterialTheme.typography.labelSmall,
                     color = decisionTint
                 )

@@ -3,14 +3,15 @@
 ## Active checkpoint — December 6, 2026
 
 - Mission remains active. The requested 20 hours are not claimed; elapsed session time is not a work-hour measure.
-- Latest fully verified baseline: commit \`b5265828f2b0337f95b3ee82d40797378b355574\`, Bootstrap workflow #237 / run \`47584091303\`.
+- Latest fully verified baseline: commit `b5265828f2b0337f95b3ee82d40797378b355574`, Bootstrap workflow #237 / run `47584091303`.
 - Cycle 19 is qualified: strict event-time point-in-time filtering, malformed optional source rejection, import-safe live smoke, regression fixes and synchronized release metadata. Run #237 passed the full test job, factor smoke, Android bridge smoke, live four-asset read-only analysis, source-quality/provenance checks, PIT alignment checks and signed Release build.
-- Latest verified APK: \`com.mohsen.nova\`, version \`15.16.2\`, versionCode \`201\`; signed-release artifact \`15959558602\`, ZIP size 74,947,253 bytes. APK payload 96,240,289 bytes; extracted APK SHA-256 \`e0aacc68fd5c858a112375ca26b4b581b193bfbdf250f8c324494af9cb745cb7\`. ZIP and APK archive integrity passed; workflow verified package/version and permanent Release certificate.
+- Latest verified APK: `com.mohsen.nova`, version `15.16.2`, versionCode `201`; signed-release artifact `15959558602`, ZIP size 74,947,253 bytes. APK payload 96,240,289 bytes; extracted APK SHA-256 `e0aacc68fd5c858a112375ca26b4b581b193bfbdf250f8c324494af9cb745cb7`. ZIP and APK archive integrity passed; workflow verified package/version and permanent Release certificate.
+- Cycle 20 attempt #238 / run `47636923321` failed at `python -m compileall -q .`: an extra closing brace in the new learning-coverage helper. The regression-test step and live smoke were consequently skipped; this attempt does not qualify. A separate Release build job was still running when this checkpoint was written; no APK from #238 is counted until its artifact and signature checks are inspected.
 - Live four-asset result remains conservatively blocked: AYAR and SILVER returned WAIT because directional evidence was insufficient; BTC and ETH showed a research SELL stance but final action WAIT because no fitted/calibrated Champion probability and the decision gate did not pass. This is not treated as an actionable SELL.
-- Learning baseline in the latest live smoke: four eligible observations, zero resolved outcomes, four unresolved outcomes; the learner correctly reported \`insufficient_data\`. This remains a product limitation, not a reason to synthesize outcomes or weaken calibration requirements.
+- Learning baseline in the latest live smoke: four eligible observations, zero resolved outcomes, four unresolved outcomes; the learner correctly reported `insufficient_data`. This remains a product limitation, not a reason to synthesize outcomes or weaken calibration requirements.
 - Qualified engineering cycles reconciled to 19/20 after Bootstrap #237. Failed and cancelled run totals remain separately tracked below and must not be inferred from Artifact or build-only success.
 - Current engineering cycle 20: expose a complete four-asset × six-horizon learning-coverage matrix, count only resolved outcomes with at least three finite raw features toward readiness, distinguish pending from overdue outcomes, show missing contexts instead of hiding them, and add focused tests. Target Release: 15.16.3 / versionCode 202.
-- Last verified artifact: \`15959558602\`; cycle 20 artifact pending.
+- Last verified artifact: `15959558602`; cycle 20 artifact pending.
 - Next priorities after cycle 20: deepen per-asset/horizon champion coverage using only resolved point-in-time observations; diagnose economic-news and Firecrawl relevance/recency; test authenticated provider connectivity only where user keys are available; retain read-only/PAPER_ONLY behavior.
 
 

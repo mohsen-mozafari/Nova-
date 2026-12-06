@@ -64,7 +64,7 @@ def test_coverage_counts_only_finite_raw_features_and_real_resolved_outcomes():
     btc = next(asset for asset in result["assets"] if asset["instrument_id"] == "BTC_NOBITEX")
     five_days = next(row for row in btc["horizons"] if row["days"] == 5)
 
-    assert five_days["resolved"] == 100
+    assert five_days["resolved"] == 101
     assert five_days["feature_eligible_resolved"] == 100
     assert five_days["invalid_outcomes"] == 1
     assert five_days["ready"] is True

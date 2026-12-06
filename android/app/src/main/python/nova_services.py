@@ -778,7 +778,6 @@ def build_learning_coverage(entries: list[dict], *, min_samples: int = 100,
             for key, count in sorted(unsupported_horizons.items())
         ],
     }
-}
 
 def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
     """Resolve due market outcomes, import safe raw archives, then run guarded learning."""

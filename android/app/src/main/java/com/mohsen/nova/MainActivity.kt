@@ -3206,7 +3206,7 @@ private fun LearningCoverageCard(assets: JSONArray, minimum: Int) {
                                     color = Color(0xFF70D6AC))
                             }
                             LinearProgressIndicator(
-                                progress = horizon.optDouble("coverage_pct", 0.0).toFloat().coerceIn(0f, 1f),
+                                progress = horizon.optDouble("coverage_fraction", 0.0).toFloat().coerceIn(0f, 1f),
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

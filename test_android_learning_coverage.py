@@ -75,6 +75,8 @@ def test_coverage_counts_only_finite_raw_features_and_real_resolved_outcomes():
 
     assert five_days["resolved"] == 101
     assert five_days["feature_eligible_resolved"] == 100
+    assert five_days["coverage_pct"] == 100.0
+    assert five_days["coverage_fraction"] == 1.0
     assert five_days["invalid_outcomes"] == 1
     assert five_days["ready"] is True
     assert five_days["remaining"] == 0
@@ -119,3 +121,14 @@ def test_sample_threshold_cannot_be_lowered_below_engine_minimum():
         for asset in result["assets"]
         for horizon in asset["horizons"]
     )
+
+def test_coverage_fraction_is_normalized_for_partial_progress_bars():
+    rows = [_resolved("BTC/Nobitex", 5, index) for index in range(50)]
+    result = build_learning_coverage(rows, min_samples=100, now=NOW)
+    btc = next(asset for asset in result["assets"] if asset["instrument_id"] == "BTC_NOBITEX")
+    five_days = next(row for row in btc["horizons"] if row["days"] == 5)
+
+    assert five_days["coverage_pct"] == 50.0
+    assert five_days["coverage_fraction"] == 0.5
+    assert five_days["ready"] is False
+

@@ -732,6 +732,7 @@ def build_learning_coverage(entries: list[dict], *, min_samples: int = 100,
                 "required": required,
                 "remaining": remaining,
                 "coverage_pct": round(min(100.0, eligible / required * 100.0), 2),
+                "coverage_fraction": round(min(1.0, eligible / required), 4),
                 "ready": ready,
             }
             rows.append(row)

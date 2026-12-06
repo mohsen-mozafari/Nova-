@@ -2051,9 +2051,9 @@ def test_android_package_and_python_runtime_versions_stay_synchronized():
     assert version_code and version_code.group(1) == "203"
     assert version_name and version_name.group(1) == "15.16.4"
     assert '__version__ = "15.16.4"' in desktop_version
-    assert '__version__ = "15.16.2"' in android_version
+    assert '__version__ = "15.16.4"' in android_version
     assert "NOVA 15.16.4" in desktop_version
-    assert "NOVA 15.16.2" in android_version
+    assert "NOVA 15.16.4" in android_version
 
 
 def test_latest_app_release_uses_stable_release_and_semver_comparison(monkeypatch):

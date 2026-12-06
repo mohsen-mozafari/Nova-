@@ -1450,15 +1450,21 @@ private fun AnalysisResults(raw: String, focusSymbol: String = "") {
             val selected = selectedIndex == index
             val decision = asset?.optJSONObject("final_decision") ?: JSONObject()
             val code = decision.optString("decision_code", "WAIT").uppercase()
-            val subtitle = if (asset == null) "بدون داده" else when (code) {
-                "BUY" -> "خرید"
-                "SELL" -> "فروش"
-                else -> "صبر"
+            val researchCode = asset?.optJSONObject("internal_research_signal")
+                ?.optString("recommendation", "WAIT")?.uppercase().orEmpty()
+            val subtitle = if (asset == null) "بدون داده" else when {
+                code == "BUY" -> "تصمیم: خرید"
+                code == "SELL" -> "تصمیم: فروش"
+                researchCode == "BUY" -> "گرایش صعودی"
+                researchCode == "SELL" -> "گرایش نزولی"
+                else -> "صبر / خنثی"
             }
+            val researchOnlyDirection = code == "WAIT" && researchCode in setOf("BUY", "SELL")
             val decisionTint = when {
                 asset == null -> MaterialTheme.colorScheme.error
                 code == "BUY" -> Color(0xFF70D6AC)
                 code == "SELL" -> Color(0xFFFF858D)
+                researchOnlyDirection -> Color(0xFFE6C36A)
                 else -> Color(0xFFE6C36A)
             }
             Surface(

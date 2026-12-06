@@ -1568,6 +1568,7 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "blocked:evidence_gate" in source
     assert "مدل احتمالاتیِ تأییدشده ثبت نشده است" in source
     assert "آموزش خودکار پس‌زمینه در تحلیل عادی اجرا نمی‌شود" in source
+    assert "گرایش صعودی" in source and "گرایش نزولی" in source
     assert "multi_factor_directional_evidence" in source
     assert "blocked:directional_evidence_insufficient" in source
     assert "نمونهٔ خارج از آموزش برای اعتبارسنجی مدل کافی نیست" in source

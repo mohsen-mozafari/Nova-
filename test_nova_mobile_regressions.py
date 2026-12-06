@@ -157,6 +157,7 @@ def test_market_sources_snapshot_returns_fresh_timestamped_quotes_for_four_asset
     fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
     watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
     from datetime import datetime, timezone
 
     event_time = datetime.now(timezone.utc).isoformat()
@@ -208,8 +209,8 @@ def test_market_sources_snapshot_returns_fresh_timestamped_quotes_for_four_asset
         }
 
     monkeypatch.setattr(watchlist, "_latest_crypto_quote", fake_crypto_quote)
-    monkeypatch.setattr(mobile_research, "fetch_tse_fund", fake_tse_history)
-    monkeypatch.setattr(mobile_research, "fetch_tse_latest_quote", fake_tse_quote)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tse_history)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_latest_quote", fake_tse_quote)
 
     result = mobile_research.market_sources_snapshot()
 
@@ -235,6 +236,7 @@ def test_market_sources_snapshot_exposes_failed_and_stale_sources(monkeypatch):
     fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
     watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
     monkeypatch.setattr(
         fx_provider,
         "latest_iran_fx_quotes",
@@ -253,8 +255,8 @@ def test_market_sources_snapshot_exposes_failed_and_stale_sources(monkeypatch):
         raise RuntimeError("TSETMC live quote unavailable")
 
     monkeypatch.setattr(watchlist, "_latest_crypto_quote", fail_crypto)
-    monkeypatch.setattr(mobile_research, "fetch_tse_fund", historical_tse)
-    monkeypatch.setattr(mobile_research, "fetch_tse_latest_quote", fail_tse_quote)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", historical_tse)
+    monkeypatch.setattr(data_fetcher, "fetch_tse_latest_quote", fail_tse_quote)
 
     result = mobile_research.market_sources_snapshot()
     providers = {item["id"]: item for item in result["providers"]}
@@ -1564,7 +1566,8 @@ def test_android_ui_never_shows_research_bias_as_final_trade_decision():
     assert "not_fitted" in source and "partial" in source and "normal" in source
     assert "احتمال سود یا تضمین بازده نیستند" in source
     assert "blocked:evidence_gate" in source
-    assert "مسیر یادگیری تدریجی" in source
+    assert "مدل احتمالاتیِ تأییدشده ثبت نشده است" in source
+    assert "آموزش خودکار پس‌زمینه در تحلیل عادی اجرا نمی‌شود" in source
     assert "multi_factor_directional_evidence" in source
     assert "blocked:directional_evidence_insufficient" in source
     assert "نمونهٔ خارج از آموزش برای اعتبارسنجی مدل کافی نیست" in source

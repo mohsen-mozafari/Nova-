@@ -389,7 +389,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' android/app/build.gradle.kts | head -n1)"
+          VERSION_NAME="$(grep -m1 'versionName' android/app/build.gradle.kts | cut -d '"' -f2)"
           test -n "$VERSION_NAME" || { echo "::error::Could not read Android versionName."; exit 1; }
           echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 

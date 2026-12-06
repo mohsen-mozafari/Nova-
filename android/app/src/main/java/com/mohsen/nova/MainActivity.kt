@@ -2916,6 +2916,8 @@ private fun JournalPage(
     val learningResult = learningRoot.optJSONObject("result") ?: JSONObject()
     val stats = learningResult.optJSONObject("journal_stats") ?: JSONObject()
     val backfill = learningResult.optJSONObject("archive_backfill") ?: JSONObject()
+    val learningCoverage = learningResult.optJSONObject("learning_coverage") ?: JSONObject()
+    val learningCoverageAssets = learningCoverage.optJSONArray("assets") ?: JSONArray()
     val learner = learningResult.optJSONObject("learning") ?: JSONObject()
     val total = stats.optInt("total_observations", entries.length())
     val resolved = stats.optInt("resolved_observations", summary.optInt("resolved", 0))
@@ -3026,6 +3028,8 @@ private fun JournalPage(
             }
         }
 
+        LearningCoverageCard(learningCoverageAssets, needed)
+
         Card(
             Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -3135,6 +3139,87 @@ private fun JournalPage(
         }
     }
 }
+
+@Composable
+private fun LearningCoverageCard(assets: JSONArray, minimum: Int) {
+    if (assets.length() == 0) return
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("نقشهٔ پوشش یادگیری", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "همهٔ ۴ دارایی و ۶ افق استاندارد نمایش داده می‌شوند؛ فقط نتیجه‌های واقعی با حداقل سه عامل خام در شمارش آمادگی آموزش لحاظ شده‌اند.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            for (assetIndex in 0 until assets.length()) {
+                val asset = assets.optJSONObject(assetIndex) ?: continue
+                val symbol = asset.optString("symbol", "دارایی نامشخص")
+                val horizons = asset.optJSONArray("horizons") ?: JSONArray()
+                Text(symbol, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                for (horizonIndex in 0 until horizons.length()) {
+                    val horizon = horizons.optJSONObject(horizonIndex) ?: continue
+                    val days = horizon.optInt("days", 0)
+                    val eligible = horizon.optInt("feature_eligible_resolved", 0)
+                    val resolved = horizon.optInt("resolved", 0)
+                    val pending = horizon.optInt("pending", 0)
+                    val overdue = horizon.optInt("overdue", 0)
+                    val remaining = horizon.optInt("remaining", (minimum - eligible).coerceAtLeast(0))
+                    val ready = horizon.optBoolean("ready", false)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            when (days) {
+                                1 -> "۱ روز"
+                                3 -> "۳ روز"
+                                5 -> "۵ روز"
+                                10 -> "۱۰ روز"
+                                20 -> "۲۰ روز"
+                                30 -> "۳۰ روز"
+                                else -> "$days روز"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.width(48.dp)
+                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "قابل‌آموزش $eligible/$minimum · حل‌شده $resolved · در انتظار $pending",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!ready) {
+                                Text(
+                                    "تا حدنصاب: $remaining" + if (overdue > 0) " · معوق برای ارزیابی: $overdue" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Text("حدنصاب نمونه تکمیل شده؛ اعتبارسنجی مستقل هنوز شرط ارتقاست.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF70D6AC))
+                            }
+                            LinearProgressIndicator(
+                                progress = horizon.optDouble("coverage_pct", 0.0).toFloat().coerceIn(0f, 1f),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+                if (assetIndex < assets.length() - 1) {
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                }
+            }
+        }
+    }
+}
+
 
 
 

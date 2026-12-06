@@ -587,6 +587,199 @@ def run_backtest_job(
     }
 
 
+
+_LEARNING_ASSET_SPECS = (
+    ("AYAR_TSETMC", "عیار (طلا)"),
+    ("SILVER_NOVA", "سیلور (نقره)"),
+    ("BTC_NOBITEX", "BTC/Nobitex"),
+    ("ETH_NOBITEX", "ETH/Nobitex"),
+)
+
+
+def _learning_asset_id(symbol: Any) -> str | None:
+    """Map exact registered instrument aliases to one of NOVA's four assets."""
+    try:
+        from instrument_registry import resolve
+        instrument_id = str(resolve(str(symbol or "")).instrument_id)
+    except Exception:
+        return None
+    if instrument_id == "AYAR_TSETMC":
+        return "AYAR_TSETMC"
+    if instrument_id == "SILVER_NOVA":
+        return "SILVER_NOVA"
+    if instrument_id.startswith("BTC_NOBITEX_"):
+        return "BTC_NOBITEX"
+    if instrument_id.startswith("ETH_NOBITEX_"):
+        return "ETH_NOBITEX"
+    return None
+
+
+def _learning_row_has_raw_features(row: dict) -> bool:
+    """Count only resolved rows with at least three finite, numeric raw factors."""
+    factors = row.get("factors")
+    if not isinstance(factors, dict):
+        return False
+    usable = 0
+    for value in factors.values():
+        if not isinstance(value, dict):
+            continue
+        try:
+            score = float(value.get("score"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(score):
+            usable += 1
+    return usable >= 3
+
+
+def build_learning_coverage(entries: list[dict], *, min_samples: int = 100,
+                            now: datetime | None = None) -> dict[str, Any]:
+    """Return a complete four-asset × standard-horizon coverage matrix.
+
+    A sample is learnable only after its real market outcome is resolved and it
+    contains at least three finite raw factor values. Missing groups are emitted
+    as zero-count rows rather than silently omitted from the UI.
+    """
+    from trade_journal import STANDARD_HORIZONS_DAYS
+
+    required = max(100, int(min_samples))
+    current = now or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    current = current.astimezone(timezone.utc)
+    horizons = tuple(sorted({int(day) for day in STANDARD_HORIZONS_DAYS if int(day) > 0}))
+    counters: dict[str, dict[int, dict[str, int]]] = {
+        asset_id: {
+            day: {
+                "resolved": 0, "pending": 0, "overdue": 0,
+                "feature_eligible_resolved": 0, "invalid_outcomes": 0,
+            }
+            for day in horizons
+        }
+        for asset_id, _ in _LEARNING_ASSET_SPECS
+    }
+    unmapped: dict[str, int] = {}
+    unsupported_horizons: dict[str, int] = {}
+
+    for row in entries if isinstance(entries, list) else []:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("symbol") or "نامشخص").strip() or "نامشخص"
+        asset_id = _learning_asset_id(symbol)
+        if asset_id is None:
+            unmapped[symbol] = unmapped.get(symbol, 0) + 1
+            continue
+        try:
+            day = int(row.get("horizon_days") or 0)
+        except (TypeError, ValueError, OverflowError):
+            day = 0
+        if day not in counters[asset_id]:
+            key = f"{symbol}|h{day}"
+            unsupported_horizons[key] = unsupported_horizons.get(key, 0) + 1
+            continue
+
+        bucket = counters[asset_id][day]
+        raw_outcome = row.get("outcome_return_pct")
+        if raw_outcome is None:
+            bucket["pending"] += 1
+            raw_due = row.get("resolve_after")
+            try:
+                due_at = datetime.fromisoformat(str(raw_due).replace("Z", "+00:00"))
+                if due_at.tzinfo is None:
+                    due_at = due_at.replace(tzinfo=timezone.utc)
+                if due_at.astimezone(timezone.utc) <= current:
+                    bucket["overdue"] += 1
+            except (TypeError, ValueError, OverflowError):
+                # An unknown due date is pending, but never falsely counted overdue.
+                pass
+            continue
+
+        try:
+            outcome = float(raw_outcome)
+        except (TypeError, ValueError, OverflowError):
+            bucket["invalid_outcomes"] += 1
+            continue
+        if not math.isfinite(outcome):
+            bucket["invalid_outcomes"] += 1
+            continue
+        bucket["resolved"] += 1
+        if _learning_row_has_raw_features(row):
+            bucket["feature_eligible_resolved"] += 1
+
+    assets: list[dict[str, Any]] = []
+    total_resolved = 0
+    total_pending = 0
+    total_overdue = 0
+    total_feature_eligible = 0
+    ready_horizons = 0
+    for asset_id, label in _LEARNING_ASSET_SPECS:
+        rows = []
+        asset_resolved = 0
+        asset_pending = 0
+        asset_ready = 0
+        for day in horizons:
+            counts = counters[asset_id][day]
+            eligible = counts["feature_eligible_resolved"]
+            ready = eligible >= required
+            remaining = max(0, required - eligible)
+            row = {
+                "days": day,
+                "resolved": counts["resolved"],
+                "pending": counts["pending"],
+                "overdue": counts["overdue"],
+                "feature_eligible_resolved": eligible,
+                "invalid_outcomes": counts["invalid_outcomes"],
+                "required": required,
+                "remaining": remaining,
+                "coverage_pct": round(min(100.0, eligible / required * 100.0), 2),
+                "ready": ready,
+            }
+            rows.append(row)
+            asset_resolved += counts["resolved"]
+            asset_pending += counts["pending"]
+            asset_ready += int(ready)
+            total_resolved += counts["resolved"]
+            total_pending += counts["pending"]
+            total_overdue += counts["overdue"]
+            total_feature_eligible += eligible
+            ready_horizons += int(ready)
+        assets.append({
+            "instrument_id": asset_id,
+            "symbol": label,
+            "resolved": asset_resolved,
+            "pending": asset_pending,
+            "ready_horizons": asset_ready,
+            "horizon_count": len(horizons),
+            "horizons": rows,
+        })
+
+    expected_contexts = len(_LEARNING_ASSET_SPECS) * len(horizons)
+    return {
+        "schema_version": 1,
+        "generated_at": current.isoformat(),
+        "minimum_resolved_per_asset_horizon": required,
+        "assets": assets,
+        "summary": {
+            "expected_contexts": expected_contexts,
+            "ready_contexts": ready_horizons,
+            "resolved_observations": total_resolved,
+            "pending_observations": total_pending,
+            "overdue_observations": total_overdue,
+            "feature_eligible_resolved": total_feature_eligible,
+            "unmapped_symbol_rows": sum(unmapped.values()),
+            "unsupported_horizon_rows": sum(unsupported_horizons.values()),
+        },
+        "unmapped_symbols": [
+            {"symbol": symbol, "count": count}
+            for symbol, count in sorted(unmapped.items())
+        ],
+        "unsupported_horizons": [
+            {"key": key, "count": count}
+            for key, count in sorted(unsupported_horizons.items())
+        ],
+    }
+}
+
 def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -> dict[str, Any]:
     """Resolve due market outcomes, import safe raw archives, then run guarded learning."""
     import trade_journal
@@ -615,7 +808,8 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             horizon = 0
         pooled_key = f"{symbol}|h{horizon}|all"
         resolved_symbol_horizon_counts[pooled_key] = resolved_symbol_horizon_counts.get(pooled_key, 0) + 1
-    minimum_per_context = int(min_samples)
+    minimum_per_context = max(100, int(min_samples))
+    learning_coverage = build_learning_coverage(entries, min_samples=minimum_per_context)
     contexts_ready = sum(1 for count in resolved_context_counts.values() if count >= minimum_per_context)
     pooled_contexts_ready = sum(
         1 for count in resolved_symbol_horizon_counts.values()
@@ -649,6 +843,7 @@ def run_learning_job(*, update_outcomes: bool = False, min_samples: int = 100) -
             ),
         },
         "learning": _safe_json(learning),
+        "learning_coverage": _safe_json(learning_coverage),
         "source_trust": _safe_json(source_trust),
     }
 

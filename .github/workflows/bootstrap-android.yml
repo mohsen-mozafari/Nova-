@@ -383,3 +383,24 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Read Android app version
+        id: app-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' android/app/build.gradle.kts | head -n1)"
+          test -n "$VERSION_NAME" || { echo "::error::Could not read Android versionName."; exit 1; }
+          echo "version=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Publish signed APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.app-version.outputs.version }}
+          name: NOVA Android v${{ steps.app-version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: android/app/build/outputs/apk/release/app-release.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: true
+          generate_release_notes: true

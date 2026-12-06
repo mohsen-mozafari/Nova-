@@ -10,7 +10,16 @@ if str(ANDROID_PYTHON) in sys.path:
     sys.path.remove(str(ANDROID_PYTHON))
 sys.path.insert(0, str(ANDROID_PYTHON))
 
-from nova_services import build_learning_coverage
+import importlib.util
+_SERVICE_SPEC = importlib.util.spec_from_file_location(
+    "nova_android_learning_coverage_services_under_test",
+    ANDROID_PYTHON / "nova_services.py",
+)
+assert _SERVICE_SPEC is not None and _SERVICE_SPEC.loader is not None
+_ANDROID_SERVICES = importlib.util.module_from_spec(_SERVICE_SPEC)
+sys.modules[_SERVICE_SPEC.name] = _ANDROID_SERVICES
+_SERVICE_SPEC.loader.exec_module(_ANDROID_SERVICES)
+build_learning_coverage = _ANDROID_SERVICES.build_learning_coverage
 
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)

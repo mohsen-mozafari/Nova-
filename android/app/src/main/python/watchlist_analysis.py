@@ -197,7 +197,8 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
     import pandas as pd
 
     now = pd.Timestamp.now(tz="UTC")
-    max_age_seconds = 24 * 3600
+    # Crypto trades continuously; a 24-hour window made yesterday's quote look live.
+    max_age_seconds = 15 * 60
     max_future_skew_seconds = 5 * 60
     if synthetic:
         return float(fallback_price), {
@@ -226,6 +227,9 @@ def _latest_crypto_quote(asset, fallback_price, provider="Nobitex", synthetic=Fa
                 trades = fetch_nobitex_trades(str(asset).upper() + "IRT")
                 raw_trade_at = trades.get("last_trade_at")
                 stamp = pd.to_datetime(raw_trade_at, utc=True, errors="coerce") if raw_trade_at else pd.NaT
+                latest_trade_price = float(trades.get("latest_trade_price") or 0.0)
+                if latest_trade_price > 0:
+                    nobitex_raw_price = latest_trade_price
                 if pd.notna(stamp):
                     age = (now - stamp).total_seconds()
                     if age < -max_future_skew_seconds:

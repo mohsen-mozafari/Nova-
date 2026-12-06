@@ -153,35 +153,27 @@ def test_news_factors_use_the_same_snapshot_as_the_news_tab(monkeypatch):
     assert btc_factor.weight == 0
 
 
-def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkeypatch):
-    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+def test_market_sources_snapshot_returns_fresh_timestamped_quotes_for_four_assets(monkeypatch):
     fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
-    market_sources_snapshot = mobile_research.market_sources_snapshot
+    watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
+    from datetime import datetime, timezone
+
+    event_time = datetime.now(timezone.utc).isoformat()
     monkeypatch.setattr(fx_provider, "latest_iran_fx_quotes", lambda: {
-        "generated_at": "2026-11-29T00:00:00+00:00",
+        "generated_at": event_time,
         "quotes": {
             "usd": {
-                "provider": "NerkhAra",
-                "price": 298950.0,
-                "unit": "تومان",
-                "updated_at": "2026-11-29T00:00:00+00:00",
-                "age_seconds": 30.0,
-                "stale": False,
+                "provider": "NerkhAra", "price": 298950.0, "unit": "تومان",
+                "updated_at": event_time, "age_seconds": 30.0, "stale": False,
                 "cross_checked_by": "Tabloo / TGJU snapshot",
-                "cross_source_divergence_pct": 0.08,
-                "cross_check_ok": True,
+                "cross_source_divergence_pct": 0.08, "cross_check_ok": True,
             },
             "usdt": {
-                "provider": "NerkhAra",
-                "price": 298988.0,
-                "unit": "تومان",
-                "updated_at": "2026-11-29T00:00:00+00:00",
-                "age_seconds": 30.0,
-                "stale": False,
+                "provider": "NerkhAra", "price": 298988.0, "unit": "تومان",
+                "updated_at": event_time, "age_seconds": 30.0, "stale": False,
                 "cross_checked_by": "Bitpin public market ticker",
-                "cross_source_divergence_pct": 0.2,
-                "cross_check_ok": True,
+                "cross_source_divergence_pct": 0.2, "cross_check_ok": True,
             },
         },
         "providers": [
@@ -190,78 +182,92 @@ def test_market_sources_snapshot_returns_public_nobitex_and_tsetmc_quotes(monkey
         ],
     })
 
-    def fake_nobitex(src_currency, dst_currency):
-        return {
-            "pair": f"{src_currency}-{dst_currency}",
-            "latest_price": 100_000_000 if dst_currency == "rls" else 100.0,
-            "day_change_pct": 2.5,
-            "day_low": 95.0,
-            "day_high": 105.0,
+    def fake_crypto_quote(asset, fallback_price, **kwargs):
+        price = 100.0 if asset == "BTC" else 200.0
+        return price, {
+            "provider": "Nobitex /market/stats", "unit": "تومان",
+            "updated_at": event_time, "last_trade_at": event_time,
+            "age_seconds": 30.0, "timestamp_status": "verified",
+            "is_live_quote": True, "day_change_pct": 2.5,
         }
 
-    def fake_tse(symbol):
-        price = 125_000 if symbol == "عیار" else 250_000
+    def fake_tse_history(symbol):
+        price = 125000 if symbol == "عیار" else 250000
         return pd.DataFrame([{
-            "date": pd.Timestamp("2026-11-28"),
-            "close": price,
-            "volume": 1000,
+            "date": pd.Timestamp.now(tz="UTC"),
+            "last_trade_at": event_time, "close": price, "volume": 1000,
         }])
 
-    monkeypatch.setattr(data_fetcher, "fetch_nobitex_stats", fake_nobitex)
-    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tse)
+    def fake_tse_quote(symbol):
+        price = 126000 if symbol == "عیار" else 251000
+        return {
+            "price": price, "provider": "TSETMC /ClosingPrice/GetClosingPriceInfo",
+            "updated_at": event_time, "last_trade_at": event_time,
+            "age_seconds": 30.0, "is_live_quote": True,
+            "timestamp_status": "verified", "volume": 1000,
+        }
 
-    result = market_sources_snapshot()
+    monkeypatch.setattr(watchlist, "_latest_crypto_quote", fake_crypto_quote)
+    monkeypatch.setattr(mobile_research, "fetch_tse_fund", fake_tse_history)
+    monkeypatch.setattr(mobile_research, "fetch_tse_latest_quote", fake_tse_quote)
+
+    result = mobile_research.market_sources_snapshot()
 
     assert result["api_key_required"] is False
     providers = {item["id"]: item for item in result["providers"]}
     assert providers["nobitex"]["status"] == "connected"
     assert providers["tsetmc"]["status"] == "connected"
-    assert len(result["quotes"]) == 8
-    assert all(item["price"] is not None for item in result["quotes"])
-    quotes_by_symbol = {item["symbol"]: item for item in result["quotes"]}
-    assert quotes_by_symbol["USD_IRR"]["unit"] == "تومان"
-    assert quotes_by_symbol["USD_IRR"]["provider"] == "NerkhAra"
-    assert quotes_by_symbol["USDT_IRR"]["unit"] == "تومان"
-    assert quotes_by_symbol["USDT_IRR"]["provider"] == "NerkhAra"
-    assert quotes_by_symbol["USD_IRR"]["cross_check_ok"] is True
-    assert quotes_by_symbol["USDT_IRR"]["cross_check_ok"] is True
+    quotes = {item["symbol"]: item for item in result["quotes"]}
+    assert set(("عیار", "سیلور", "BTC", "ETH", "USD_IRR", "USDT_IRR")).issubset(quotes)
+    assert len(result["quotes"]) == 6
+    assert all(item["price"] > 0 for item in result["quotes"])
+    assert quotes["BTC"]["last_trade_at"] == event_time
+    assert quotes["ETH"]["last_trade_at"] == event_time
+    assert quotes["BTC"]["is_live_quote"] is True
+    assert quotes["USD_IRR"]["unit"] == "تومان"
+    assert quotes["USDT_IRR"]["provider"] == "NerkhAra"
+    assert quotes["USD_IRR"]["cross_check_ok"] is True
+    assert quotes["USDT_IRR"]["cross_check_ok"] is True
 
 
-def test_market_sources_snapshot_exposes_provider_errors(monkeypatch):
-    data_fetcher = _load_android_module("data_fetcher", "data_fetcher.py")
+
+def test_market_sources_snapshot_exposes_failed_and_stale_sources(monkeypatch):
     fx_provider = _load_android_module("iran_fx_provider", "iran_fx_provider.py")
     mobile_research = _load_android_module("mobile_research", "mobile_research.py")
-    market_sources_snapshot = mobile_research.market_sources_snapshot
+    watchlist = _load_android_module("watchlist_analysis", "watchlist_analysis.py")
     monkeypatch.setattr(
         fx_provider,
         "latest_iran_fx_quotes",
-        lambda: {
-            "generated_at": "2026-11-29T00:00:00+00:00",
-            "quotes": {},
-            "providers": [],
-        },
+        lambda: {"generated_at": "", "quotes": {}, "providers": []},
     )
 
-    def fail_nobitex(*args, **kwargs):
+    def fail_crypto(*args, **kwargs):
         raise RuntimeError("Nobitex test outage")
 
-    def fake_tse(symbol):
+    def historical_tse(symbol):
         return pd.DataFrame([{
-            "date": pd.Timestamp("2026-11-28"),
-            "close": 123.0,
-            "volume": 1,
+            "date": pd.Timestamp("2026-11-28"), "close": 123.0, "volume": 1,
         }])
 
-    monkeypatch.setattr(data_fetcher, "fetch_nobitex_stats", fail_nobitex)
-    monkeypatch.setattr(data_fetcher, "fetch_tse_fund", fake_tse)
+    def fail_tse_quote(symbol):
+        raise RuntimeError("TSETMC live quote unavailable")
 
-    result = market_sources_snapshot()
+    monkeypatch.setattr(watchlist, "_latest_crypto_quote", fail_crypto)
+    monkeypatch.setattr(mobile_research, "fetch_tse_fund", historical_tse)
+    monkeypatch.setattr(mobile_research, "fetch_tse_latest_quote", fail_tse_quote)
+
+    result = mobile_research.market_sources_snapshot()
     providers = {item["id"]: item for item in result["providers"]}
+    quotes = {item["symbol"]: item for item in result["quotes"]}
 
     assert providers["nobitex"]["status"] == "failed"
     assert "Nobitex test outage" in " ".join(providers["nobitex"]["errors"])
-    assert providers["tsetmc"]["status"] == "connected"
-    assert result["quotes"]
+    assert providers["tsetmc"]["status"] == "stale"
+    assert quotes["عیار"]["stale"] is True
+    assert quotes["سیلور"]["is_live_quote"] is False
+    assert quotes["عیار"]["as_of"] != result["generated_at"]
+    assert quotes["عیار"]["timestamp_status"] == "historical"
+
 
 
 def test_incomplete_watchlist_diagnostics_survive_service_serialization(monkeypatch):

@@ -517,54 +517,100 @@ def news_snapshot(
 
 
 def market_sources_snapshot() -> dict:
-    """Fetch read-only public market quotes; no private exchange keys are used."""
+    """Fetch timestamp-verified public quotes for the four tracked assets."""
     import pandas as pd
-    from data_fetcher import fetch_nobitex_stats, fetch_tse_fund, fetch_tse_latest_quote
+    from data_fetcher import fetch_tse_fund, fetch_tse_latest_quote
+    from watchlist_analysis import _latest_crypto_quote
 
     generated_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     quotes = []
     provider_rows = []
+    crypto_stats = {
+        "nobitex": {"available": 0, "fresh": 0, "errors": []},
+        "binance": {"attempted": 0, "available": 0, "fresh": 0, "errors": []},
+    }
 
-    nobitex_pairs = [
-        ("BTCUSDT", "btc", "usdt", "بیت‌کوین / تتر", "USDT", 1.0),
-        ("BTCIRT", "btc", "rls", "بیت‌کوین / تومان", "تومان", 10.0),
-        ("ETHUSDT", "eth", "usdt", "اتریوم / تتر", "USDT", 1.0),
-        ("ETHIRT", "eth", "rls", "اتریوم / تومان", "تومان", 10.0),
-    ]
-    nobitex_errors = []
-    for symbol, base, quote, label, unit, divisor in nobitex_pairs:
+    for asset, label in (("BTC", "بیت‌کوین"), ("ETH", "اتریوم")):
         try:
-            stats = fetch_nobitex_stats(src_currency=base, dst_currency=quote)
-            price = float(stats.get("latest_price") or 0.0) / divisor
+            price, quote_meta = _latest_crypto_quote(
+                asset, fallback_price=0.0, provider="Nobitex", synthetic=False,
+            )
+            price = float(price or 0.0)
+            quote_meta = quote_meta if isinstance(quote_meta, dict) else {}
             if not price > 0:
-                raise ValueError("آخرین قیمت معتبر نیست")
+                raise ValueError(quote_meta.get("fallback_reason") or "هیچ قیمت مثبتی از منابع بازار دریافت نشد")
+
+            provider_name = str(quote_meta.get("provider") or "منبع عمومی")
+            provider_id = "binance" if "binance" in provider_name.lower() else "nobitex"
+            is_live = bool(quote_meta.get("is_live_quote"))
+            crypto_stats[provider_id]["available"] += 1
+            if is_live:
+                crypto_stats[provider_id]["fresh"] += 1
+            else:
+                crypto_stats[provider_id]["errors"].append(
+                    f"{asset}: زمان آخرین معامله تازه یا قابل‌تأیید نیست."
+                )
+
+            fallback_reason = str(quote_meta.get("fallback_reason") or "")
+            if provider_id == "binance":
+                crypto_stats["binance"]["attempted"] += 1
+            if fallback_reason:
+                crypto_stats["nobitex"]["errors"].append(f"{asset}: {fallback_reason[:260]}")
+                if "binance" in fallback_reason.lower() and provider_id != "binance":
+                    crypto_stats["binance"]["attempted"] += 1
+                    crypto_stats["binance"]["errors"].append(f"{asset}: {fallback_reason[:260]}")
+
+            updated_at = quote_meta.get("last_trade_at") or quote_meta.get("updated_at")
             quotes.append({
-                "provider": "نوبیتکس",
-                "provider_id": "nobitex",
-                "symbol": symbol,
+                "provider": provider_name,
+                "provider_id": provider_id,
+                "symbol": asset,
                 "label": label,
                 "price": price,
-                "unit": unit,
-                "day_change_pct": float(stats.get("day_change_pct") or 0.0),
-                "day_low": float(stats.get("day_low") or 0.0) / divisor,
-                "day_high": float(stats.get("day_high") or 0.0) / divisor,
-                "as_of": generated_at,
+                "unit": str(quote_meta.get("unit") or "USDT"),
+                "day_change_pct": quote_meta.get("day_change_pct"),
+                "day_low": quote_meta.get("day_low"),
+                "day_high": quote_meta.get("day_high"),
+                "as_of": str(updated_at or ""),
+                "updated_at": str(quote_meta.get("updated_at") or ""),
+                "last_trade_at": str(quote_meta.get("last_trade_at") or ""),
+                "age_seconds": quote_meta.get("age_seconds"),
+                "timestamp_status": str(quote_meta.get("timestamp_status") or ("verified" if is_live else "stale")),
+                "is_live_quote": is_live,
+                "stale": not is_live,
+                "fallback_reason": fallback_reason or None,
+                "price_timestamp_type": "exchange_last_trade",
             })
         except Exception as exc:
-            nobitex_errors.append(f"{symbol}: {type(exc).__name__}: {exc}"[:260])
-    provider_rows.append({
-        "id": "nobitex",
-        "name": "نوبیتکس",
-        "status": "connected" if len(nobitex_pairs) == len(nobitex_pairs) - len(nobitex_errors)
-                  else "partial" if len(nobitex_pairs) > len(nobitex_errors) else "failed",
-        "markets_ok": len(nobitex_pairs) - len(nobitex_errors),
-        "markets_total": len(nobitex_pairs),
-        "api_key_required": False,
-        "errors": nobitex_errors,
-    })
+            message = f"{asset}: {type(exc).__name__}: {exc}"[:300]
+            crypto_stats["nobitex"]["errors"].append(message)
+            crypto_stats["binance"]["attempted"] += 1
+            crypto_stats["binance"]["errors"].append(message)
+
+    def provider_status(provider_id, name, state, total):
+        available = int(state.get("available", 0))
+        fresh = int(state.get("fresh", 0))
+        status = (
+            "connected" if fresh >= total else
+            "partial" if fresh > 0 else
+            "stale" if available > 0 else "failed"
+        )
+        provider_rows.append({
+            "id": provider_id, "name": name, "status": status,
+            "markets_ok": fresh, "markets_available": available,
+            "markets_total": total, "api_key_required": False,
+            "errors": list(state.get("errors") or [])[:6],
+        })
+
+    provider_status("nobitex", "نوبیتکس · قیمت لحظه‌ای", crypto_stats["nobitex"], 2)
+    if crypto_stats["binance"]["attempted"] > 0:
+        provider_status(
+            "binance", "بایننس · پشتیبان عمومی",
+            crypto_stats["binance"], crypto_stats["binance"]["attempted"],
+        )
 
     tse_symbols = [("عیار", "صندوق طلای عیار"), ("سیلور", "صندوق نقره سیلور")]
-    tse_errors = []
+    tse_state = {"available": 0, "fresh": 0, "errors": []}
     for symbol, label in tse_symbols:
         try:
             frame = fetch_tse_fund(symbol)
@@ -572,26 +618,42 @@ def market_sources_snapshot() -> dict:
                 raise ValueError("تاریخچهٔ نماد خالی است")
             last = frame.iloc[-1]
             fallback_price = float(pd.to_numeric(last.get("close"), errors="coerce"))
+            if not fallback_price > 0:
+                raise ValueError("قیمت پایانی تاریخی معتبر نیست")
             try:
-                live_quote = fetch_tse_latest_quote(symbol)
-                price = float(live_quote.get("price") or fallback_price)
-                price_meta = live_quote
+                price_meta = dict(fetch_tse_latest_quote(symbol) or {})
+                live_price = float(price_meta.get("price") or 0.0)
+                if live_price > 0:
+                    price = live_price
+                else:
+                    raise ValueError("پاسخ مظنهٔ زنده قیمت مثبت ندارد")
             except Exception as quote_exc:
                 price = fallback_price
                 raw_time = last.get("last_trade_at")
                 stamp = pd.to_datetime(raw_time, utc=True, errors="coerce")
+                if pd.isna(stamp):
+                    stamp = pd.to_datetime(last.get("date"), utc=True, errors="coerce")
                 age = max(0.0, (pd.Timestamp.now(tz="UTC") - stamp).total_seconds()) if pd.notna(stamp) else None
+                has_trade_time = pd.notna(pd.to_datetime(raw_time, utc=True, errors="coerce"))
                 price_meta = {
-                    "provider": "TSETMC · تاریخچهٔ روزانه",
+                    "provider": "TSETMC · آخرین تاریخچهٔ روزانه",
                     "updated_at": stamp.isoformat() if pd.notna(stamp) else None,
                     "last_trade_at": str(raw_time or ""),
                     "last_trade_time": str(last.get("last_trade_time") or ""),
                     "age_seconds": age,
-                    "is_live_quote": bool(age is not None and age <= 6 * 3600),
+                    "timestamp_status": "historical" if pd.notna(stamp) else "unverified",
+                    "is_live_quote": bool(has_trade_time and age is not None and age <= 6 * 3600),
                     "fallback_reason": f"{type(quote_exc).__name__}: {quote_exc}"[:300],
                 }
-            if not price > 0:
-                raise ValueError("قیمت معتبر از TSETMC دریافت نشد")
+            is_live = bool(price_meta.get("is_live_quote"))
+            tse_state["available"] += 1
+            if is_live:
+                tse_state["fresh"] += 1
+            else:
+                tse_state["errors"].append(f"{symbol}: قیمت تاریخی/آخرین معامله نمایش داده شد؛ مظنهٔ زنده تأیید نشد.")
+            if price_meta.get("fallback_reason"):
+                tse_state["errors"].append(f"{symbol}: {str(price_meta['fallback_reason'])[:260]}")
+            updated_at = price_meta.get("last_trade_at") or price_meta.get("updated_at") or str(last.get("date") or "")
             quotes.append({
                 "provider": price_meta.get("provider", "TSETMC"),
                 "provider_id": "tsetmc",
@@ -601,31 +663,32 @@ def market_sources_snapshot() -> dict:
                 "unit": "ریال",
                 "day_change_pct": price_meta.get("day_change_pct"),
                 "volume": float(price_meta.get("volume") or pd.to_numeric(last.get("volume"), errors="coerce") or 0.0),
-                "as_of": str(price_meta.get("last_trade_at") or price_meta.get("updated_at") or last.get("date") or generated_at),
+                "as_of": str(updated_at or ""),
+                "updated_at": str(price_meta.get("updated_at") or updated_at or ""),
                 "last_trade_at": str(price_meta.get("last_trade_at") or ""),
                 "last_trade_time": str(price_meta.get("last_trade_time") or ""),
-                "is_live_quote": bool(price_meta.get("is_live_quote")),
+                "is_live_quote": is_live,
+                "stale": not is_live,
                 "age_seconds": price_meta.get("age_seconds"),
+                "timestamp_status": str(price_meta.get("timestamp_status") or ("verified" if is_live else "historical")),
                 "fallback_reason": price_meta.get("fallback_reason"),
                 "price_timestamp_type": "last_exchange_trade",
             })
         except Exception as exc:
-            tse_errors.append(f"{symbol}: {type(exc).__name__}: {exc}"[:260])
+            tse_state["errors"].append(f"{symbol}: {type(exc).__name__}: {exc}"[:300])
+
+    tse_status = (
+        "connected" if tse_state["fresh"] == 2 else
+        "partial" if tse_state["fresh"] > 0 else
+        "stale" if tse_state["available"] > 0 else "failed"
+    )
     provider_rows.append({
-        "id": "tsetmc",
-        "name": "بورس ایران · TSETMC",
-        "status": "connected" if len(tse_symbols) == len(tse_symbols) - len(tse_errors)
-                  else "partial" if len(tse_symbols) > len(tse_errors) else "failed",
-        "markets_ok": len(tse_symbols) - len(tse_errors),
-        "markets_total": len(tse_symbols),
-        "api_key_required": False,
-        "errors": tse_errors,
+        "id": "tsetmc", "name": "بورس ایران · TSETMC",
+        "status": tse_status, "markets_ok": tse_state["fresh"],
+        "markets_available": tse_state["available"], "markets_total": 2,
+        "api_key_required": False, "errors": tse_state["errors"][:6],
     })
 
-    # USD free-market and USDT/IRT are independent of Nobitex. Use a
-    # multi-source aggregated local-rate API and cross-check USDT against
-    # a second Iranian exchange ticker; do not silently label stale values live.
-    fx_provider_errors = []
     try:
         from iran_fx_provider import latest_iran_fx_quotes
         fx_snapshot = latest_iran_fx_quotes()
@@ -637,35 +700,31 @@ def market_sources_snapshot() -> dict:
             item = (fx_snapshot.get("quotes") or {}).get(rate_id)
             if not isinstance(item, dict):
                 continue
+            is_live = not bool(item.get("stale"))
+            updated_at = str(item.get("updated_at") or "")
             quotes.append({
                 "provider": item.get("provider", "منبع مستقل نرخ ارز"),
                 "provider_id": "iran-fx-" + rate_id,
-                "symbol": symbol,
-                "label": label,
+                "symbol": symbol, "label": label,
                 "price": float(item.get("price") or 0.0),
                 "unit": "تومان",
                 "day_change_pct": item.get("change_pct"),
-                "day_low": item.get("low_24h"),
-                "day_high": item.get("high_24h"),
-                "as_of": str(item.get("updated_at") or generated_at),
-                "is_live_quote": not bool(item.get("stale")),
+                "day_low": item.get("low_24h"), "day_high": item.get("high_24h"),
+                "as_of": updated_at, "updated_at": updated_at, "last_trade_at": updated_at,
+                "is_live_quote": is_live, "stale": not is_live,
                 "age_seconds": item.get("age_seconds"),
-                "stale": bool(item.get("stale")),
+                "timestamp_status": "verified" if is_live else "stale",
                 "cross_source_divergence_pct": item.get("cross_source_divergence_pct"),
                 "cross_checked_by": item.get("cross_checked_by"),
                 "cross_check_ok": item.get("cross_check_ok"),
                 "fallback_reason": item.get("quality_warning"),
             })
     except Exception as exc:
-        fx_provider_errors.append(f"{type(exc).__name__}: {exc}"[:300])
         provider_rows.append({
-            "id": "iran-fx",
-            "name": "دلار آزاد و تتر · منابع مستقل",
-            "status": "failed",
-            "markets_ok": 0,
-            "markets_total": 2,
-            "api_key_required": False,
-            "errors": fx_provider_errors,
+            "id": "iran-fx", "name": "دلار آزاد و تتر · منابع مستقل",
+            "status": "failed", "markets_ok": 0, "markets_available": 0,
+            "markets_total": 2, "api_key_required": False,
+            "errors": [f"{type(exc).__name__}: {exc}"[:300]],
         })
 
     return {
@@ -674,7 +733,11 @@ def market_sources_snapshot() -> dict:
         "read_only": True,
         "providers": provider_rows,
         "quotes": quotes,
-        "note": "قیمت BTC/ETH از نوبیتکس و در صورت اختلال از Binance؛ دلار آزاد و تتر از API تجمیعی NerkhAra و تأیید مستقل TGJU/Tabloo و Bitpin دریافت می‌شوند. نوبیتکس فقط fallback نهایی نرخ USDT/IRT است. همهٔ قیمت‌های IRT این کارت به تومان نمایش داده شده‌اند؛ منبع و زمان هر مظنه جداگانه ثبت می‌شود.",
+        "note": (
+            "قیمت BTC/ETH از آخرین معاملهٔ زمان‌دار نوبیتکس و در صورت کهنگی/اختلال از معاملهٔ عمومی بایننس می‌آید. "
+            "قیمت صندوق‌ها از مظنهٔ زندهٔ TSETMC است؛ اگر فقط تاریخچه در دسترس باشد، قیمت با برچسب کهنه و زمان واقعی نمایش داده می‌شود. "
+            "زمان دریافت پاسخ جای زمان آخرین معامله ثبت نمی‌شود."
+        ),
     }
 
 def _release_version_key(value: str) -> tuple[int, ...]:

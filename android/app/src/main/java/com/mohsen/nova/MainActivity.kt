@@ -856,7 +856,7 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
     val root = remember(raw) { try { JSONObject(raw) } catch (_: Exception) { JSONObject() } }
     val result = root.optJSONObject("result")
     val quotes = result?.optJSONArray("quotes") ?: JSONArray()
-    val wanted = listOf("عیار", "سیلور", "BTCIRT", "ETHIRT", "USD_IRR", "USDT_IRR")
+    val wanted = listOf("عیار", "سیلور", "BTC", "ETH", "USD_IRR", "USDT_IRR")
     val selected = wanted.mapNotNull { symbol ->
         (0 until quotes.length()).asSequence()
             .mapNotNull { quotes.optJSONObject(it) }
@@ -890,7 +890,7 @@ private fun PriceSnapshotPanel(raw: String, busy: Boolean, onRefresh: () -> Unit
                         if (unit == "تومان" || unit == "ریال") String.format(java.util.Locale.US, "%,.0f", price)
                         else String.format(java.util.Locale.US, "%,.4f", price)
                     } else "—"
-                    val stamp = quote.optString("last_trade_at", quote.optString("as_of"))
+                    val stamp = quote.optString("last_trade_at").ifBlank { quote.optString("updated_at").ifBlank { quote.optString("as_of") } }
                     val localFund = quote.optString("provider_id") == "tsetmc"
                     val providerName = quote.optString("provider", "منبع عمومی")
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1573,7 +1573,7 @@ private fun MissingAssetCard(assetName: String, reason: String) {
 private fun humanModelHealth(raw: String): String {
     return when (raw.substringAfterLast(':').lowercase()) {
         "ok" -> "مدل آموزش‌دیده و ارزیابی‌شده"
-        "not_fitted" -> "مسیر یادگیری تدریجی؛ هنوز دادهٔ مستقل کافی برای احتمال کالیبره جمع نشده است"
+        "not_fitted" -> "مدل احتمالاتیِ تأییدشده ثبت نشده است؛ این وضعیت به معنی آموزش فعال نیست و تحلیل چندعاملی مستقل ادامه دارد"
         "uncalibrated" -> "مدل هنوز با نمونه‌های مستقل کالیبره نشده است"
         "insufficient_oos" -> "نمونهٔ مستقل خارج از آموزش برای ارزیابی این افق کافی نیست"
         "profit_insufficient_oos" -> "مدل سودآوری نمونهٔ مستقل کافی برای ارزیابی ندارد"
@@ -2347,7 +2347,7 @@ private fun HorizonModelsPanel(model: JSONObject) {
     Text("مقایسهٔ افق‌های زمانی", style = MaterialTheme.typography.titleMedium)
     val codes = listOf("SHORT", "MEDIUM", "LONG").filter { horizons.has(it) }
     if (codes.isEmpty()) {
-        InfoCard("مدل احتمالاتی منتخب برای این دارایی آماده نیست؛ این موضوع فقط برآورد احتمالی را محدود می‌کند و به معنی نبود داده برای تحلیل قیمت و عوامل پژوهشی نیست.")
+        InfoCard("برای این دارایی مدل احتمالاتیِ تأییدشده (Champion) ثبت نشده است. در حالت عادی برنامه آموزش پس‌زمینه‌ای برای این مدل اجرا نمی‌کند؛ بنابراین این پیام با گذشت زمان خودبه‌خود تمام نمی‌شود. تحلیل چندعاملی و جهت پژوهشی مستقل همچنان اجرا می‌شود و فقط وقتی شواهد کافی باشد جهت نشان می‌دهد.")
     } else {
         codes.forEach { code ->
             val horizon = horizons.optJSONObject(code) ?: return@forEach
@@ -2356,7 +2356,7 @@ private fun HorizonModelsPanel(model: JSONObject) {
             val modelCalibrated = horizon.optBoolean("calibrated", false)
             val modelStateLabel = when {
                 calibrated -> "کالیبره و ارزیابی‌شده"
-                !fitted -> "در مسیر یادگیری تدریجی؛ احتمال کالیبره هنوز موجود نیست"
+                !fitted -> "مدل احتمالاتی هنوز آماده/ثبت نشده"
                 !modelCalibrated -> "غیرکالیبره"
                 else -> "از کنترل سلامت خارج‌ازنمونه عبور نکرد"
             }
@@ -2456,7 +2456,7 @@ private fun humanizeModelError(raw: String): String {
     val value = raw.lowercase()
     return when {
         "not_fitted" in value || "not fitted" in value ->
-            "مدل احتمالاتی هنوز آموزش و ارزیابی لازم را تکمیل نکرده است؛ تحلیل عوامل مستقل ادامه دارد."
+            "مدل احتمالاتیِ تأییدشده (Champion) ثبت نشده است؛ در حالت عادی آموزش خودکار پس‌زمینه اجرا نمی‌شود و تحلیل چندعاملی مستقل ادامه دارد."
         "uncalibrated" in value ->
             "مدل هنوز با دادهٔ مستقل کالیبره نشده و خروجی آن احتمال قابل اتکا محسوب نمی‌شود."
         "no champion model" in value || "no champion" in value ->
@@ -3494,16 +3494,21 @@ private fun MarketSourcesPanel(raw: String) {
                 val provider = providers.optJSONObject(index) ?: continue
                 val status = provider.optString("status")
                 val statusLabel = when (status) {
-                    "connected" -> "متصل"
+                    "connected" -> "متصل و تازه"
                     "partial" -> "اتصال ناقص"
+                    "stale" -> "داده دریافت شد، اما قیمت کهنه است"
                     else -> "ناموفق"
                 }
                 Text(
                     provider.optString("name") + " · " + statusLabel + " · " +
                         provider.optInt("markets_ok") + "/" + provider.optInt("markets_total") + " بازار",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (status == "connected") MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.error
+                    color = when (status) {
+                        "connected" -> MaterialTheme.colorScheme.primary
+                        "stale" -> Color(0xFFE6C36A)
+                        "partial" -> Color(0xFFE6C36A)
+                        else -> MaterialTheme.colorScheme.error
+                    }
                 )
                 val errors = provider.optJSONArray("errors") ?: JSONArray()
                 for (errorIndex in 0 until minOf(errors.length(), 3)) {

@@ -538,6 +538,7 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
     buy_volume = 0.0
     sell_volume = 0.0
     trade_timestamps_ms = []
+    trade_prices = []
     for trade in trades:
         if not isinstance(trade, dict):
             continue
@@ -574,11 +575,27 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
         except (TypeError, ValueError, OverflowError):
             stamp = pd.to_datetime(raw_time, utc=True, errors="coerce")
         if pd.notna(stamp):
-            trade_timestamps_ms.append(int(stamp.value // 1_000_000))
+            stamp_ms = int(stamp.value // 1_000_000)
+            trade_timestamps_ms.append(stamp_ms)
+            raw_price = next(
+                (trade.get(key) for key in ("price", "rate", "p")
+                 if trade.get(key) not in (None, "")),
+                None,
+            )
+            try:
+                trade_price = float(raw_price)
+            except (TypeError, ValueError, OverflowError):
+                trade_price = 0.0
+            if trade_price > 0:
+                trade_prices.append((stamp_ms, trade_price))
 
     total_volume = buy_volume + sell_volume
     buy_ratio = buy_volume / total_volume if total_volume > 0 else 0.5
     latest_trade_time_ms = max(trade_timestamps_ms) if trade_timestamps_ms else None
+    latest_trade_price = (
+        max(trade_prices, key=lambda row: row[0])[1]
+        if trade_prices else None
+    )
     last_trade_at = (
         pd.to_datetime(latest_trade_time_ms, unit="ms", utc=True).isoformat()
         if latest_trade_time_ms is not None else None
@@ -591,6 +608,7 @@ def fetch_nobitex_trades(symbol: str = "BTCUSDT") -> dict:
         "buy_ratio": buy_ratio,
         "last_trade_at": last_trade_at,
         "latest_trade_time_ms": latest_trade_time_ms,
+        "latest_trade_price": latest_trade_price,
         "trades": trades,
     }
 

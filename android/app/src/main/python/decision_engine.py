@@ -478,7 +478,7 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
     elif data_quality < MIN_DATA_QUALITY:
         label, reason, gate = "صبر کن / کاری نکن", f"کیفیت داده {data_quality*100:.1f}% زیر حداقل است.", "blocked:data_quality"
     elif not mh_ok and not directional_fallback and mh_status in advisory_model_states:
-        label, reason, gate = "صبر کن / کاری نکن", f"مدل احتمال در مسیر یادگیری است؛ تعداد یا هم‌جهتی عوامل معتبر برای پیشنهاد جهت‌دار کافی نیست ({mh_status}).", "blocked:directional_evidence_insufficient"
+        label, reason, gate = "صبر کن / کاری نکن", f"مدل احتمالاتیِ تأییدشده هنوز ثبت نشده است؛ آموزش خودکار در تحلیل عادی فعال نیست. شواهد چندعاملی مستقل برای اعلام جهت کافی نیست ({mh_status}).", "blocked:directional_evidence_insufficient"
     elif not mh_ok and not directional_fallback:
         label, reason, gate = "صبر کن / کاری نکن", f"کنترل سلامت مدل/داده اجازهٔ استفاده از خروجی جهت‌دار را نمی‌دهد: {mh_status}.", f"blocked:model:{mh_status}"
     elif agreement == "disagree" and ai_voting and trust["ai"] > 0.20:
@@ -493,13 +493,13 @@ def make_final_decision(our_report, ai_result=None, *, decision_mode=None):
         label, reason, gate = "صبر کن / کاری نکن", f"کیفیت شواهد جهت‌دار {quality:.1f}/100 زیر حداقل است؛ فعلاً صبر.", "blocked:directional_evidence_insufficient"
     elif direction == "up":
         label, reason, gate = "خرید", (
-            "پیشنهاد جهت‌دار بر پایهٔ حداقل سه عامل مستقل و هم‌جهت؛ مدل احتمال در مسیر یادگیری است و احتمال سود/بازده کالیبره‌شده اعلام نمی‌شود."
+            "جهت بر پایهٔ حداقل سه عامل مستقل و هم‌جهت است؛ مدل احتمالاتیِ تأییدشده موجود نیست، بنابراین احتمال سود یا بازده کالیبره‌شده اعلام نمی‌شود."
             if directional_fallback else
             "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند."
         ), "passed"
     elif direction == "down":
         label, reason, gate = "فروش", (
-            "پیشنهاد جهت‌دار بر پایهٔ حداقل سه عامل مستقل و هم‌جهت؛ مدل احتمال در مسیر یادگیری است و احتمال سود/بازده کالیبره‌شده اعلام نمی‌شود."
+            "جهت بر پایهٔ حداقل سه عامل مستقل و هم‌جهت است؛ مدل احتمالاتیِ تأییدشده موجود نیست، بنابراین احتمال سود یا بازده کالیبره‌شده اعلام نمی‌شود."
             if directional_fallback else
             "احتمال جهت‌دار، چندعاملی، سودآوری جهت‌مند و گیت‌های ریسک هم‌زمان عبور کرده‌اند."
         ), "passed"
